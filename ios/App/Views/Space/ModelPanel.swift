@@ -347,12 +347,12 @@ struct ModelPicker<Bar: View>: View {
             }
             if let catalog = store.catalog {
                 ModelPanel(catalog: catalog, choice: space.model(in: catalog), onChoose: space.choose)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { space.modelPull = space.modelChip.minY - $0 }
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { space.showModels(false) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .modifier(GrowFromChip())
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { space.modelPull = space.modelChip.minY - $0 }
                     .padding(.horizontal, SpaceLayout.edge)
                     .padding(.top, layout.top + 6)
                     .padding(.bottom, layout.barBottom + SpaceLayout.bar + 10)
