@@ -93,6 +93,8 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
       wire.lineage?.relationshipToParent === "subagent"
         ? String(wire.lineage.parentThreadId)
         : null,
+    readOnly:
+      wire.lineage?.relationshipToParent === "subagent" && wire.creationSource === "provider",
     archived: location === "archive" || wire.archivedAt != null,
     updatedAt: String(wire.updatedAt ?? ""),
     // Older servers only have the date that the agent's wake-ups move too.

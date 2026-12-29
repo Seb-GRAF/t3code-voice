@@ -177,6 +177,8 @@ export interface ThreadItem {
   error: string | null;
   /** The subagents at work for it, at any depth, the first started first. */
   agents: Subagent[];
+  /** A subagent that Claude or Codex runs itself: it takes no message, only its parent does. */
+  readOnly: boolean;
 }
 
 export interface Subagent {

@@ -418,6 +418,7 @@ export class AppThreads implements Threads {
       decisions: openDecisions(registry, thread),
       error: state === "failed" ? (thread.lastError?.message ?? null) : null,
       agents: this.subagentsAtWork(shell, thread.id),
+      readOnly: thread.readOnly,
     };
   }
 

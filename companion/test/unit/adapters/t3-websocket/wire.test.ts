@@ -75,6 +75,24 @@ describe("toShellEvent", () => {
     assert.equal(event.thread.model, "claude-opus-5-5");
   });
 
+  test("takes no message for a subagent its provider runs, unlike one started through T3", () => {
+    const readOnly = (creationSource: string) => {
+      const event = toShellEvent({
+        kind: "thread.updated",
+        sequence: 4,
+        location: "active",
+        thread: wireThread("t1", {
+          creationSource,
+          lineage: { parentThreadId: "t0", relationshipToParent: "subagent", rootThreadId: "t0" },
+        }),
+      });
+      return event?.type === "thread.updated" && event.thread.readOnly;
+    };
+
+    assert.equal(readOnly("provider"), true);
+    assert.equal(readOnly("mcp"), false);
+  });
+
   test("reads the latest run, the work it left behind, and whether the user dismissed it", () => {
     const event = toShellEvent({
       kind: "thread.updated",
