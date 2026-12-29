@@ -1,4 +1,4 @@
-// PushSender adapter that only writes a log line, until the ntfy adapter exists (#25).
+// PushSender adapter that only writes a log line, while no APNs key is set up.
 // The spoken name comes from the user's prompt, so the line leaves it out.
 
 import type { PushNotification, PushSender } from "../../ports/pushSender.ts";

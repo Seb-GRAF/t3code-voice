@@ -8,8 +8,9 @@ import UIKit
 enum Services {
     static let store = KeychainConnectionStore()
     static let transport = URLSessionTransport()
+    static let client = CompanionClient(transport: transport, store: store)
     static let session = VoiceSessionController(
-        client: CompanionClient(transport: transport, store: store),
+        client: client,
         authenticator: FaceIDAuthenticator(),
         makeCall: { WebRTCCall() },
         feedback: LiveActivityFeedback(),
@@ -19,6 +20,7 @@ enum Services {
 
 @main
 struct T3VoiceApp: App {
+    @UIApplicationDelegateAdaptor private var notifications: PushNotifications
     @StateObject private var model = AppModel(
         store: Services.store,
         transport: Services.transport,
@@ -38,6 +40,9 @@ struct T3VoiceApp: App {
             }
             .environmentObject(model)
             .environmentObject(session)
+            .task(id: model.isPaired) {
+                if model.isPaired { await PushNotifications.start() } else { PushNotifications.stop() }
+            }
         }
     }
 }

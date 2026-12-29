@@ -1,5 +1,7 @@
 // The HTTP API as `t3-voice serve` starts it.
 
+import type { PushAddress } from "./deviceAuth.ts";
+
 export interface ApiServerOptions {
   host: string;
   port: number;
@@ -8,6 +10,7 @@ export interface ApiServerOptions {
   /** What GET /activity answers, or null while the companion is not connected to T3. */
   activity(): Activity | null;
   voiceSessions: VoiceSessions;
+  savePushAddress(deviceId: string, address: PushAddress): Promise<void>;
 }
 
 export interface RunningApiServer {

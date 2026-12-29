@@ -4,7 +4,12 @@ import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
 import { TaskSummaries } from "../../src/core/taskSummaries.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
 import type { Clock } from "../../src/ports/clock.ts";
-import type { CompanionConfig, ConfigStore, PairingWindow } from "../../src/ports/configStore.ts";
+import type {
+  ApnsKey,
+  CompanionConfig,
+  ConfigStore,
+  PairingWindow,
+} from "../../src/ports/configStore.ts";
 import type { Device, DeviceAuth, PairedDevice } from "../../src/ports/deviceAuth.ts";
 import {
   type PlanQuota,
@@ -54,6 +59,7 @@ export class InMemoryConfigStore implements ConfigStore {
   config: CompanionConfig | null = null;
   pairing: T3Pairing | null = null;
   openAiKey: string | null = null;
+  apnsKey: ApnsKey | null = null;
   devices: PairedDevice[] = [];
   /** Open pairing windows, by code hash. */
   readonly pairingWindows = new Map<string, PairingWindow>();
@@ -72,6 +78,9 @@ export class InMemoryConfigStore implements ConfigStore {
   }
   async loadOpenAiKey() {
     return this.openAiKey;
+  }
+  async loadApnsKey() {
+    return this.apnsKey;
   }
   async loadDevices() {
     return this.devices;
@@ -481,7 +490,7 @@ export class FakePushSender implements PushSender {
   async send(notification: PushNotification) {
     if (this.failNext) {
       this.failNext = false;
-      throw new Error("ntfy did not answer.");
+      throw new Error("APNs did not answer.");
     }
     this.sent.push(notification);
   }

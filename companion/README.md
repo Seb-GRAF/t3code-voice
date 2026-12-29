@@ -82,6 +82,9 @@ Routes:
   it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
+- `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
+  from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
+  `invalid_push_address`.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
@@ -203,8 +206,8 @@ ones: a run that completed (after 5 s, in case the agent goes on) with a short s
 that failed with its cause and when it can resume, a question with its options, or a
 permission request. What T3 already showed when `serve` started is not news. The companion
 speaks at the next 2 s gap in the conversation, and each event once, even after a
-reconnect or a restart. With no session open, the news goes to the push sender, which
-only logs it until ntfy (#25).
+reconnect or a restart. With no session open, the news becomes a notification on the
+iPhone (see [Notifications](#notifications)).
 
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:
 the companion checks the device before each tool call and every 30 s, and closes the
@@ -427,6 +430,31 @@ t3-voice devices revoke ID
   `serve` saves a paired device together with the hash of its code: that one write uses
   the code up.
 
+## Notifications
+
+With no voice session open, the companion sends each piece of news to the paired iPhones
+through Apple's push service (APNs), with no other service in between. A notification holds
+the task's name, its project and its state, never code, prompts or transcripts. Without a
+key, the companion only logs that it would notify.
+
+A key needs a paid Apple Developer account:
+
+1. On [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list), in
+   Certificates, Identifiers & Profiles > Keys, add a key. Check Apple Push Notifications
+   service, click Configure, and pick an environment with Sandbox (the one of an app that
+   Xcode installs) and Team Scoped.
+2. Download the file `AuthKey_<key id>.p8`. Apple gives it only once. Move it to
+   `~/.config/t3voice/` and run `chmod 600` on it.
+3. Add the ids to `config.json`. The team id is on the Membership details page:
+
+   ```json
+   "apns": { "keyId": "<key id>", "teamId": "<team id>" }
+   ```
+
+4. Restart `t3-voice serve`, then open the app on the iPhone and allow notifications.
+
+When Apple refuses a notification, the log gives its reason.
+
 ## Files
 
 Everything lives in `~/.config/t3voice/` (or `$T3VOICE_CONFIG_DIR`). The companion creates
@@ -436,13 +464,14 @@ open, and prints the `chmod` command that fixes it.
 
 | File | Content |
 |---|---|
-| `config.json` | T3 URL, optional `t3.acceptedServerVersions`, `server` settings, and optional `voice` settings: `model` (default `gpt-live-1`), `voice` (default `brise`), `delegationModel` (the Responses model GPT-Live hands requests and tool calls to, default `gpt-5.6-terra`), `summaryModel` (the text model that summarizes finished tasks, default `gpt-5.4-mini`), `codexModel` (default `gpt-6.1-terra`), `codexReasoningEffort` (default `low`), `minPlanQuotaPercent` (default 20), `acceptedCodexVersions` (replaces the pinned Codex versions), `idleMinutes` (default 3), `idleMinutesWhileTasksRun` (default 20), `dailyBudgetUsd` (default 10) |
+| `config.json` | T3 URL, optional `t3.acceptedServerVersions`, `server` settings, and optional `voice` settings: `model` (default `gpt-live-1`), `voice` (default `brise`), `delegationModel` (the Responses model GPT-Live hands requests and tool calls to, default `gpt-5.6-terra`), `summaryModel` (the text model that summarizes finished tasks, default `gpt-5.4-mini`), `codexModel` (default `gpt-6.1-terra`), `codexReasoningEffort` (default `low`), `minPlanQuotaPercent` (default 20), `acceptedCodexVersions` (replaces the pinned Codex versions), `idleMinutes` (default 3), `idleMinutesWhileTasksRun` (default 20), `dailyBudgetUsd` (default 10). Optional `apns` settings: `keyId` and `teamId` (see [Notifications](#notifications)) |
 | `t3-pairing.json` | T3 token (secret), the URL of the server that issued it, scopes, expiry |
-| `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates. Never a token itself. Only `serve` writes it |
+| `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates, where Apple sends its notifications. Never a token of the companion itself. Only `serve` writes it |
 | `revoked/<device id>.json` | One file per `t3-voice devices revoke`: the date. Only the CLI writes them. A damaged file still revokes its device |
 | `pairing-windows/<SHA-256 of the code>.json` | While `t3-voice pair` runs: the window's expiry. Never the code itself. Only `pair` writes them; each `pair` touches only its own |
 | `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The threads the user silenced. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
 | `openai.env` | OpenAI key (secret): a line `OPENAI_API_KEY=sk-...`. Without it, `serve` runs, and voice sessions open on Codex only |
+| `AuthKey_<key id>.p8` | The key that signs notifications (secret), as Apple gives it |
 
 Secrets are never printed or logged.
 
@@ -547,7 +576,8 @@ src/
                              the Codex thread's tools
     task-registry/           TaskRegistry on SQLite (tasks.sqlite, node:sqlite)
     openai-summarizer/       Summarizer on OpenAI's Responses API
-    log-push/                PushSender that only logs, until ntfy
+    apns/                    PushSender on Apple's push service: signed HTTP/2 requests
+    log-push/                PushSender that only logs, while no APNs key is set up
     cli/                     `t3-voice` commands (setup, status, serve, pair, devices)
 deploy/
   t3-voice.service           systemd user unit template

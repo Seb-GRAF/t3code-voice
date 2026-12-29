@@ -13,6 +13,7 @@ import { VoiceTasks } from "../../core/voiceTasks.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import type { Clock } from "../../ports/clock.ts";
 import {
+  type ApnsKey,
   type ConfigStore,
   DEFAULT_SERVER_HOST,
   DEFAULT_SERVER_PORT,
@@ -58,6 +59,14 @@ export interface SummarizerSettings {
   model: string;
 }
 
+/** What the push sender is built with. `key` is a secret: never print it. */
+export interface PushSenderSettings {
+  /** Null when no key is set up. */
+  key: ApnsKey | null;
+  /** Writes to the service's log. */
+  log(line: string): void;
+}
+
 export interface ServeOptions {
   store: ConfigStore;
   t3: T3Connector;
@@ -69,8 +78,8 @@ export interface ServeOptions {
   codexVoice(settings: CodexVoiceSettings): CodexVoice;
   /** main.ts plugs the OpenAI summarizer in here. */
   summarizer(settings: SummarizerSettings): Summarizer;
-  /** main.ts plugs the push adapter in here; `log` writes to the service's log. */
-  pushSender(log: (line: string) => void): PushSender;
+  /** main.ts plugs the push adapter in here. */
+  pushSender(settings: PushSenderSettings): PushSender;
   /** main.ts plugs the SQLite registry in here. */
   openTaskRegistry(): TaskRegistry;
   /** Resolves when the process must stop (SIGTERM from systemd, Ctrl-C). */
@@ -100,6 +109,7 @@ export async function runServe({
   // Read once now, so a damaged or loose device list stops the start, not the first request.
   const devices = await store.loadDevices();
   const apiKey = await store.loadOpenAiKey();
+  const apnsKey = await store.loadApnsKey();
   // Opened before T3, so a damaged or loose database stops the start.
   const registry = openTaskRegistry();
 
@@ -133,7 +143,8 @@ export async function runServe({
     reasoningEffort: codexReasoningEffort,
     ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
   });
-  const queue = new AnnouncementQueue({ registry, shell, push: pushSender(out), clock, log: out });
+  const push = pushSender({ key: apnsKey, log: out });
+  const queue = new AnnouncementQueue({ registry, shell, push, clock, log: out });
   const summaries = new TaskSummaries({
     backend,
     summarizer: apiKey === null ? codex.summarizer : summarizer({ apiKey, model: summaryModel }),
@@ -203,6 +214,16 @@ export async function runServe({
         return current === null ? null : activityOf(current, new Date(clock.now()));
       },
       voiceSessions,
+      savePushAddress: async (deviceId, address) => {
+        await store.updateDevices((paired) =>
+          paired.map((device) => {
+            if (device.id === deviceId) return { ...device, push: address };
+            // The same iPhone, paired again: it must not hear each news twice.
+            if (device.push?.token === address.token) return { ...device, push: undefined };
+            return device;
+          }),
+        );
+      },
     });
     const { version } = backend.serverInfo();
     const paired = devices.filter((device) => device.revokedAt === null).length;

@@ -3,6 +3,7 @@
 // ports. Everything else depends on the ports.
 
 import { join } from "node:path";
+import { APNS_DEVELOPMENT_URL, ApnsPushSender } from "./adapters/apns/apnsPushSender.ts";
 import { runCli } from "./adapters/cli/cli.ts";
 import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
@@ -63,6 +64,14 @@ process.exitCode = await runCli(process.argv.slice(2), {
   },
   summarizer: ({ apiKey, model }) =>
     new OpenAiSummarizer({ transport: openAiResponsesTransport(apiKey), model }),
-  pushSender: (log) => new LogPushSender(log),
+  pushSender: ({ key, log }) =>
+    key === null
+      ? new LogPushSender(log)
+      : new ApnsPushSender({
+          url: APNS_DEVELOPMENT_URL,
+          key,
+          loadDevices: () => store.loadDevices(),
+          clock: systemClock,
+        }),
   openTaskRegistry: () => SqliteTaskRegistry.open(join(configDir, TASK_REGISTRY_FILE)),
 });

@@ -245,6 +245,20 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(transport.jsonBody(of: request), ["type": "mute"])
     }
 
+    func testThePushAddressGoesToThePairedCompanion() async throws {
+        let transport = FakeTransport()
+        transport.responses = [response(204)]
+
+        try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
+            .savePushAddress(token: "0a1b", topic: "com.example.t3voice")
+
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "PUT")
+        XCTAssertEqual(request.url, URL(string: "https://voice.example.com/devices/me/push"))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-1")
+        XCTAssertEqual(transport.jsonBody(of: request), ["token": "0a1b", "topic": "com.example.t3voice"])
+    }
+
     func testAnEventForASessionTheCompanionNoLongerHasIsNotAnError() async throws {
         let transport = FakeTransport()
         transport.responses = [response(404, json: #"{"error":"not_found"}"#)]

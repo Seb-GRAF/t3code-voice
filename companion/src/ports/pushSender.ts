@@ -1,5 +1,4 @@
-// Notifications sent to the phone when no voice session can speak an announcement (ntfy
-// today, APNs later). A notification shows on the Lock Screen: it carries ids, the task's
+// Notifications sent to the phone when no voice session can speak an announcement. A notification shows on the Lock Screen: it carries ids, the task's
 // spoken name, its project and its state, never code, prompts or transcripts.
 
 export interface PushNotification {

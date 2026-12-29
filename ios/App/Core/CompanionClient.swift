@@ -134,6 +134,18 @@ struct CompanionClient {
         }
     }
 
+    /// Where Apple's push service reaches this iPhone, for the news outside a conversation.
+    func savePushAddress(token: String, topic: String) async throws {
+        let body = try JSONEncoder().encode(["token": token, "topic": topic])
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "devices/me/push",
+            body: body,
+            connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
+    }
+
     /// The newest token of the device that opened the session: the companion closes a session
     /// only for that device, and refuses an old token once its replacement was used. The
     /// stored connection is that device's when it holds the session's token or its

@@ -101,6 +101,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         if (activity === null) return sendJson(response, 503, { error: "t3_unavailable" });
         return sendJson(response, 200, activity);
       }
+      case "PUT /devices/me/push":
+        return savePushAddress(request, response, authentication.device.id);
     }
     const eventsOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/events$/.exec(path)?.[1];
     if (request.method === "POST" && eventsOf !== undefined) {
@@ -167,6 +169,21 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     if (!handled) return sendJson(response, 404, { error: "not_found" });
     response.writeHead(204);
     return response.end();
+  }
+
+  async function savePushAddress(
+    request: IncomingMessage,
+    response: ServerResponse,
+    deviceId: string,
+  ) {
+    const { token, topic } = (await readJson(request)) ?? {};
+    // Both go into the request to Apple: one in its path, one in a header.
+    if (!/^[0-9a-f]{64,200}$/.test(token) || !/^[A-Za-z0-9.-]{1,155}$/.test(topic)) {
+      return sendJson(response, 400, { error: "invalid_push_address" });
+    }
+    await options.savePushAddress(deviceId, { token, topic });
+    response.writeHead(204);
+    response.end();
   }
 
   async function pair(request: IncomingMessage, response: ServerResponse) {

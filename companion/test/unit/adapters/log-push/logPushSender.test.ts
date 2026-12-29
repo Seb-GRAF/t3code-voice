@@ -1,4 +1,4 @@
-// The log-only push sender: until ntfy (#25), a notification is one log line.
+// The log-only push sender: with no APNs key, a notification is one log line.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

@@ -77,6 +77,19 @@ export interface CompanionConfig {
     idleMinutesWhileTasksRun?: number;
     dailyBudgetUsd?: number;
   };
+  /** The key that signs notifications, as Apple's developer site names it. */
+  apns?: {
+    keyId: string;
+    teamId: string;
+  };
+}
+
+/** The private key is a secret: never log it. */
+export interface ApnsKey {
+  keyId: string;
+  teamId: string;
+  /** The content of the `.p8` file, in PEM. */
+  privateKey: string;
 }
 
 /** The pairing window `t3-voice pair` opens. It holds one code, until it expires or is used. */
@@ -97,6 +110,8 @@ export interface ConfigStore {
   saveT3Pairing(pairing: T3Pairing): Promise<void>;
   /** The OpenAI API key (a secret, never logged), or null when none is set up. */
   loadOpenAiKey(): Promise<string | null>;
+  /** The key for Apple's push service, or null when none is set up. */
+  loadApnsKey(): Promise<ApnsKey | null>;
   // Each file has one writer process, so no process can overwrite another's change:
   // `serve` writes the device list, the CLI writes revocations and pairing windows.
 

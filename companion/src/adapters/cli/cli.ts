@@ -15,6 +15,7 @@ import { runPair } from "./pair.ts";
 import {
   type CodexVoice,
   type CodexVoiceSettings,
+  type PushSenderSettings,
   runServe,
   type SummarizerSettings,
   type VoiceEngineSettings,
@@ -29,7 +30,7 @@ export interface CliDependencies {
   voiceEngine(settings: VoiceEngineSettings): VoiceEngine;
   codexVoice(settings: CodexVoiceSettings): CodexVoice;
   summarizer(settings: SummarizerSettings): Summarizer;
-  pushSender(log: (line: string) => void): PushSender;
+  pushSender(settings: PushSenderSettings): PushSender;
   /** main.ts plugs the SQLite registry in here. */
   openTaskRegistry(): TaskRegistry;
 }

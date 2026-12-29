@@ -49,3 +49,12 @@ When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling bee
 Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
 back, with the news you missed. It no longer knows what you said before, and the microphone is
 closed. If the network does not come back, three falling beeps say that the conversation is over.
+
+## Notifications
+
+Outside a conversation, the news of your tasks comes as notifications: the task, its project
+and its state. Tap one to open the app. The app asks for the permission once it is paired.
+The companion needs a key from Apple to send them: see "Notifications" in
+`companion/README.md`. The app then needs a paid Apple Developer team. The first build after this
+change adds Push Notifications to the app's id: with `xcodebuild`, pass
+`-allowProvisioningUpdates`.

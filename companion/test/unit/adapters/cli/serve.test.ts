@@ -101,7 +101,10 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     clock,
   });
   const listenOptions = () =>
-    started.map(({ activity: _activity, voiceSessions: _voiceSessions, ...rest }) => rest);
+    started.map(
+      ({ activity: _activity, voiceSessions: _voiceSessions, savePushAddress: _save, ...rest }) =>
+        rest,
+    );
   const activity = () => started[0]?.activity();
   return {
     lines,
@@ -374,6 +377,26 @@ describe("runServe", () => {
       run.stop();
       await run.done;
     });
+  });
+});
+
+describe("push addresses", () => {
+  test("an iPhone paired again takes its address back from its old device", async () => {
+    const store = setUpStore();
+    store.devices = [pairedDevice({ id: "old" }), pairedDevice({ id: "new" })];
+    const run = serve(store);
+    await settle();
+    const address = { token: "ab".repeat(32), topic: "com.example.t3voice" };
+
+    await run.started[0]?.savePushAddress("old", address);
+    await run.started[0]?.savePushAddress("new", address);
+
+    assert.deepEqual(
+      store.devices.map((device) => device.push),
+      [undefined, address],
+    );
+    run.stop();
+    await run.done;
   });
 });
 

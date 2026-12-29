@@ -61,6 +61,7 @@ async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> 
       clock: new FakeClock(),
       log: () => {},
     }),
+    savePushAddress: async () => {},
     ...options,
   });
   stopServer = api.close;
@@ -151,6 +152,42 @@ describe("HTTP API with opaque device tokens", () => {
 
   test("nothing gets past the check while no device is paired", async () => {
     assert.equal(await requestWith([], TOKEN), 401);
+  });
+});
+
+describe("PUT /devices/me/push", () => {
+  test("saves where Apple reaches the device, and refuses what is not an address", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const saved: unknown[] = [];
+    const url = await startApi({
+      auth,
+      savePushAddress: async (deviceId, address) => {
+        saved.push({ deviceId, ...address });
+      },
+    });
+    const put = async (body: unknown) => {
+      const response = await fetch(`${url}/devices/me/push`, {
+        method: "PUT",
+        headers: { authorization: "Bearer phone-1", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    };
+    const token = "0123456789abcdef".repeat(4);
+
+    assert.equal(await put({ token, topic: "com.example.t3voice" }), 204);
+    assert.equal(await put({ token: "../../evil", topic: "com.example.t3voice" }), 400);
+    assert.equal(await put({ token, topic: "a\nb: c" }), 400);
+    assert.equal(saved.length, 1);
+    assert.deepEqual(
+      { ...(saved[0] as object), deviceId: "" },
+      {
+        deviceId: "",
+        token,
+        topic: "com.example.t3voice",
+      },
+    );
   });
 });
 

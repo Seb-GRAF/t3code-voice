@@ -44,6 +44,11 @@ targets:
           - INAlternativeAppName: T3 Voix
         # Keeps the conversation going with the screen locked.
         UIBackgroundModes: [audio]
+    entitlements:
+      path: App/T3Voice.entitlements
+      properties:
+        # Apple's test push service, for an app that Xcode installs. It needs a paid team.
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice

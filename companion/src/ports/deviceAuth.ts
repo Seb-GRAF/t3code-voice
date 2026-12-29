@@ -43,4 +43,14 @@ export interface PairedDevice {
   pairingCodeSha256: string;
   pairedAt: string;
   revokedAt: string | null;
+  /** Missing until the app sends it: the user can refuse notifications. */
+  push?: PushAddress;
+}
+
+/** Where Apple's push service (APNs) reaches an iPhone. */
+export interface PushAddress {
+  /** What Apple calls the device token, in hex. */
+  token: string;
+  /** The app's bundle id. */
+  topic: string;
 }

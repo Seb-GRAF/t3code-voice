@@ -8,6 +8,7 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "no
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  type ApnsKey,
   type CompanionConfig,
   ConfigError,
   type ConfigStore,
@@ -31,6 +32,8 @@ const PAIRING_WINDOWS_DIR = "pairing-windows";
 /** Device ids and code hashes become file names, so they must match these patterns (no `/`, no `..`). */
 const DEVICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+/** A key id becomes part of a file name too. */
+const APPLE_ID = /^[A-Z0-9]{10}$/;
 
 /** A device as devices.json holds it: revocations live in `revoked/`, one file per device. */
 type StoredDevice = Omit<PairedDevice, "revokedAt">;
@@ -136,6 +139,14 @@ export class FileConfigStore implements ConfigStore {
       // A malformed list must never loosen the version check.
       throw new ConfigError(`${path}: "voice.acceptedCodexVersions" must be a list of versions.`);
     }
+    if (
+      data.apns !== undefined &&
+      !(APPLE_ID.test(data.apns?.keyId) && APPLE_ID.test(data.apns?.teamId))
+    ) {
+      throw new ConfigError(
+        `${path}: "apns" must have a "keyId" and a "teamId", 10 characters each.`,
+      );
+    }
     return data as CompanionConfig;
   }
 
@@ -177,6 +188,18 @@ export class FileConfigStore implements ConfigStore {
     if (key === undefined || key === "")
       throw new ConfigError(`${path} has no OPENAI_API_KEY line.`);
     return key;
+  }
+
+  async loadApnsKey(): Promise<ApnsKey | null> {
+    const apns = (await this.loadConfig())?.apns;
+    if (apns === undefined) return null;
+    // The name Apple gives the file.
+    const path = join(this.location, `AuthKey_${apns.keyId}.p8`);
+    const privateKey = await this.readPrivateText(path);
+    if (!privateKey?.includes("-----BEGIN PRIVATE KEY-----")) {
+      throw new ConfigError(`${path} is missing or is not a key from Apple.`);
+    }
+    return { ...apns, privateKey };
   }
 
   async loadDevices(): Promise<PairedDevice[]> {

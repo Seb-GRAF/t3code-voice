@@ -447,6 +447,31 @@ describe("OpenAI key and voice settings", () => {
     });
   });
 
+  test("reads Apple's key under the name Apple gives its file; none without its ids", async () => {
+    const dir = await privateDir();
+    const store = new FileConfigStore(dir);
+    const save = (apns?: object) =>
+      writeFile(join(dir, "config.json"), JSON.stringify({ t3: { baseUrl: "http://x" }, apns }), {
+        mode: 0o600,
+      });
+    await save();
+    assert.equal(await store.loadApnsKey(), null);
+
+    const ids = { keyId: "KEY1234567", teamId: "TEAM123456" };
+    await save(ids);
+    await assert.rejects(store.loadApnsKey(), /AuthKey_KEY1234567\.p8 is missing/);
+
+    const privateKey = "-----BEGIN PRIVATE KEY-----\nMIGT\n-----END PRIVATE KEY-----\n";
+    await writeFile(join(dir, "AuthKey_KEY1234567.p8"), privateKey, { mode: 0o600 });
+    assert.deepEqual(await store.loadApnsKey(), { ...ids, privateKey });
+
+    await chmod(join(dir, "AuthKey_KEY1234567.p8"), 0o644);
+    await assert.rejects(store.loadApnsKey(), /chmod 600/);
+
+    await save({ keyId: "../../../tmp", teamId: "TEAM123456" });
+    await assert.rejects(store.loadApnsKey(), /10 characters each/);
+  });
+
   test("reads the voice settings, and refuses one that is not a name", async () => {
     const dir = await privateDir();
     const voice = {
