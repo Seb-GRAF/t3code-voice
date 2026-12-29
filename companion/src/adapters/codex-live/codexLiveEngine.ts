@@ -5,8 +5,7 @@
 // thread: no shell, read-only sandbox, and the companion's tools as Codex dynamic tools. It
 // then starts a realtime session on that thread over WebRTC with the iPhone's SDP offer.
 // The voice model can only hand requests to the Codex thread; the thread calls the
-// companion's tools (`item/tool/call`), and its final answer is spoken back with
-// `thread/realtime/appendSpeech`.
+// companion's tools (`item/tool/call`), and the voice model is told to say its final answer.
 
 import {
   type VoiceEngine,
@@ -153,7 +152,8 @@ class CodexLiveSession implements VoiceSession {
 
   /**
    * An instruction rather than `appendSpeech`: before the user spoke, the voice model stays
-   * silent on 1 in 4 of those.
+   * silent on 1 in 4 of those. When the tasks change at the same time, as after a start, it
+   * stays silent on 3 in 5, or hands the same request over again.
    */
   speak(text: string): void {
     this.instruct(`Dis maintenant à voix haute : ${text}`);
@@ -167,13 +167,6 @@ class CodexLiveSession implements VoiceSession {
     if (this.ended) return;
     this.rpc
       .request("thread/realtime/appendText", { threadId: this.threadId, role: "developer", text })
-      .catch(() => {});
-  }
-
-  private speakAnswer(text: string) {
-    if (this.ended) return;
-    this.rpc
-      .request("thread/realtime/appendSpeech", { threadId: this.threadId, text })
       .catch(() => {});
   }
 
@@ -247,7 +240,7 @@ class CodexLiveSession implements VoiceSession {
         const turnId = params.turn?.id;
         const answer = this.answers.get(turnId);
         this.answers.delete(turnId);
-        if (answer !== undefined) this.speakAnswer(answer);
+        if (answer !== undefined) this.speak(answer);
         return;
       }
       case "thread/realtime/error":

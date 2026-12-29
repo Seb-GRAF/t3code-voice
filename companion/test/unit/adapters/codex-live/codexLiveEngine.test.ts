@@ -228,10 +228,14 @@ describe("during a Codex voice session", () => {
     });
     rpc.notifyClient("item/completed", item("commentary", "Je regarde."));
     rpc.notifyClient("item/completed", item("final_answer", "Deux tâches tournent."));
-    assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), []);
+    assert.deepEqual(rpc.sent("thread/realtime/appendText"), []);
     rpc.notifyClient("turn/completed", { threadId: THREAD, turn: { id: "turn_1" } });
-    assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), [
-      { threadId: THREAD, text: "Deux tâches tournent." },
+    assert.deepEqual(rpc.sent("thread/realtime/appendText"), [
+      {
+        threadId: THREAD,
+        role: "developer",
+        text: "Dis maintenant à voix haute : Deux tâches tournent.",
+      },
     ]);
   });
 
@@ -245,8 +249,8 @@ describe("during a Codex voice session", () => {
       item: { type: "agentMessage", id: "a1", text: long, phase: "final_answer" },
     });
     rpc.notifyClient("turn/completed", { threadId: THREAD, turn: { id: "turn_1" } });
-    assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), [
-      { threadId: THREAD, text: long.trim() },
+    assert.deepEqual(rpc.sent("thread/realtime/appendText"), [
+      { threadId: THREAD, role: "developer", text: `Dis maintenant à voix haute : ${long.trim()}` },
     ]);
   });
 
