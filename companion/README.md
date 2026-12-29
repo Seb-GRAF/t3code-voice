@@ -111,7 +111,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
 - `GET /threads?q=&before=` lists the threads, the latest first, 60 per page, without archived
   ones and subagents. `q` searches titles and projects; `before` is the `older` of the page
   before. Each thread has its `state` (those of `/activity`, or `idle`), model, branch, the
-  decisions the agent left to the user, and why its last run failed.
+  decisions the agent left to the user, why its last run failed, and its `agents`: the
+  subagents at work, at any depth. The routes of a thread also take the id of a subagent.
 - `GET /events` streams what changes in the list as server-sent events: `thread`, `removed`,
   and `focus` when the assistant starts a thread, writes to it, or talks about it.
 - `GET /threads/:id/events` streams one thread: `snapshot` (its last 40 messages, its pending

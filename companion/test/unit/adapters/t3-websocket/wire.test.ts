@@ -71,7 +71,7 @@ describe("toShellEvent", () => {
       autoResume: false,
     });
     assert.equal(event.thread.activeRunStatus, "running");
-    assert.equal(event.thread.isSubagent, true);
+    assert.equal(event.thread.parentThreadId, "t0");
     assert.equal(event.thread.model, "claude-opus-5-5");
   });
 

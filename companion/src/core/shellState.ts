@@ -39,12 +39,23 @@ export class ShellState {
 
   /** Threads the user sees in T3's list (not archived, not subagents), the latest first. */
   topLevelThreads(): Thread[] {
-    return this.latestFirst((thread) => !thread.archived && !thread.isSubagent);
+    return this.latestFirst((thread) => !thread.archived && thread.parentThreadId === null);
   }
 
   /** Threads the user archived in T3 (not subagents), the latest first. */
   archivedThreads(): Thread[] {
-    return this.latestFirst((thread) => thread.archived && !thread.isSubagent);
+    return this.latestFirst((thread) => thread.archived && thread.parentThreadId === null);
+  }
+
+  /** The subagents a thread started, and those they started in turn. */
+  subagentsOf(threadId: string): Thread[] {
+    return [...this.threads.values()].filter((thread) => {
+      let parentId = thread.parentThreadId;
+      while (parentId !== null && parentId !== threadId) {
+        parentId = this.threads.get(parentId)?.parentThreadId ?? null;
+      }
+      return parentId !== null;
+    });
   }
 
   private latestFirst(keep: (thread: Thread) => boolean): Thread[] {

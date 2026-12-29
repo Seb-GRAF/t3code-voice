@@ -66,6 +66,7 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     status: String(wire.status ?? "idle"),
     activeRunStatus: wire.activityRunStatus ?? null,
     latestRunId: typeof wire.latestRunId === "string" ? wire.latestRunId : null,
+    runStartedAt: wire.activityRunStartedAt ?? wire.latestRunStartedAt ?? null,
     latestRunSilent: wire.latestRunStopRequested === true || wire.latestRunQuiet === true,
     backgroundTasks: backgroundTasks.map((task) =>
       toBackgroundTask(task, wire.latestRunBackgroundWake === true),
@@ -88,7 +89,10 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
           autoResume: recovery?.autoResume === true,
         }
       : null,
-    isSubagent: wire.lineage?.relationshipToParent === "subagent",
+    parentThreadId:
+      wire.lineage?.relationshipToParent === "subagent"
+        ? String(wire.lineage.parentThreadId)
+        : null,
     archived: location === "archive" || wire.archivedAt != null,
     updatedAt: String(wire.updatedAt ?? ""),
     // Older servers only have the date that the agent's wake-ups move too.
