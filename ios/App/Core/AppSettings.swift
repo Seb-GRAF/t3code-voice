@@ -19,6 +19,10 @@ final class AppSettings {
     var microphone: MicrophoneMode {
         didSet { defaults.set(microphone.rawValue, forKey: "microphone") }
     }
+    /// A call starts by itself when the app opens.
+    var callsOnOpening: Bool {
+        didSet { defaults.set(callsOnOpening, forKey: "callsOnOpening") }
+    }
     /// Face ID at the start of a call. Allowing what an agent asks always needs it.
     var asksFaceID: Bool {
         didSet { defaults.set(asksFaceID, forKey: "asksFaceID") }
@@ -48,8 +52,11 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        defaults.register(defaults: ["asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true])
+        defaults.register(defaults: [
+            "callsOnOpening": true, "asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true,
+        ])
         microphone = defaults.string(forKey: "microphone").flatMap(MicrophoneMode.init) ?? .tap
+        callsOnOpening = defaults.bool(forKey: "callsOnOpening")
         asksFaceID = defaults.bool(forKey: "asksFaceID")
         startsOnSpeaker = defaults.bool(forKey: "startsOnSpeaker")
         playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
