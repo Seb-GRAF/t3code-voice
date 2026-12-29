@@ -250,9 +250,10 @@ session stays on it until it ends:
 - **Codex** (`gpt-live-1-codex`), on the ChatGPT login of the user the service runs as. Its
   minutes draw from the plan's quota, which the coding agents also use. The companion
   starts one `codex app-server` per session, in an empty temporary folder. The voice model
-  hands each request to an ephemeral Codex thread: read-only sandbox, no shell, approval
-  policy `never`, and the companion's tools as dynamic tools. The thread's final answer is
-  spoken when its turn completes. A tool action takes 4 to 8 s with the default model.
+  hands each request to an ephemeral Codex thread: read-only sandbox, approval policy
+  `never`, and the companion's tools as dynamic tools. The shell, web search and what your own
+  Codex setup adds (connectors, plugins, MCP servers, hooks, sub-agents, memories) are off.
+  The thread's final answer is spoken when its turn completes. A tool action takes 4 to 8 s with the default model.
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
 
 When a session opens, the companion reads the plan's quota (`account/rateLimits/read`, on a

@@ -50,8 +50,8 @@ describe("the Codex it runs on", () => {
     const { rpc, open } = setup();
     await open();
     assert.deepEqual(
-      rpc.requests.slice(0, 2).map((request) => request.method),
-      ["initialize", "thread/start"],
+      rpc.requests.slice(0, 3).map((request) => request.method),
+      ["initialize", "config/read", "thread/start"],
     );
     assert.equal(rpc.sent("initialize")[0].capabilities.experimentalApi, true);
     assert.deepEqual(rpc.notifications, [{ method: "initialized", params: undefined }]);
@@ -90,7 +90,7 @@ describe("the Codex it runs on", () => {
 });
 
 describe("opening a Codex voice session", () => {
-  test("starts a Codex thread with no shell and the tools as dynamic tools", async () => {
+  test("starts a Codex thread with the companion's tools and none of the user's", async () => {
     const { rpc, open } = setup();
     await open();
     const [thread] = rpc.sent("thread/start");
@@ -98,10 +98,8 @@ describe("opening a Codex voice session", () => {
     assert.equal(thread.approvalPolicy, "never");
     assert.equal(thread.ephemeral, true);
     assert.equal(thread.model, "gpt-6.1-terra");
-    assert.deepEqual(thread.config, {
-      features: { shell_tool: false },
-      model_reasoning_effort: "low",
-    });
+    assert.equal(thread.config.model_reasoning_effort, "low");
+    assert.deepEqual(thread.config.mcp_servers, { node_repl: { enabled: false } });
     assert.equal(thread.developerInstructions, REQUEST.instructions);
     assert.deepEqual(thread.dynamicTools, [
       {

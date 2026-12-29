@@ -2,10 +2,10 @@
 // companion runs as: its minutes draw from the plan's quota, not from the API key (#56).
 //
 // Each session runs its own `codex app-server`. The adapter starts an ephemeral Codex
-// thread: no shell, read-only sandbox, and the companion's tools as Codex dynamic tools. It
-// then starts a realtime session on that thread over WebRTC with the iPhone's SDP offer.
-// The voice model can only hand requests to the Codex thread; the thread calls the
-// companion's tools (`item/tool/call`), and the voice model is told to say its final answer.
+// thread whose only tools are the companion's, as Codex dynamic tools. It then starts a
+// realtime session on that thread over WebRTC with the iPhone's SDP offer. The voice model can
+// only hand requests to the Codex thread; the thread calls the companion's tools
+// (`item/tool/call`), and the voice model is told to say its final answer.
 
 import {
   type VoiceEngine,
@@ -59,24 +59,7 @@ export class CodexLiveEngine implements VoiceEngine {
       const started = await withTimeout(
         this.options.clock,
         ANSWER_TIMEOUT_MS,
-        rpc.request("thread/start", {
-          ephemeral: true,
-          sandbox: "read-only",
-          approvalPolicy: "never",
-          model: this.options.threadModel,
-          config: {
-            features: { shell_tool: false },
-            // Codex starts the delegated turns itself: the effort is set on the thread.
-            model_reasoning_effort: this.options.threadReasoningEffort,
-          },
-          developerInstructions: request.instructions,
-          dynamicTools: request.tools.map((tool) => ({
-            type: "function",
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.parameters,
-          })),
-        }),
+        this.startThread(rpc, request),
         "codex did not start the thread in time",
       );
       const threadId = started?.thread?.id;
@@ -89,6 +72,46 @@ export class CodexLiveEngine implements VoiceEngine {
       const message = error instanceof Error ? error.message : String(error);
       throw new VoiceEngineError(`Codex refused the voice session: ${message}.`);
     }
+  }
+
+  /**
+   * `isolatedDynamicTools` would leave out the user's whole Codex setup, but Codex refuses
+   * realtime voice on such a thread: each source of tools is closed by its own setting.
+   */
+  private async startThread(rpc: CodexRpc, request: VoiceSessionRequest): Promise<WireJson> {
+    const { config } = await rpc.request("config/read", {});
+    return rpc.request("thread/start", {
+      ephemeral: true,
+      sandbox: "read-only",
+      approvalPolicy: "never",
+      environments: [],
+      model: this.options.threadModel,
+      config: {
+        features: {
+          shell_tool: false,
+          apps: false,
+          plugins: false,
+          hooks: false,
+          goals: false,
+          image_generation: false,
+        },
+        agents: { enabled: false },
+        memories: { use_memories: false },
+        web_search: "disabled",
+        mcp_servers: Object.fromEntries(
+          Object.keys(config.mcp_servers).map((name) => [name, { enabled: false }]),
+        ),
+        // Codex starts the delegated turns itself: the effort is set on the thread.
+        model_reasoning_effort: this.options.threadReasoningEffort,
+      },
+      developerInstructions: request.instructions,
+      dynamicTools: request.tools.map((tool) => ({
+        type: "function",
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.parameters,
+      })),
+    });
   }
 }
 

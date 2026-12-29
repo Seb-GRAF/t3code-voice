@@ -50,7 +50,11 @@ async function answerOf(rpc: CodexRpc, body: WireJson): Promise<string> {
       approvalPolicy: "never",
       model: body.model,
       config: { features: { shell_tool: false }, model_reasoning_effort: "low" },
-      developerInstructions: body.instructions,
+      isolatedDynamicTools: true,
+      environments: [],
+      baseInstructions: body.instructions,
+      developerInstructions: "",
+      dynamicTools: [],
     });
     await rpc.request("turn/start", {
       threadId: thread.id,

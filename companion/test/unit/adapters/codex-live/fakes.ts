@@ -69,6 +69,8 @@ export class FakeCodexRpc implements CodexRpc {
       case "account/rateLimits/read":
         if (this.limits instanceof Error) throw this.limits;
         return await this.limits;
+      case "config/read":
+        return { config: { mcp_servers: { node_repl: { command: "node_repl" } } } };
       case "thread/start":
         if (!this.answersThread) return new Promise(() => {});
         return { thread: { id: THREAD } };
