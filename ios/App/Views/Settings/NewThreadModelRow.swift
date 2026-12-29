@@ -40,7 +40,7 @@ private struct NewThreadModelPage: View {
                         .foregroundStyle(Color.yours)
                         .opacity(choice == nil ? 1 : 0)
                 }
-                .scenePadding(.horizontal)
+                .padding(.horizontal, 22)
                 .padding(.vertical, 10)
                 .contentShape(.rect)
             }
