@@ -64,10 +64,10 @@ final class LiveActivityFeedback: SessionFeedback {
     }
 
     func playActingSound() {
-        // Starts with a silence: the assistant often says a word right after it starts to act.
-        let beeps = [(0.0, 0.7), (440, 0.06), (0, 0.12), (440, 0.06), (0, 1.06)]
+        // Starts with a silence longer than the ones between two words of the assistant.
+        let beeps = [(0.0, 1.2), (440, 0.06), (0, 0.12), (440, 0.06), (0, 0.56)]
         actingPlayer = try? AVAudioPlayer(data: Self.wav(beeps, volume: 0.15))
-        actingPlayer?.numberOfLoops = 14
+        actingPlayer?.numberOfLoops = 4
         actingPlayer?.play()
     }
 

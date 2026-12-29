@@ -231,9 +231,9 @@ A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 2
 (`voice.idleMinutesWhileTasksRun`) while a task runs. While T3 is away, the limit
 it had when T3 was last reachable holds. The user speaking, a tool call, an announcement and
 unmuting start the silence again; the assistant speaking alone does not. A muted phone sends
-no audio, so muted time counts as silence. The microphone is closed most of the time, so a
-user who only listens stays 20 minutes after the last news while a task runs. 30 s before the
-stop, the assistant says it is about to stop; a press keeps the session open. At the limit,
+no audio, so muted time counts as silence: a user who only listens stays 20 minutes after
+the last news while a task runs. 30 s before the stop, the assistant says it is about to
+stop; a word, or a press when the microphone is closed, keeps the session open. At the limit,
 it says it stops, and the session closes 5 s later.
 
 The companion records, for each session, the engine, the minutes it was open and their

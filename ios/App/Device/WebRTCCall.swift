@@ -226,6 +226,8 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     private let events: AsyncStream<VoiceCallEvent>.Continuation
     private let lock = NSLock()
     private var ended = false
+    /// The assistant's last turn: its words come one by one, in events that name only the turn.
+    private var assistantTurn: String?
 
     init(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
         let (stream, events) = AsyncStream.makeStream(of: VoiceCallEvent.self)
@@ -275,14 +277,19 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         case "session.started": report(.sessionStarted)
         case "session.closed": report(.sessionClosed)
         case "delegation.created": report(.assistantActs)
-        case "turn.created": report(isUserTurn(message) ? .userSpeaks : .assistantSpeaks)
-        case "turn.done": if !isUserTurn(message) { report(.assistantStopsSpeaking) }
+        case "session.context.appended": report(.assistantLearns)
+        case "turn.created":
+            let turn = message["turn"] as? [String: Any]
+            if turn?["role"] as? String == "user" {
+                report(.userSpeaks)
+            } else {
+                assistantTurn = turn?["id"] as? String
+                report(.assistantSpeaks)
+            }
+        case "turn.delta":
+            if message["turn_id"] as? String == assistantTurn { report(.assistantSpeaks) }
         default: break
         }
-    }
-
-    private func isUserTurn(_ message: [String: Any]) -> Bool {
-        (message["turn"] as? [String: Any])?["role"] as? String == "user"
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}

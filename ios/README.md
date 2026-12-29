@@ -29,26 +29,28 @@ the first launch.
 
 ## Talk
 
-The microphone is closed when a conversation starts, so nobody around you can give an order
-or say "oui". Press before each sentence, on any of these:
+The microphone is closed when a conversation starts. Press to open it, and press again to
+close it, on any of these:
 
 - the stem of the AirPods;
 - the microphone button of the Live Activity, on the Lock Screen;
 - the "Parler" button in the app.
 
-A short high beep says that the microphone is open. It closes by itself when the assistant
-answers what you said, with a short low beep. A second press closes it too. For a press on
+It stays open until you close it: anything said near you can then reach the assistant. Only
+taking out the AirPods closes it for you, so that the iPhone's own microphone does not take
+over. A short high beep says that it is open, a short low one that it is closed. For a press on
 the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
 microphone is closed.
 
-While the assistant acts on what you said, two soft low beeps repeat every 2 seconds, until it
-tells the result or for 30 seconds at most.
+While you wait for the result of what you asked, two soft low beeps repeat every 2 seconds,
+for 10 seconds at most. They stop when the assistant tells it. A task that runs in T3 makes no
+sound.
 
 When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling beeps about
 9 seconds later, and the Live Activity shows "Reconnexion…". The app tries again for a minute.
 Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
-back, with the news you missed. It no longer knows what you said before, and the microphone is
-closed. If the network does not come back, three falling beeps say that the conversation is over.
+back, with the news you missed. It no longer knows what you said before. The microphone is
+open again if you had left it open. If the network does not come back, three falling beeps say that the conversation is over.
 
 ## Notifications
 

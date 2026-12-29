@@ -214,30 +214,12 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .microphoneClosed])
     }
 
-    func testTheMicrophoneClosesWhenTheAssistantAnswersTheUser() async {
+    func testTheMicrophoneStaysOpenWhileTheAssistantAnswersAndActs() async {
         await startLiveSession()
-        transport.responses = [response(204), response(204)]
         await controller.toggleMute()
 
         await call.emit(.userSpeaks)
-        XCTAssertEqual(controller.state, .live(muted: false))
-        await call.emit(.assistantSpeaks)
-
-        XCTAssertEqual(controller.state, .live(muted: true))
-        XCTAssertTrue(call.muted)
-        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["type": "mute"])
-        XCTAssertEqual(feedback.sounds.last, .microphoneClosed)
-    }
-
-    func testAnAnnouncementBeforeTheUserSpokeLeavesTheMicrophoneOpen() async {
-        await startLiveSession()
-        transport.responses = [response(204), response(204), response(204)]
-        await controller.toggleMute()
-        await call.emit(.userSpeaks)
-        await call.emit(.assistantSpeaks)
-        // What the user said before this second press does not count.
-        await controller.toggleMute()
-
+        await call.emit(.assistantActs)
         await call.emit(.assistantSpeaks)
 
         XCTAssertEqual(controller.state, .live(muted: false))
@@ -322,51 +304,46 @@ final class VoiceSessionControllerTests: XCTestCase {
 
     // MARK: The sound while the assistant acts
 
-    func testTheActingSoundPlaysFromTheAssistantsFirstWordsToItsResult() async {
+    func testTheActingSoundPlaysUntilTheAssistantTellsTheResult() async {
         await startLiveSession()
         await askForAnAction()
-        XCTAssertFalse(feedback.actingSoundPlays)
-
-        now += 2.7
-        await call.emit(.assistantStopsSpeaking)
         XCTAssertTrue(feedback.actingSoundPlays)
 
-        now += 4.2
+        // "Je m'en occupe" comes before the result, which the same turn then tells.
+        await call.emit(.assistantSpeaks)
+        XCTAssertTrue(feedback.actingSoundPlays)
+        await call.emit(.assistantLearns)
+        XCTAssertTrue(feedback.actingSoundPlays)
         await call.emit(.assistantSpeaks)
         XCTAssertFalse(feedback.actingSoundPlays)
-        await call.emit(.assistantStopsSpeaking)
+        await call.emit(.assistantSpeaks)
         XCTAssertFalse(feedback.actingSoundPlays)
     }
 
-    func testTheActingSoundPlaysAtOnceWhenTheAssistantActsWithoutAWordAndTheMicrophoneIsClosed() async {
+    func testNewsDuringALongTaskPlaysNoActingSound() async {
         await startLiveSession()
-        await controller.toggleMute()
-        await call.emit(.userSpeaks)
 
-        await call.emit(.assistantActs)
+        await call.emit(.assistantLearns)
+        await call.emit(.assistantSpeaks)
 
-        XCTAssertTrue(feedback.actingSoundPlays)
-        XCTAssertTrue(call.muted)
+        XCTAssertFalse(feedback.actingSoundPlays)
     }
 
     func testAPressToTalkStopsTheActingSoundForGood() async {
         await startLiveSession()
         await askForAnAction()
-        await call.emit(.assistantStopsSpeaking)
+        await controller.toggleMute()
+        XCTAssertTrue(feedback.actingSoundPlays)
 
         await controller.toggleMute()
         XCTAssertFalse(feedback.actingSoundPlays)
-
-        await call.emit(.userSpeaks)
         await call.emit(.assistantSpeaks)
-        await call.emit(.assistantStopsSpeaking)
         XCTAssertFalse(feedback.actingSoundPlays)
     }
 
     func testEndingTheSessionStopsTheActingSound() async {
         await startLiveSession()
         await askForAnAction()
-        await call.emit(.assistantStopsSpeaking)
 
         await controller.end()
 
@@ -480,8 +457,7 @@ final class VoiceSessionControllerTests: XCTestCase {
 
     func testALostCallComesBackWithoutFaceIDAndWithTheMicrophoneClosed() async throws {
         await startLiveSession()
-        transport.responses = [response(204), openedAgain, response(204)]
-        await controller.toggleMute()
+        transport.responses = [openedAgain, response(204)]
         duringWait[1] = { [unowned self] in
             XCTAssertEqual(controller.state, .reconnecting)
             XCTAssertTrue(call.muted)
@@ -495,13 +471,30 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(authenticator.askCount, 1)
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(call.acceptedAnswer, "v=0 answer 2")
-        XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .lost, .start])
+        XCTAssertEqual(feedback.sounds, [.start, .lost, .start])
         let sent = transport.requests.suffix(2)
         XCTAssertEqual(transport.jsonBody(of: try XCTUnwrap(sent.first))?["sdp"], "v=0 offer 1")
         let event = try XCTUnwrap(sent.last)
         XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s2/events"))
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(event.httpBody)) as? NSDictionary
         XCTAssertEqual(body, ["type": "reconnected", "lostSeconds": 16])
+    }
+
+    func testAMicrophoneOpenBeforeTheLossIsOpenAgainAfterIt() async {
+        await startLiveSession()
+        transport.responses = [response(204), openedAgain, response(204), response(204)]
+        await controller.toggleMute()
+        duringWait[1] = { [unowned self] in
+            XCTAssertTrue(call.muted)
+            await call.emit(.sessionStarted)
+        }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(call.muted)
+        // The companion counts every new session as muted.
+        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["type": "unmute"])
     }
 
     func testALostCallTriesAgainUntilTheNetworkIsBack() async {
@@ -694,14 +687,9 @@ final class VoiceSessionControllerTests: XCTestCase {
         )
     }
 
-    /// The user asks for an action and the assistant answers "je m'en occupe", with the timing
-    /// of a real call.
     private func askForAnAction() async {
         await controller.toggleMute()
         await call.emit(.userSpeaks)
-        now += 9.1
         await call.emit(.assistantActs)
-        now += 0.3
-        await call.emit(.assistantSpeaks)
     }
 }

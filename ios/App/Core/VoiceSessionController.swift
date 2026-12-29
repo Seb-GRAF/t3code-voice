@@ -108,11 +108,12 @@ enum VoiceCallEvent: Equatable {
     case sessionClosed
     /// The user starts to speak.
     case userSpeaks
-    /// The assistant starts to speak.
+    /// The assistant says a word.
     case assistantSpeaks
-    case assistantStopsSpeaking
     /// The assistant starts to act on what the user said: it calls the companion's tools.
     case assistantActs
+    /// The voice learns something from the companion: the result of its action, or T3's new state.
+    case assistantLearns
     /// The audio route changed: a headset came or went, or the speaker was turned on or off.
     case routeChanged
     /// The peer connection or the data channel failed.
@@ -161,7 +162,7 @@ protocol SessionFeedback {
     func showSpeaker(_ on: Bool)
     func show(_ state: SessionState)
     func play(_ sound: SessionSound)
-    /// A quiet sound that repeats while the assistant acts, 30 s at most.
+    /// A quiet sound that repeats from 1.2 s after this call, for 10 s at most.
     func playActingSound()
     func stopActingSound()
 }
@@ -189,11 +190,11 @@ final class VoiceSessionController: ObservableObject {
     /// The call of the current session, and the session on the companion once it answered.
     private var call: VoiceCall?
     private var session: OpenedSession?
-    /// The user spoke since the microphone opened: it closes when the assistant answers.
-    private var userSpoke = false
-    private var assistantSpeaking = false
-    /// When the assistant started to act, until it tells the result.
-    private var actsSince: Date?
+    /// What the user last asked for. A call that comes back after a network loss finds it again.
+    private var microphoneOpen = false
+    /// The assistant acts, and did not tell the result yet.
+    private var acting = false
+    private var resultArrived = false
     /// When the connection dropped, until a new one works.
     private var lostAt: Date?
 
@@ -226,6 +227,7 @@ final class VoiceSessionController: ObservableObject {
             return
         }
         show(.connecting)
+        microphoneOpen = false
         let call = makeCall()
         self.call = call
         do {
@@ -287,10 +289,10 @@ final class VoiceSessionController: ObservableObject {
         switch event {
         case .sessionStarted:
             guard state == .connecting || state == .reconnecting else { return }
-            // Again, so that the first press on the AirPods opens the microphone, also after a
-            // press while connecting.
-            call.setMuted(true)
-            show(.live(muted: true))
+            // Again, so that the next press on the AirPods does the opposite, also after a press
+            // while connecting.
+            call.setMuted(!microphoneOpen)
+            show(.live(muted: !microphoneOpen))
             feedback.play(.start)
             let lostAt = self.lostAt
             self.lostAt = nil
@@ -299,27 +301,23 @@ final class VoiceSessionController: ObservableObject {
                 // The phone notices the loss about 9 s late, and it can cut a sentence.
                 let lostSeconds = Int(now().timeIntervalSince(lostAt)) + 15
                 try? await client.send(.reconnected, lostSeconds: lostSeconds, in: session)
+                if microphoneOpen { try? await client.send(.unmute, in: session) }
             } else {
                 try? await client.send(.connected, in: session)
             }
         case .sessionClosed:
             await finish(.voice)
         case .userSpeaks:
-            userSpoke = true
             stopActing()
         case .assistantActs:
-            actsSince = now()
-            if !assistantSpeaking { feedback.playActingSound() }
-            await closeMicrophoneAfterSpeech()
+            acting = true
+            resultArrived = false
+            feedback.playActingSound()
+        case .assistantLearns:
+            resultArrived = true
         case .assistantSpeaks:
-            assistantSpeaking = true
-            feedback.stopActingSound()
-            // Words at once ("je m'en occupe") come before the action, later ones tell its result.
-            if let actsSince, now().timeIntervalSince(actsSince) > 2 { self.actsSince = nil }
-            await closeMicrophoneAfterSpeech()
-        case .assistantStopsSpeaking:
-            assistantSpeaking = false
-            if actsSince != nil { feedback.playActingSound() }
+            // Words before the result ("je m'en occupe") only put the sound off.
+            if resultArrived { stopActing() } else if acting { feedback.playActingSound() }
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
@@ -344,7 +342,6 @@ final class VoiceSessionController: ObservableObject {
         let lostAt = now()
         self.lostAt = lostAt
         stopActing()
-        assistantSpeaking = false
         call.setMuted(true)
         show(.reconnecting)
         feedback.play(.lost)
@@ -370,14 +367,8 @@ final class VoiceSessionController: ObservableObject {
         await finish(.error(.lost))
     }
 
-    /// An announcement can start after the press, before the user's first word: the microphone
-    /// then stays open.
-    private func closeMicrophoneAfterSpeech() async {
-        if userSpoke { await setMuted(true) }
-    }
-
     private func stopActing() {
-        actsSince = nil
+        acting = false
         feedback.stopActingSound()
     }
 
@@ -385,7 +376,7 @@ final class VoiceSessionController: ObservableObject {
     /// time as silence; a failed request leaves the microphone as the user asked.
     private func setMuted(_ muted: Bool, byHeadset: Bool = false) async {
         guard case let .live(current) = state, current != muted, let call else { return }
-        userSpoke = false
+        microphoneOpen = !muted
         if !muted { stopActing() }
         call.setMuted(muted)
         show(.live(muted: muted))
@@ -405,7 +396,6 @@ final class VoiceSessionController: ObservableObject {
         call = nil
         lostAt = nil
         stopActing()
-        assistantSpeaking = false
         showSpeaker(false)
         let session = self.session
         self.session = nil
