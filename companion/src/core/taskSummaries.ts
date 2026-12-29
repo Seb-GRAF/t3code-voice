@@ -8,6 +8,7 @@ import type { ConversationSummaryRequest, Summarizer, TaskSummary } from "../por
 import type { T3Backend, Thread, ThreadMessage } from "../ports/t3Backend.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
 import type { ReadingStatus } from "./awareness.ts";
+import { withTimeout } from "./clock.ts";
 import { errorKind } from "./secrets.ts";
 
 export interface TaskSummariesOptions {
@@ -100,7 +101,11 @@ export class TaskSummaries {
   ): Promise<ConversationSummary> {
     let summary: string | null;
     try {
-      summary = await this.withTimeout(summarizer.summarizeConversation(request));
+      summary = await withTimeout(
+        this.options.clock,
+        SUMMARY_TIMEOUT_MS,
+        summarizer.summarizeConversation(request),
+      );
     } catch (error) {
       this.options.log(
         `t3-voice: could not summarize the conversation of thread ${thread.id} (${errorKind(error)}).`,
@@ -121,7 +126,9 @@ export class TaskSummaries {
       const { messages } = await this.options.backend.readThread(thread.id);
       const { request, output } = lastRunOf(messages, thread.latestRunId);
       if (output === "") return null;
-      summary = await this.withTimeout(
+      summary = await withTimeout(
+        this.options.clock,
+        SUMMARY_TIMEOUT_MS,
         summarizer.summarize({
           request,
           output: output.slice(-MAX_OUTPUT_CHARS),
@@ -141,23 +148,6 @@ export class TaskSummaries {
       .some((task) => task.threadId === thread.id);
     if (followed) this.options.registry.saveSummary(thread.id, eventKey, summary);
     return summary;
-  }
-
-  /** Null when `work` takes longer than SUMMARY_TIMEOUT_MS. */
-  private withTimeout<T>(work: Promise<T>): Promise<T | null> {
-    return new Promise((resolve, reject) => {
-      const cancel = this.options.clock.schedule(SUMMARY_TIMEOUT_MS, () => resolve(null));
-      work.then(
-        (summary) => {
-          cancel();
-          resolve(summary);
-        },
-        (error) => {
-          cancel();
-          reject(error);
-        },
-      );
-    });
   }
 }
 

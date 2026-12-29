@@ -17,6 +17,7 @@ import type { VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine
 import { allActivity, finishedSince24Hours } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import { awarenessOf } from "./awareness.ts";
+import { withTimeout } from "./clock.ts";
 import { Confirmations } from "./confirmations.ts";
 import { planQuotaRefusal } from "./engineChoice.ts";
 import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
@@ -121,6 +122,9 @@ const IDLE_WARNING_MS = 30_000;
 /** Share of the daily budget at which the assistant warns once per session. */
 const BUDGET_WARNING_SHARE = 0.8;
 
+/** T3 gives a question in a few milliseconds. A slower T3 must not hold the first words. */
+const READ_REQUEST_MS = 500;
+
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Tu es en sourdine depuis un moment : je coupe dans 30 secondes. Réactive le micro pour continuer.";
@@ -165,13 +169,19 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.byDevice.get(deviceId);
     if (session === undefined || session.id !== sessionId) return false;
     if (event === "connected") {
-      const shell = this.options.shell();
-      this.say(session, shell === null ? T3_AWAY : briefing(shell, this.lastEndedAt));
+      this.sayFirstWords(session);
       return true;
     }
     session.muted = event === "mute";
     if (event === "unmute") this.markActivity(session);
     return true;
+  }
+
+  private async sayFirstWords(session: ActiveSession) {
+    const { tasks, clock } = this.options;
+    const request = await withTimeout(clock, READ_REQUEST_MS, tasks.onlyRequest());
+    const shell = this.options.shell();
+    this.say(session, shell === null ? T3_AWAY : briefing(shell, this.lastEndedAt, request));
   }
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */

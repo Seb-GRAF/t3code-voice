@@ -2,6 +2,7 @@
 // "qu'est-ce qui tourne ?" at once instead of waiting for a tool, and the news it opens with.
 
 import type { ActivityItem } from "../ports/apiServer.ts";
+import type { AgentRequest } from "../ports/t3Backend.ts";
 import { allActivity, finishedSince24Hours } from "./activity.ts";
 import { waitingSentence } from "./announcementText.ts";
 import type { ShellState } from "./shellState.ts";
@@ -30,8 +31,15 @@ export function tasksState(shell: ShellState | null, now: Date): string {
   ].join("\n");
 }
 
-/** The first words of a conversation. `since` is when the last one ended (ISO date), or null. */
-export function briefing(shell: ShellState, since: string | null): string {
+/**
+ * The first words of a conversation. `since` is when the last one ended (ISO date), or null.
+ * `request` is what the only waiting task asks. It comes last, so the user can answer it.
+ */
+export function briefing(
+  shell: ShellState,
+  since: string | null,
+  request: AgentRequest | null,
+): string {
   const { running, finished } = allActivity(shell);
   const waiting = running.filter((item) => item.state !== "running");
   const working = running.length - waiting.length;
@@ -41,7 +49,7 @@ export function briefing(shell: ShellState, since: string | null): string {
   sentences.push(workOf(working, news.length === 0 && waiting.length === 0));
   const [first] = waiting;
   if (waiting.length === 1 && first !== undefined) {
-    sentences.push(waitingSentence(nameOf(first), first.state, null));
+    sentences.push(waitingSentence(nameOf(first), first.state, request));
   } else if (waiting.length > 1) {
     sentences.push(`Et ça coince à ${waiting.length} endroits, on t'attend : ${namesOf(waiting)}.`);
   }

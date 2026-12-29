@@ -75,7 +75,9 @@ Routes:
   be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
-  its first words: what finished since the last call, how much runs, what waits), and
+  its first words: what finished since the last call, how much runs, and what waits. When
+  one task waits, it reads its question with the options, or what its permission request
+  asks), and
   `{"type": "mute"}` or `{"type": "unmute"}` for the microphone. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
@@ -526,7 +528,7 @@ src/
     announcementQueue.ts     per-session queue, spoken at the next gap, else pushed
     announcementText.ts      what an announcement says, in French
     taskSummaries.ts         summaries of finished runs, made once and cached
-    clock.ts                 the real clock
+    clock.ts                 the real clock, and a time limit on a clock
     secrets.ts               masks credentials in anything the companion prints
   adapters/
     t3-websocket/            T3 over /ws: connector, backend, RPC frames, wire translation,

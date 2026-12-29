@@ -31,6 +31,7 @@ function setup({
   start = undefined as number | undefined,
 } = {}) {
   const engine = new FakeVoiceEngine();
+  const backend = new FakeT3Backend();
   const clock = new FakeClock(start);
   const logs: string[] = [];
   const revoked = new Set<string>();
@@ -39,7 +40,7 @@ function setup({
     engine,
     shell: () => connectedShell,
     tasks: new VoiceTasks({
-      backend: new FakeT3Backend(),
+      backend,
       registry: new InMemoryTaskRegistry(),
       shell: () => connectedShell,
       summaries: unusedSummaries(clock),
@@ -56,6 +57,7 @@ function setup({
   });
   return {
     engine,
+    backend,
     clock,
     logs,
     sessions,
@@ -169,7 +171,7 @@ describe("the state of the tasks", () => {
     ]);
   });
 
-  test("the first words tell the news since the last call", async () => {
+  test("the first words tell the news since the last call, then read the question of the only task that waits", async () => {
     const shell = shellWith(joombo, [running]);
     const run = setup({ shell, start: Date.parse("2026-10-26T10:00:00Z") });
     const { sessionId } = await openOne(run.sessions);
@@ -186,8 +188,38 @@ describe("the state of the tasks", () => {
         asks("t2", "Base", "user_input"),
       ],
     });
+    run.backend.requests.set("request of t2", {
+      type: "questions",
+      questions: [
+        {
+          id: "q1",
+          text: "Quelle base ?",
+          options: [
+            { label: "Postgres", value: "pg" },
+            { label: "SQLite", value: "sqlite" },
+          ],
+          multiSelect: false,
+          allowsFreeAnswer: true,
+        },
+      ],
+    });
+
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo coince et compte sur toi.",
+      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo coince et compte sur toi. Quelle base ? Au choix : Postgres ou SQLite.",
+    ]);
+  });
+
+  test("the first words say what a permission request asks", async () => {
+    const run = setup({ shell: shellWith(joombo, [asks("t2", "Tag", "command")]) });
+    run.backend.requests.set("request of t2", {
+      type: "permission",
+      permission: "command",
+      prompt: "git tag v2",
+      reason: null,
+    });
+
+    assert.deepEqual(await firstWords(run), [
+      "Salut ! Rien ne tourne. «Tag» sur Joombo demande une autorisation de type command : git tag v2.",
     ]);
   });
 
@@ -198,6 +230,20 @@ describe("the state of the tasks", () => {
 
     assert.deepEqual(await firstWords(run), [
       "Salut ! Rien ne tourne. Et ça coince à 2 endroits, on t'attend : «Base» sur Joombo et «Tag» sur Joombo.",
+    ]);
+  });
+
+  test("a T3 slow to give the question does not hold the first words", async () => {
+    const run = setup({ shell: shellWith(joombo, [asks("t2", "Base", "user_input")]) });
+    run.backend.readRequest = () => new Promise(() => {});
+
+    const spoken = await firstWords(run);
+    assert.deepEqual(spoken, []);
+    run.clock.advance(500);
+    await settle();
+
+    assert.deepEqual(spoken, [
+      "Salut ! Rien ne tourne. «Base» sur Joombo coince et compte sur toi.",
     ]);
   });
 

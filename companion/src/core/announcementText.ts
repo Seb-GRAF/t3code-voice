@@ -2,7 +2,7 @@
 
 import type { ActivityItem } from "../ports/apiServer.ts";
 import type { PushNotification } from "../ports/pushSender.ts";
-import type { AgentRequest, ThreadError } from "../ports/t3Backend.ts";
+import type { AgentRequest, RequestQuestion, ThreadError } from "../ports/t3Backend.ts";
 
 /** An event of a followed task, ready to be spoken or pushed. */
 export interface Announcement {
@@ -55,18 +55,18 @@ export function waitingSentence(
   state: ActivityItem["state"],
   request: AgentRequest | null,
 ): string {
+  if (request?.type === "permission") {
+    const { permission, prompt, reason } = request;
+    return `${task} demande une autorisation de type ${permission} : ${prompt ?? reason ?? "sans détail"}.`;
+  }
   const waits =
     state === "waiting_for_input" ? "coince et compte sur toi." : "demande une autorisation.";
-  return `${task} ${waits}${spokenRequest(request)}`;
+  return `${task} ${waits}${request === null ? "" : spokenQuestions(request.questions)}`;
 }
 
-function spokenRequest(request: AgentRequest | null): string {
-  if (request === null) return "";
-  if (request.type === "permission") {
-    return ` Type : ${request.permission}. ${request.prompt ?? request.reason ?? ""}`;
-  }
+function spokenQuestions(questions: RequestQuestion[]): string {
   const oneOf = new Intl.ListFormat("fr", { type: "disjunction" });
-  return request.questions
+  return questions
     .map(({ text, options }) => {
       const choices = oneOf.format(options.map((option) => option.label));
       return ` ${text}${choices === "" ? "" : ` Au choix : ${choices}.`}`;

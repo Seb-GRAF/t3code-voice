@@ -447,6 +447,12 @@ export class VoiceTasks {
     return { task: waiting.name, ...spokenRequest(waiting.request) };
   }
 
+  /** What the only task that waits asks, for the first words. Null when T3 only shows it on screen. */
+  async onlyRequest(): Promise<AgentRequest | null> {
+    const waiting = await this.waitingRequest("read_request", null);
+    return waiting.kind === "found" ? waiting.request : null;
+  }
+
   /**
    * answer_request: sends the user's answer to every question of the request. Each answer is
    * one of the options, or the user's own words when the question takes them.
