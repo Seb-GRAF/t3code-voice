@@ -44,8 +44,11 @@ export interface VoiceSessions {
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean;
 }
 
-/** "mute": the app turned its microphone off (the user, the AirPods, or the AirPods removed). */
-export type SessionEvent = "mute" | "unmute";
+/**
+ * "connected": the phone hears the voice engine from now on. "mute": the app turned its
+ * microphone off (the user, the AirPods, or the AirPods removed).
+ */
+export type SessionEvent = "connected" | "mute" | "unmute";
 
 export interface OpenSessionRequest {
   /** The iPhone's WebRTC SDP offer. */

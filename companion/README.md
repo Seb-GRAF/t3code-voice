@@ -73,11 +73,16 @@ Routes:
   `400` `invalid_offer`, `403` `budget_reached` (today's API sessions cost the daily
   budget, and Codex cannot be used), `502` `voice_engine_failed` (OpenAI refused or cannot
   be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
-- `POST /sessions/:id/events` tells the companion about the app's microphone. Body
-  `{"type": "mute"}` or `{"type": "unmute"}`. It answers `204`, `400` `invalid_event`, or
-  `404` when the device has no session with this id.
+- `POST /sessions/:id/events` tells the companion what happens in the app. Body
+  `{"type": "connected"}` once the voice engine started the session (the assistant then says
+  its first words: what finished since the last call, what waits, how much runs), and
+  `{"type": "mute"}` or `{"type": "unmute"}` for the microphone. It answers `204`, `400`
+  `invalid_event`, or `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
+
+On Codex, the voice model gets the state of the tasks when the session opens, and again each
+time it changes, so it answers "qu'est-ce qui tourne ?" without a tool call.
 
 During a session the companion answers the voice model's tools from T3's state:
 
@@ -95,10 +100,11 @@ During a session the companion answers the voice model's tools from T3's state:
   busy folder, asks for a "oui" first (see below). A new worktree asked for in a repository
   with no branch starts nothing (`worktree_unavailable`). Several projects with the title the user said start nothing:
   the answer lists their folder names, and the model calls again with `folder`. A model
-  that fits several models, with or without its agent named, answers `ambiguous_model`
-  with each agent and model;
-- `send_message` sends a follow-up to a followed task, in its thread. A task is named by
-  its spoken name, or by its spoken name and project ("tests Reviews de joombo"): `queue` (default)
+  named without its version ("Sonnet") is the newest one. A name that fits different models
+  ("Claude"), with or without its agent named, answers `ambiguous_model` with each agent and
+  model;
+- `send_message` sends a follow-up to any task, in its thread. A task is named by its spoken
+  name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
   after the agent's current turn, `steer` into it;
 - `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
   started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
@@ -109,9 +115,15 @@ During a session the companion answers the voice model's tools from T3's state:
   queued runs cancelled), after a "oui". It takes a followed task's spoken name, else the
   title of any thread. A task with no run answers `not_running`. The task stays followed,
   and "non, arrête" cancels nothing after it;
-- `follow_thread` / `unfollow_thread` follow any thread by its title, or stop following
-  a task by its spoken name. Two threads with one title are offered as "<title> sur
-  <project>";
+- `read_request` gives what an agent asks the user: its questions with their options, or the
+  permission it needs. Without a task name, it takes the only task that waits. A secret or a
+  sign-in answers `answer_in_t3`;
+- `answer_request` sends the user's answers, one list per question: options by their label,
+  or the user's own words where the question takes them. An answer that fits no option sends
+  nothing (`unknown_option`);
+- `decide_permission` refuses a permission at once, or allows that one request after a "oui";
+- `unfollow_thread` silences a task: its news is no longer announced. `follow_thread`
+  announces it again. Two threads with one title are offered as "<title> sur <project>";
 - `summarize_thread` gives a task's status from T3 and a spoken summary of its whole
   conversation, also while the agent runs. When T3's status changes while the summary is
   made, the new status comes with no summary. A failure also gives its cause and `resumes_at`.
@@ -173,9 +185,10 @@ A code sent before any question of the session is made up: the voice model fille
 optional field. The companion logs `confirmation ignored` and runs the call as a first call,
 so a risky action still asks its question.
 
-While a session is open, the companion announces the news of each followed task: a run
-that completed (after 5 s, in case the agent goes on) with a short summary, a run that
-failed with its cause and when it can resume, a question or a permission request. It
+While a session is open, the companion announces the news of every task, except the silenced
+ones: a run that completed (after 5 s, in case the agent goes on) with a short summary, a run
+that failed with its cause and when it can resume, a question with its options, or a
+permission request. What T3 already showed when `serve` started is not news. The companion
 speaks at the next 2 s gap in the conversation, and each event once, even after a
 reconnect or a restart. With no session open, the news goes to the push sender, which
 only logs it until ntfy (#25).
@@ -192,7 +205,7 @@ at most after the first close sent. The logs say when a session opens and ends, 
 cost, never what was said, asked or answered.
 
 A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 20 minutes
-(`voice.idleMinutesWhileTasksRun`) while a followed task runs. While T3 is away, the limit
+(`voice.idleMinutesWhileTasksRun`) while a task runs. While T3 is away, the limit
 it had when T3 was last reachable holds. The user speaking, a tool call, an announcement and
 unmuting start the silence again; the assistant speaking alone does not. A muted phone sends
 no audio, so muted time counts as silence. 30 s before the
@@ -226,8 +239,8 @@ session stays on it until it ends:
 - **GPT-Live** (`gpt-live-1`), with the OpenAI key in `openai.env`, at $0.05 per minute.
 
 When a session opens, the companion reads the plan's quota (`account/rateLimits/read`, on a
-short-lived `codex app-server`, about 1 s). It takes the lower of the two limits, the 5-hour
-window and the week:
+short-lived `codex app-server`, about 1 s). It takes the lower of the limits the plan
+reports, the 5-hour window and the week; some plans have the week only:
 
 | What the companion finds | Engine |
 |---|---|
@@ -237,7 +250,8 @@ window and the week:
 
 The log line of each choice gives the reason, for example
 `t3-voice: no plan engine for device d1: 15 % of the plan's quota is left, under 20 %.`
-Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`.
+Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`: set a low
+`voice.minPlanQuotaPercent` to keep voice until the quota is nearly used up.
 
 Codex is a server requirement for voice on the plan: install it (`npm install -g
 @openai/codex`) and log in with your ChatGPT account (`codex login`), as the user the
@@ -287,12 +301,13 @@ of the plan's quota (0 to 100) below which sessions open on GPT-Live. `delegatio
 the user's requests to; it calls the companion's tools by name. It is billed per token, on
 top of GPT-Live's $0.05 per minute.
 
-`summaryModel` is the cheap text model that summarizes what an agent did. When a followed
+`summaryModel` is the cheap text model that summarizes what an agent did. When a
 task completes, it reads the agent's last messages of the run, and the announcement speaks
 its summary. For `summarize_thread`, it reads the thread's first message and its latest
 ones, up to 16,000 characters. That summary is kept in memory until the thread's last
 message, its length or T3's status changes. Every call uses `store: false`. Without an
-OpenAI key there are no summaries.
+OpenAI key, `gpt-6-luna` writes the summaries on the ChatGPT plan, each in one turn of an
+ephemeral Codex thread (about 4 s).
 
 `publicUrl` is the HTTPS address the iPhone reaches the companion at. `t3-voice pair` puts it
 in the QR code, and needs it.
@@ -322,11 +337,38 @@ companion finds `codex` there. After a Node upgrade (with nvm, for example), run
 line again, then `systemctl --user daemon-reload` and
 `systemctl --user restart t3-voice`.
 
+### As a launchd agent (macOS)
+
+```sh
+cd companion
+sed -e "s|@NODE@|$(command -v node)|" -e "s|@MAIN@|$PWD/dist/main.js|" -e "s|@PATH@|$PATH|" \
+  -e "s|@LOG@|$HOME/Library/Logs/t3-voice.log|" \
+  deploy/t3-voice.plist > ~/Library/LaunchAgents/t3-voice.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/t3-voice.plist
+tail -f ~/Library/Logs/t3-voice.log              # logs
+launchctl kickstart -k gui/$(id -u)/t3-voice     # restart, after `npm run build`
+launchctl bootout gui/$(id -u)/t3-voice          # stop and unload
+```
+
+It runs while you are logged in, and only while the Mac is awake.
+
 ### Publish it over HTTPS
 
 The phone needs an HTTPS address. Keep the companion on loopback and put a TLS proxy or a
-tunnel in front of it. With a Cloudflare Tunnel (`voice.example.com` stands for your
-hostname):
+tunnel in front of it.
+
+With Tailscale, only the devices of your tailnet can reach the companion, so the iPhone must
+be connected to it. MagicDNS and HTTPS certificates must be on in the Tailscale admin console:
+
+1. `tailscale serve --bg 8787` prints the address, `https://<machine>.<tailnet>.ts.net`. When
+   another program already listens on port 443, add `--https=8443`; the address then ends
+   with `:8443`.
+2. Set `"clientIpHeader": "x-forwarded-for"` and that address as `"publicUrl"` in
+   `config.json`, and restart the service.
+3. Check from another device: `curl -i https://<machine>.<tailnet>.ts.net/activity` must
+   answer `401`.
+
+With a Cloudflare Tunnel (`voice.example.com` stands for your hostname):
 
 1. Add an ingress rule above the catch-all rule in the tunnel config, then restart
    `cloudflared`:
@@ -385,7 +427,7 @@ open, and prints the `chmod` command that fixes it.
 | `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates. Never a token itself. Only `serve` writes it |
 | `revoked/<device id>.json` | One file per `t3-voice devices revoke`: the date. Only the CLI writes them. A damaged file still revokes its device |
 | `pairing-windows/<SHA-256 of the code>.json` | While `t3-voice pair` runs: the window's expiry. Never the code itself. Only `pair` writes them; each `pair` touches only its own |
-| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
+| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The threads the user silenced. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
 | `openai.env` | OpenAI key (secret): a line `OPENAI_API_KEY=sk-...`. Without it, `serve` runs, and voice sessions open on Codex only |
 
 Secrets are never printed or logged.
@@ -397,7 +439,7 @@ reads `/.well-known/t3/environment` and refuses to run unless:
 
 - the orchestration protocol is 2;
 - the server version is one it was tested with (`DEFAULT_T3_PIN` in
-  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0` and `0.1.1`);
+  `src/adapters/t3-websocket/compatibility.ts`, currently `0.1.0`, `0.1.1`, `0.1.9` and `0.1.19-nightly.20261229.6965`);
 - the capabilities it requires are advertised (none yet: add a flag to the pin when a
   feature starts to depend on it).
 
@@ -411,14 +453,16 @@ To support a new T3 version, once T3 has installed it in `~/.t3/runtime/versions
 
 To unblock one machine before a release, list the versions in `t3.acceptedServerVersions` in
 its `config.json`. The list replaces the pinned versions, so also list the ones still in use.
+On a nightly T3, which changes every day, `["*"]` accepts any version; the protocol number is
+still checked.
 
 ## Supported Codex versions (fail closed)
 
 Codex's `thread/realtime/*` API is experimental: it changed between Codex 0.156 and 0.165.
 Each time the companion starts a `codex app-server`, it reads the Codex version (from the
 `userAgent` that `initialize` returns). It uses Codex only when the version is in
-`DEFAULT_CODEX_VERSIONS` (`src/adapters/codex-live/compatibility.ts`, currently `0.163.0`).
-Otherwise sessions open on GPT-Live. A version range is never accepted.
+`DEFAULT_CODEX_VERSIONS` (`src/adapters/codex-live/compatibility.ts`, currently `0.163.0`,
+`0.167.1` and `0.180.0`). Otherwise sessions open on GPT-Live. A version range is never accepted.
 
 To support a new Codex version:
 
@@ -430,7 +474,7 @@ To support a new Codex version:
 
 No automated test runs the real Codex, because a session draws from the plan's quota. To
 unblock one machine before a release, list the versions in `voice.acceptedCodexVersions` in
-its `config.json`. The list replaces the pinned versions.
+its `config.json`. The list replaces the pinned versions; `["*"]` accepts any version.
 
 ## Code map
 
@@ -465,10 +509,11 @@ src/
                              or at the daily budget; records usage
     engineChoice.ts          whether the plan's quota lets a session open on Codex
     voiceConversation.ts     French instructions and tool definitions for the voice model
-    voiceTasks.ts            the task tools: start, message, follow, details, cancel
+    voiceTasks.ts            the task tools: start, message, answer, follow, details, cancel
+    tasksState.ts            the state of the tasks and the first words, for the voice model
     spokenNames.ts           short French names for tasks, and finding a task by name
     folderClaims.ts          project folders a voice start just took
-    announcements.ts         watches followed tasks: 5 s settle, one announcement per event
+    announcements.ts         watches every task: 5 s settle, one announcement per event
     announcementQueue.ts     per-session queue, spoken at the next gap, else pushed
     announcementText.ts      what an announcement says, in French
     taskSummaries.ts         summaries of finished runs, made once and cached
@@ -483,14 +528,16 @@ src/
     http/                    the HTTP API: token check and rate limits on every route
     gpt-live/                VoiceEngine on OpenAI GPT-Live: session creation with the
                              phone's offer, control channel for tool calls and speech
-    codex-live/              VoiceEngine and PlanQuota on `codex app-server`: pinned
-                             version check, realtime over WebRTC, the Codex thread's tools
+    codex-live/              VoiceEngine, PlanQuota and the summaries' text requests on
+                             `codex app-server`: pinned version check, realtime over WebRTC,
+                             the Codex thread's tools
     task-registry/           TaskRegistry on SQLite (tasks.sqlite, node:sqlite)
     openai-summarizer/       Summarizer on OpenAI's Responses API
     log-push/                PushSender that only logs, until ntfy
     cli/                     `t3-voice` commands (setup, status, serve, pair, devices)
 deploy/
   t3-voice.service           systemd user unit template
+  t3-voice.plist             launchd agent template (macOS)
 ```
 
 ## Tests

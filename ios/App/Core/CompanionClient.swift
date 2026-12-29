@@ -116,8 +116,8 @@ struct CompanionClient {
         }
     }
 
-    /// Tells the companion the microphone was muted or unmuted. A session it no longer has
-    /// has nothing to count.
+    /// Tells the companion the call is connected, or the microphone was muted or unmuted. A
+    /// session it no longer has has nothing to say or count.
     func send(_ event: SessionEvent, in session: OpenedSession) async throws {
         let body = try JSONEncoder().encode(["type": event.rawValue])
         let response = try await sendWithToken(
@@ -216,6 +216,8 @@ private struct SessionAnswer: Decodable {
 
 /// What the app tells the companion about its session (`POST /sessions/:id/events`).
 enum SessionEvent: String {
+    /// The phone hears the voice engine: the companion says the first words.
+    case connected
     case mute
     case unmute
 }

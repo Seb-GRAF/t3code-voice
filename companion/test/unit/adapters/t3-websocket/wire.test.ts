@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { toProject, toShellEvent } from "../../../../src/adapters/t3-websocket/wire.ts";
+import {
+  toAgentRequest,
+  toProject,
+  toRequestResponse,
+  toShellEvent,
+} from "../../../../src/adapters/t3-websocket/wire.ts";
 import { shellSnapshot, wireProject, wireThread } from "./fakes.ts";
 
 describe("toShellEvent", () => {
@@ -45,7 +50,7 @@ describe("toShellEvent", () => {
       thread: wireThread("t1", {
         status: "running",
         activityRunStatus: "running",
-        pendingRuntimeRequest: { id: "r1", kind: "user_input", createdAt: "x", blocking: false },
+        pendingRuntimeRequest: { id: "r1", kind: "user_input", createdAt: "x", userOnly: false },
         lastError: "Provider hiccup",
         lastErrorClass: "provider_error",
         lineage: { parentThreadId: "t0", relationshipToParent: "subagent", rootThreadId: "t0" },
@@ -57,7 +62,7 @@ describe("toShellEvent", () => {
     assert.deepEqual(event.thread.pendingRequest, {
       id: "r1",
       kind: "user_input",
-      blocking: false,
+      userOnly: false,
     });
     assert.deepEqual(event.thread.lastError, {
       message: "Provider hiccup",
@@ -81,6 +86,7 @@ describe("toShellEvent", () => {
         pendingBackgroundTasks: [
           { taskId: "a", kind: "command", description: "npm run dev" },
           { taskId: "b", kind: "subagent" },
+          { taskId: "c", kind: "monitor", awaited: true, needsUserAction: true },
         ],
         settledOverride: "settled",
       }),
@@ -89,7 +95,12 @@ describe("toShellEvent", () => {
     assert.equal(event?.type, "thread.updated");
     if (event?.type !== "thread.updated") return;
     assert.equal(event.thread.latestRunId, "run-2");
-    assert.deepEqual(event.thread.backgroundTaskKinds, ["command", "subagent"]);
+    const silent = { description: null, awaited: false, needsUserAction: false };
+    assert.deepEqual(event.thread.backgroundTasks, [
+      { ...silent, kind: "command", description: "npm run dev" },
+      { ...silent, kind: "subagent" },
+      { ...silent, kind: "monitor", awaited: true, needsUserAction: true },
+    ]);
     assert.equal(event.thread.settled, true);
   });
 
@@ -103,7 +114,7 @@ describe("toShellEvent", () => {
 
     if (event?.type !== "thread.updated") return assert.fail("not a thread update");
     assert.equal(event.thread.latestRunId, null);
-    assert.deepEqual(event.thread.backgroundTaskKinds, []);
+    assert.deepEqual(event.thread.backgroundTasks, []);
     assert.equal(event.thread.settled, false);
   });
 
@@ -189,4 +200,69 @@ describe("toProject", () => {
     assert.equal(project.newThreadWorkspace, null);
     assert.equal(project.defaultModel, null);
   });
+});
+
+describe("toAgentRequest", () => {
+  const question = {
+    id: "q1",
+    header: "Base",
+    question: "Quelle base ?",
+    options: [
+      { label: "Postgres", description: "" },
+      { label: "SQLite", value: "lite" },
+    ],
+  };
+
+  test("reads the questions of the request that waits, not of an older one", () => {
+    const projection = {
+      turnItems: [
+        { type: "user_input_request", requestId: "r0", questions: [] },
+        { type: "assistant_message", text: "Une question." },
+        { type: "user_input_request", requestId: "r1", questions: [question] },
+      ],
+    };
+    assert.deepEqual(toAgentRequest(projection, "r1"), {
+      type: "questions",
+      questions: [
+        {
+          id: "q1",
+          text: "Quelle base ?",
+          options: [
+            { label: "Postgres", value: "Postgres" },
+            { label: "SQLite", value: "lite" },
+          ],
+          multiSelect: false,
+          allowsFreeAnswer: true,
+        },
+      ],
+    });
+  });
+
+  test("reads a permission, and gives null for a request the projection does not hold", () => {
+    const projection = {
+      turnItems: [
+        {
+          type: "approval_request",
+          requestId: "r1",
+          requestKind: "command",
+          prompt: "rm -rf dist",
+        },
+      ],
+    };
+    assert.deepEqual(toAgentRequest(projection, "r1"), {
+      type: "permission",
+      permission: "command",
+      prompt: "rm -rf dist",
+      reason: null,
+    });
+    assert.equal(toAgentRequest(projection, "r2"), null);
+  });
+});
+
+test("toRequestResponse sends the answers, or the decision, as T3's respond command", () => {
+  const command = toRequestResponse("c1", "t1", "r1", { answers: { q1: "Postgres" } });
+  assert.equal(command.type, "runtime-request.respond");
+  assert.equal(command.requestId, "r1");
+  assert.deepEqual(command.answers, { q1: "Postgres" });
+  assert.equal(toRequestResponse("c2", "t1", "r1", { decision: "decline" }).decision, "decline");
 });

@@ -47,6 +47,9 @@ export interface TaskRegistry {
   follow(task: FollowedTask): void;
   /** False when the thread was not followed. */
   unfollow(threadId: string): boolean;
+  /** Stops following the thread, and keeps its later news silent until it is followed again. */
+  silence(threadId: string): void;
+  isSilenced(threadId: string): boolean;
   /** Records the event just spoken or pushed, so it is never told twice. Nothing when unfollowed. */
   markAnnounced(threadId: string, state: string, eventKey: string): void;
   /** Keeps the summary of one event of the thread, until the thread is unfollowed. */

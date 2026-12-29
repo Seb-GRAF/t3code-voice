@@ -12,6 +12,10 @@ import {
   withTimeout,
 } from "./codexRpc.ts";
 
+/** Lengths of the plan's windows, in minutes. */
+const FIVE_HOURS = 300;
+const WEEK = 10_080;
+
 export class CodexPlanQuota implements PlanQuota {
   private readonly options: CodexAppServerOptions;
 
@@ -45,10 +49,12 @@ function readingOf(limits: WireJson): PlanQuotaReading {
   // The `codex` bucket is the one voice and the coding agents draw from.
   const snapshot = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;
   const reachedType = snapshot?.rateLimitReachedType;
+  // A plan with a weekly limit only has it as `primary`, so the length tells which is which.
+  const windowOf = (minutes: number) =>
+    [snapshot?.primary, snapshot?.secondary].find((each) => each?.windowDurationMins === minutes);
   return {
-    // Codex sends the 5-hour window as `primary` and the week as `secondary`.
-    fiveHourPercentLeft: percentLeft(snapshot?.primary),
-    weekPercentLeft: percentLeft(snapshot?.secondary),
+    fiveHourPercentLeft: percentLeft(windowOf(FIVE_HOURS)),
+    weekPercentLeft: percentLeft(windowOf(WEEK)),
     // Codex says null means "unknown": only an explicit true lets voice draw from the plan.
     limitReached:
       limits?.ordinaryUsageAllowed !== true || (reachedType !== null && reachedType !== undefined),

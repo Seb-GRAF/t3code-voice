@@ -82,7 +82,7 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     },
     codexVoice: (settings) => {
       codexSettings.push(settings);
-      return { engine: codexEngine, quota: planQuota };
+      return { engine: codexEngine, quota: planQuota, summarizer: new FakeSummarizer() };
     },
     summarizer: (settings) => {
       summarizers.push(settings);
@@ -197,13 +197,13 @@ describe("runServe", () => {
         }),
         thread("t2", {
           title: "Bump Rails",
-          pendingRequest: { id: "r1", kind: "command", blocking: true },
+          pendingRequest: { id: "r1", kind: "command", userOnly: false },
           activeRunStatus: "running",
           updatedAt: "2026-10-26T11:50:00.000Z",
         }),
         thread("t3", {
           title: "Which database?",
-          pendingRequest: { id: "r2", kind: "user_input", blocking: true },
+          pendingRequest: { id: "r2", kind: "user_input", userOnly: false },
           updatedAt: "2026-10-26T11:40:00.000Z",
         }),
         thread("t4", {
@@ -300,17 +300,17 @@ describe("runServe", () => {
         thread("checkpoint", { status: "waiting", updatedAt: recent }),
         thread("auth", {
           status: "running",
-          pendingRequest: { id: "r1", kind: "auth_refresh", blocking: true },
+          pendingRequest: { id: "r1", kind: "auth_refresh", userOnly: false },
           updatedAt: recent,
         }),
         thread("async-question", {
           status: "running",
-          pendingRequest: { id: "r2", kind: "user_input", blocking: false },
+          pendingRequest: { id: "r2", kind: "user_input", userOnly: false },
           updatedAt: recent,
         }),
         thread("question-after-run", {
           status: "completed",
-          pendingRequest: { id: "r3", kind: "user_input", blocking: false },
+          pendingRequest: { id: "r3", kind: "user_input", userOnly: false },
           updatedAt: recent,
         }),
       ];
@@ -323,7 +323,7 @@ describe("runServe", () => {
         starting: "running",
         checkpoint: "running",
         auth: "running",
-        "async-question": "running",
+        "async-question": "waiting_for_input",
         "question-after-run": "waiting_for_input",
       });
       assert.deepEqual(states(run.activity()?.finished), { done: "completed" });

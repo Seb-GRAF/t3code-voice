@@ -1,10 +1,10 @@
-// T3's awareness rule (upstream `projectThreadAwarenessV2`, T3 0.1.1), ported to the
+// T3's awareness rule (upstream `projectThreadAwarenessV2`, T3 0.1.19), ported to the
 // companion's Thread: which threads are running, finished, or wait for the user.
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { awarenessOf, eventKeyOf } from "../../../src/core/awareness.ts";
-import { thread } from "../builders.ts";
+import { backgroundTask, thread } from "../builders.ts";
 
 describe("awarenessOf", () => {
   test("a run being prepared, started, running or capturing its checkpoint is running", () => {
@@ -34,49 +34,51 @@ describe("awarenessOf", () => {
   });
 
   test("background work that wakes the agent keeps a completed run running", () => {
-    for (const kind of ["subagent", "monitor", "background_task", "a_kind_from_later"]) {
+    for (const kind of ["subagent", "background_task", "a_kind_from_later"]) {
       assert.equal(
-        awarenessOf(thread("t", { status: "completed", backgroundTaskKinds: [kind] })),
+        awarenessOf(thread("t", { status: "completed", backgroundTasks: [backgroundTask(kind)] })),
         "running",
         kind,
       );
     }
   });
 
-  test("a command left running, like a dev server, does not hold the completion", () => {
-    assert.equal(
-      awarenessOf(thread("t", { status: "completed", backgroundTaskKinds: ["command"] })),
-      "completed",
-    );
+  test("a command or a monitor holds the completion only when the agent waits for it", () => {
+    for (const kind of ["command", "monitor"]) {
+      const left = thread("t", { status: "completed", backgroundTasks: [backgroundTask(kind)] });
+      const awaited = { ...left, backgroundTasks: [backgroundTask(kind, { awaited: true })] };
+      assert.equal(awarenessOf(left), "completed", kind);
+      assert.equal(awarenessOf(awaited), "running", kind);
+    }
   });
 
-  test("a blocking question waits for input, even while the run is live", () => {
-    const question = { id: "r1", kind: "user_input", blocking: true };
+  test("work only the user can end, like a sign-in link, waits for input", () => {
+    const signIn = backgroundTask("command", { awaited: true, needsUserAction: true });
     assert.equal(
-      awarenessOf(thread("t", { status: "running", pendingRequest: question })),
+      awarenessOf(thread("t", { status: "completed", backgroundTasks: [signIn] })),
       "waiting_for_input",
     );
   });
 
-  test("an async question waits for input only once the run is no longer live", () => {
-    const question = { id: "r1", kind: "user_input", blocking: false };
+  test("a run the user stopped, or a check with nothing to say, is no result", () => {
+    assert.equal(awarenessOf(thread("t", { status: "completed", latestRunSilent: true })), null);
+  });
+
+  test("a question waits for input, even while the run is live", () => {
+    const question = { id: "r1", kind: "user_input", userOnly: false };
     assert.equal(
       awarenessOf(thread("t", { status: "running", pendingRequest: question })),
-      "running",
-    );
-    assert.equal(
-      awarenessOf(thread("t", { status: "waiting", pendingRequest: question })),
       "waiting_for_input",
     );
   });
 
   test("a permission request waits for approval; an auth refresh does not", () => {
-    const permission = { id: "r1", kind: "command", blocking: true };
+    const permission = { id: "r1", kind: "command", userOnly: false };
     assert.equal(
       awarenessOf(thread("t", { status: "running", pendingRequest: permission })),
       "waiting_for_approval",
     );
-    const refresh = { id: "r2", kind: "auth_refresh", blocking: true };
+    const refresh = { id: "r2", kind: "auth_refresh", userOnly: false };
     assert.equal(
       awarenessOf(thread("t", { status: "running", pendingRequest: refresh })),
       "running",
@@ -103,7 +105,7 @@ describe("eventKeyOf", () => {
   });
 
   test("a request that waits for the user is one event per request", () => {
-    const question = { id: "r1", kind: "user_input", blocking: true };
+    const question = { id: "r1", kind: "user_input", userOnly: false };
     assert.equal(
       eventKeyOf(thread("t", { status: "running", pendingRequest: question })),
       "waiting_for_input:r1",

@@ -44,6 +44,21 @@ describe("SQLite task registry", () => {
     registry.close();
   });
 
+  test("a silenced thread stays silenced after a restart, until it is followed again", async () => {
+    const path = join(await privateDir(), "tasks.sqlite");
+    const first = SqliteTaskRegistry.open(path);
+    first.follow(followedTask("t1"));
+    first.silence("t1");
+    first.close();
+
+    const second = SqliteTaskRegistry.open(path);
+    assert.deepEqual(second.followedTasks(), []);
+    assert.equal(second.isSilenced("t1"), true);
+    second.follow(followedTask("t1"));
+    assert.equal(second.isSilenced("t1"), false);
+    second.close();
+  });
+
   test("a thread or a spoken name is never followed twice", async () => {
     const registry = SqliteTaskRegistry.open(join(await privateDir(), "tasks.sqlite"));
     registry.follow(followedTask("t1", { spokenName: "tests Reviews" }));
@@ -92,7 +107,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // The schema as it was then: version 3, with a "long" column and no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE usage_records DROP COLUMN billing;
+    db.exec(`DROP TABLE silenced_threads;
+      ALTER TABLE usage_records DROP COLUMN billing;
       DROP TABLE task_summaries;
       CREATE TABLE task_summaries (
         thread_id TEXT NOT NULL,
@@ -184,7 +200,8 @@ describe("SQLite task registry", () => {
     SqliteTaskRegistry.open(path).close();
     // As the registry of #39 left it: four migrations, no "billing" column.
     const db = new DatabaseSync(path);
-    db.exec(`ALTER TABLE usage_records DROP COLUMN billing;
+    db.exec(`DROP TABLE silenced_threads;
+      ALTER TABLE usage_records DROP COLUMN billing;
       INSERT INTO usage_records (session_id, engine, day, started_at, minutes, estimated_cost_usd)
       VALUES ('s0', 'gpt-live-1', '2026-10-25', '2026-10-25T10:00:00.000Z', 2, 0.1);
       PRAGMA user_version = 4;`);
@@ -202,7 +219,8 @@ describe("SQLite task registry", () => {
     old.close();
     // As the registry of #22 left it: two migrations, and summaries with a "long" column.
     const db = new DatabaseSync(path);
-    db.exec(`DROP TABLE usage_records;
+    db.exec(`DROP TABLE silenced_threads;
+      DROP TABLE usage_records;
       ALTER TABLE task_summaries ADD COLUMN long TEXT NOT NULL DEFAULT '';
       PRAGMA user_version = 2;`);
     db.close();

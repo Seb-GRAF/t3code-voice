@@ -14,6 +14,8 @@ export interface VoiceSessionRequest {
   sdpOffer: string;
   /** French instructions for the conversation. They hold no secret. */
   instructions: string;
+  /** The state of the tasks when the session opens, in French. */
+  tasks: string;
   tools: VoiceTool[];
 }
 
@@ -38,6 +40,8 @@ export interface VoiceSession {
   readonly sdpAnswer: string;
   /** Says `text` to the user now, outside of any tool call. */
   speak(text: string): void;
+  /** Replaces what the voice model knows of the tasks, without a word to the user. */
+  updateTasks(tasks: string): void;
   /** Sends the result of a tool call back to the model. `result` must be JSON-serializable. */
   resolveToolCall(callId: string, result: unknown): void;
   /** Ends the session at the engine, which stops billing it. */

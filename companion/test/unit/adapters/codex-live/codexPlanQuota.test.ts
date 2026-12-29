@@ -67,6 +67,20 @@ describe("reading the plan's quota from Codex", () => {
     });
   });
 
+  test("a plan with a weekly limit only has it in the first window", async () => {
+    const { rpc, quota } = setup();
+    const limits = rateLimits({ weekUsed: 25 });
+    const { codex } = limits.rateLimitsByLimitId;
+    codex.primary = codex.secondary;
+    codex.secondary = null;
+    rpc.limits = limits;
+    assert.deepEqual(await quota.read(), {
+      fiveHourPercentLeft: null,
+      weekPercentLeft: 75,
+      limitReached: false,
+    });
+  });
+
   test("is unreadable on a Codex version that is not pinned", async () => {
     const { rpc, quota } = setup();
     rpc.version = "0.166.0";

@@ -98,7 +98,6 @@ export function formatStatus({
 function describeState(thread: Thread): string {
   const request = thread.pendingRequest;
   const runStatus = thread.activeRunStatus ?? thread.status;
-  if (request?.kind === "user_input" && !request.blocking) return `${runStatus}, question pending`;
   if (request?.kind === "user_input") return "waiting for your answer";
   if (request) return `waiting for approval (${request.kind})`;
   return runStatus;

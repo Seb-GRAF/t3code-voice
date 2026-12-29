@@ -40,7 +40,7 @@ final class VoiceSessionControllerTests: XCTestCase {
     // MARK: Starting
 
     func testAfterFaceIDTheOfferGoesToTheCompanionAndTheSessionIsLiveOnceItStarted() async throws {
-        transport.responses = [opened]
+        transport.responses = [opened, response(204)]
 
         await controller.start()
 
@@ -55,6 +55,9 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.state, .live(muted: false))
         XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .live(muted: false)])
+        let event = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s1/events"))
+        XCTAssertEqual(transport.jsonBody(of: event), ["type": "connected"])
     }
 
     func testWithoutFaceIDNothingStarts() async {
@@ -313,7 +316,8 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.state, .idle)
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST"])
+        // The opening and the "connected" event, but no DELETE.
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST"])
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.voice), .idle])
     }
 
@@ -325,7 +329,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .idle)
         XCTAssertEqual(controller.lastFailure, .lost)
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "DELETE"])
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST", "DELETE"])
     }
 
     func testEndingWhileTheCompanionOpensTheSessionClosesItWhenItsAnswerArrives() async throws {

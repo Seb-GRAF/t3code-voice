@@ -191,7 +191,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
       assert.ok(thread?.lastError?.message, "a failed thread carries T3's error");
       // What announcements rely on: the run's id, T3's awareness, and the thread's messages.
       assert.equal(typeof thread?.latestRunId, "string");
-      assert.deepEqual(thread?.backgroundTaskKinds, []);
+      assert.deepEqual(thread?.backgroundTasks, []);
       assert.equal(thread?.settled, false);
       assert.equal(awarenessOf(thread as Thread), "failed");
       assert.equal(eventKeyOf(thread as Thread), `failed:${thread?.latestRunId}`);

@@ -44,10 +44,12 @@ export interface CodexVoiceSettings {
   acceptedVersions?: string[];
 }
 
-/** The Codex voice engine and the quota of the plan it draws from. */
+/** What runs on the ChatGPT plan: the voice engine, its quota, and the summaries. */
 export interface CodexVoice {
   engine: VoiceEngine;
   quota: PlanQuota;
+  /** Used when there is no API key. */
+  summarizer: Summarizer;
 }
 
 /** What the summarizer is built with. `apiKey` is a secret: never print it. */
@@ -126,15 +128,20 @@ export async function runServe({
     ...DEFAULT_SESSION_LIMITS,
     ...config.voice,
   };
+  const codex = codexVoice({
+    model: codexModel,
+    reasoningEffort: codexReasoningEffort,
+    ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
+  });
   const queue = new AnnouncementQueue({ registry, shell, push: pushSender(out), clock, log: out });
   const summaries = new TaskSummaries({
     backend,
-    summarizer: apiKey === null ? null : summarizer({ apiKey, model: summaryModel }),
+    summarizer: apiKey === null ? codex.summarizer : summarizer({ apiKey, model: summaryModel }),
     registry,
     clock,
     log: out,
   });
-  const watcher = new TaskWatcher({ registry, shell, summaries, queue, clock, log: out });
+  const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log: out });
   let fail: (error: Error) => void = () => {};
   const failed = new Promise<never>((_resolve, reject) => {
     fail = reject;
@@ -145,9 +152,11 @@ export async function runServe({
     onEvent: (event) => {
       state.apply(event);
       watcher.check();
+      voiceSessions.tasksChanged();
     },
     onConnectionChange: (change) => {
       connected = change === "connected";
+      voiceSessions.tasksChanged();
     },
     // For example T3 came back as an untested version: stop rather than guess.
     onFatalError: (error) => fail(error),
@@ -160,11 +169,6 @@ export async function runServe({
     );
   }
   const engine = apiKey === null ? null : voiceEngine({ apiKey, model, voice, delegationModel });
-  const codex = codexVoice({
-    model: codexModel,
-    reasoningEffort: codexReasoningEffort,
-    ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
-  });
   const voiceSessions = new VoiceSessionManager({
     engine,
     plan: { engine: codex.engine, quota: codex.quota, minPercentLeft: minPlanQuotaPercent },

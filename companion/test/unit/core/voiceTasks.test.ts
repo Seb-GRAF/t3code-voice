@@ -8,7 +8,7 @@ import { ShellState } from "../../../src/core/shellState.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
-import type { Project, Thread } from "../../../src/ports/t3Backend.ts";
+import type { Project, RequestQuestion, Thread } from "../../../src/ports/t3Backend.ts";
 import { followedTask, project, provider, thread } from "../builders.ts";
 import {
   FakeClock,
@@ -262,6 +262,20 @@ describe("start_task", () => {
       },
     );
     assert.deepEqual(backend.commands, []);
+  });
+
+  test("a model named without its version is the newest one", async () => {
+    const { backend, call } = await setup();
+    const newest = { slug: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" };
+    backend.config.providers = [{ ...CLAUDE, models: [newest, ...CLAUDE.models] }];
+
+    await call("start_task", { ...startArgs, model: "Sonnet" });
+    await call("start_task", { ...startArgs, agent: undefined, model: "Claude Sonnet" });
+
+    assert.deepEqual(
+      backend.commands.map((command) => command.type === "launch" && command.model.model),
+      ["claude-sonnet-5-6", "claude-sonnet-5-6"],
+    );
   });
 
   test("a version tells two models apart: Opus 5.5 is not Opus 5", async () => {
@@ -741,8 +755,8 @@ describe("follow_thread and unfollow_thread", () => {
     assert.deepEqual(registry.followedTasks(), []);
   });
 
-  test("unfollow_thread stops following the task", async () => {
-    const { registry, call } = await setup();
+  test("unfollow_thread stops following the task, and its next news stays silent", async () => {
+    const { registry, call } = await setup({ threads: [thread("t1", { projectId: "p1" })] });
     registry.follow(followedTask("t1", { spokenName: "tests Reviews" }));
 
     assert.deepEqual(await call("unfollow_thread", { task: "tests reviews" }), {
@@ -750,6 +764,7 @@ describe("follow_thread and unfollow_thread", () => {
       task: "tests Reviews",
     });
     assert.deepEqual(registry.followedTasks(), []);
+    assert.equal(registry.isSilenced("t1"), true);
   });
 });
 
@@ -817,7 +832,7 @@ describe("cancel_last_action: « non, arrête » right after a read-back", () =>
   });
 
   test("a thread with only a question pending has no run: the message starts one, and undo stops it", async () => {
-    const pending = { id: "r1", kind: "user_input", blocking: false };
+    const pending = { id: "r1", kind: "user_input", userOnly: false };
     const { backend, registry, call } = await setup({
       threads: [thread("t1", { projectId: "p1", status: "completed", pendingRequest: pending })],
     });
@@ -880,6 +895,134 @@ describe("cancel_last_action: « non, arrête » right after a read-back", () =>
     await call("cancel_last_action");
 
     assert.deepEqual(await call("cancel_last_action"), { error: "nothing_to_cancel" });
+  });
+});
+
+describe("the agents' questions and permission requests", () => {
+  const asking = thread("t1", {
+    projectId: "p1",
+    title: "Choix de la base",
+    status: "running",
+    pendingRequest: { id: "r1", kind: "user_input", userOnly: false },
+  });
+  const database: RequestQuestion = {
+    id: "q1",
+    text: "Quelle base ?",
+    options: [
+      { label: "Postgres (Recommended)", value: "pg" },
+      { label: "SQLite", value: "lite" },
+    ],
+    multiSelect: false,
+    allowsFreeAnswer: false,
+  };
+  const spokenDatabase = {
+    question: "Quelle base ?",
+    options: ["Postgres (Recommended)", "SQLite"],
+    several_options: false,
+    free_answer: false,
+  };
+
+  async function withQuestions(...questions: RequestQuestion[]) {
+    const all = await setup({ threads: [asking] });
+    all.backend.requests.set("r1", { type: "questions", questions });
+    return all;
+  }
+
+  test("read_request finds the only task that waits when the user names none", async () => {
+    const { call } = await withQuestions(database);
+    assert.deepEqual(await call("read_request"), {
+      task: "Choix de la base",
+      questions: [spokenDatabase],
+    });
+  });
+
+  test("read_request lists the tasks when several wait", async () => {
+    const other = { ...asking, id: "t2", title: "Nom du module" };
+    const { call } = await setup({ threads: [asking, other] });
+    assert.deepEqual(await call("read_request"), {
+      status: "ambiguous_task",
+      choices: ["Choix de la base", "Nom du module"],
+    });
+  });
+
+  test("answer_request sends the value of the option the user said", async () => {
+    const { backend, call } = await withQuestions(database);
+    assert.deepEqual(await call("answer_request", { answers: [["sqlite"]] }), {
+      status: "answered",
+      task: "Choix de la base",
+      answers: [["sqlite"]],
+    });
+    assert.deepEqual(backend.commands, [
+      { type: "respond", threadId: "t1", requestId: "r1", response: { answers: { q1: "lite" } } },
+    ]);
+  });
+
+  test("answer_request sends the user's own words, and several options, where allowed", async () => {
+    const free = { ...database, allowsFreeAnswer: true };
+    const several = { ...database, id: "q2", multiSelect: true };
+    const { backend, call } = await withQuestions(free, several);
+    await call("answer_request", { answers: [["MySQL"], ["Postgres", "SQLite"]] });
+    assert.deepEqual(backend.commands, [
+      {
+        type: "respond",
+        threadId: "t1",
+        requestId: "r1",
+        response: { answers: { q1: "MySQL", q2: ["pg", "lite"] } },
+      },
+    ]);
+  });
+
+  test("answer_request sends nothing for an unknown option or a missing answer", async () => {
+    const { backend, call } = await withQuestions(database, { ...database, id: "q2" });
+    assert.deepEqual(await call("answer_request", { answers: [["SQLite"], ["MySQL"]] }), {
+      error: "unknown_option",
+      questions: [spokenDatabase],
+    });
+    assert.deepEqual(await call("answer_request", { answers: [["SQLite"]] }), {
+      error: "one_answer_per_question",
+      questions: [spokenDatabase, spokenDatabase],
+    });
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("a permission is refused at once, but allowed only after a clear « oui »", async () => {
+    const { backend, call, say, confirm } = await setup({ threads: [asking] });
+    backend.requests.set("r1", {
+      type: "permission",
+      permission: "command",
+      prompt: "npm publish",
+      reason: null,
+    });
+
+    const question = await call("decide_permission", { decision: "accept" });
+    assert.deepEqual(withoutToken(question), {
+      needs_confirmation: true,
+      read_back: {
+        action: "accept_permission",
+        task: "Choix de la base",
+        permission: "command",
+        prompt: "npm publish",
+        reason: null,
+      },
+    });
+    assert.equal(backend.commands.length, 0);
+    await say("Oui.");
+    await confirm("decide_permission", question, { decision: "accept" });
+    await call("decide_permission", { decision: "decline" });
+
+    const base = { type: "respond", threadId: "t1", requestId: "r1" };
+    assert.deepEqual(backend.commands, [
+      { ...base, response: { decision: "accept" } },
+      { ...base, response: { decision: "decline" } },
+    ]);
+  });
+
+  test("a request only T3 can show is left to T3", async () => {
+    const { call } = await setup({ threads: [asking] });
+    assert.deepEqual(await call("read_request", { task: "base" }), {
+      error: "answer_in_t3",
+      task: "Choix de la base",
+    });
   });
 });
 

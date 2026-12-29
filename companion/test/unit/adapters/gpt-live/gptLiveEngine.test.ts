@@ -11,6 +11,7 @@ import { FakeGptLiveTransport } from "./fakes.ts";
 const REQUEST: VoiceSessionRequest = {
   sdpOffer: "v=0 offer",
   instructions: "Tu es l'assistant vocal.",
+  tasks: "Aucune tâche.",
   tools: [
     {
       name: "list_projects",

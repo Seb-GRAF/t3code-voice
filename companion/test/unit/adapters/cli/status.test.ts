@@ -25,19 +25,14 @@ describe("formatStatus", () => {
           projectId: "p2",
           title: "Deploy",
           status: "running",
-          pendingRequest: { id: "r1", kind: "command", blocking: true },
+          pendingRequest: { id: "r1", kind: "command", userOnly: false },
           providerInstanceId: "codex",
           model: "gpt-6",
         }),
         thread("t3", {
           title: "Plan",
           status: "running",
-          pendingRequest: { id: "r2", kind: "user_input", blocking: true },
-        }),
-        thread("t4", {
-          title: "Refactor",
-          status: "running",
-          pendingRequest: { id: "r3", kind: "user_input", blocking: false },
+          pendingRequest: { id: "r2", kind: "user_input", userOnly: false },
         }),
       ],
     );
@@ -58,11 +53,10 @@ describe("formatStatus", () => {
       "  - blog  /home/me/blog",
       "  - joombo  /home/me/joombo",
       "",
-      "Running threads (4):",
+      "Running threads (3):",
       "  - Fix the Reviews tests  [joombo]  running  (claudeAgent / claude-opus-5-5)",
       "  - Deploy  [blog]  waiting for approval (command)  (codex / gpt-6)",
       "  - Plan  [joombo]  waiting for your answer  (claudeAgent / claude-opus-5-5)",
-      "  - Refactor  [joombo]  running, question pending  (claudeAgent / claude-opus-5-5)",
     ]);
   });
 

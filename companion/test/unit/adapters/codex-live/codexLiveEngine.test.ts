@@ -15,6 +15,7 @@ import { FakeCodexRpc, THREAD } from "./fakes.ts";
 const REQUEST: VoiceSessionRequest = {
   sdpOffer: "v=0 offer",
   instructions: "Tu es l'assistant vocal.",
+  tasks: "Aucune tâche.",
   tools: [
     {
       name: "list_projects",
@@ -268,12 +269,28 @@ describe("during a Codex voice session", () => {
     ]);
   });
 
-  test("speak() appends speech to the realtime session", async () => {
+  test("speak() tells the voice model to say the text now", async () => {
     const { rpc, open } = setup();
     const session = await open();
     session.speak("La tâche est finie.");
-    assert.deepEqual(rpc.sent("thread/realtime/appendSpeech"), [
-      { threadId: THREAD, text: "La tâche est finie." },
+    assert.deepEqual(rpc.sent("thread/realtime/appendText"), [
+      {
+        threadId: THREAD,
+        role: "developer",
+        text: "Dis maintenant à voix haute : La tâche est finie.",
+      },
+    ]);
+  });
+
+  test("the voice model has the tasks before the first word, and each change after", async () => {
+    const { rpc, open } = setup();
+    const session = await open();
+    session.updateTasks("Une tâche en cours.");
+    assert.deepEqual(rpc.sent("thread/realtime/start")[0].initialItems, [
+      { role: "developer", text: "Aucune tâche." },
+    ]);
+    assert.deepEqual(rpc.sent("thread/realtime/appendText"), [
+      { threadId: THREAD, role: "developer", text: "Une tâche en cours." },
     ]);
   });
 });

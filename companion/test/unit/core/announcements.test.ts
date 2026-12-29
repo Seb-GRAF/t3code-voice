@@ -13,7 +13,7 @@ import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
 import type { Thread } from "../../../src/ports/t3Backend.ts";
 import type { FollowedTask } from "../../../src/ports/taskRegistry.ts";
-import { followedTask, project, thread } from "../builders.ts";
+import { backgroundTask, followedTask, project, thread } from "../builders.ts";
 import {
   FakeClock,
   FakePushSender,
@@ -25,6 +25,7 @@ import {
 } from "../fakePorts.ts";
 
 const RUNNING = thread("t1", { status: "running", latestRunId: "run-1" });
+const NOBODYS = { ...RUNNING, title: "Page offre totem" };
 
 function setup({
   followed = [followedTask("t1", { spokenName: "tests Reviews" })] as FollowedTask[],
@@ -53,7 +54,7 @@ function setup({
   const shell = () => (connected ? state : null);
   const queue = new AnnouncementQueue({ registry, shell, push, clock, log });
   const summaries = new TaskSummaries({ backend, summarizer, registry, clock, log });
-  const watcher = new TaskWatcher({ registry, shell, summaries, queue, clock, log });
+  const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log });
   const engine = new FakeVoiceEngine();
   const tasks = new VoiceTasks({
     backend,
@@ -201,10 +202,10 @@ describe("a followed task that completes", () => {
     const { open, update, wait } = setup();
     const session = await open();
 
-    update("t1", { status: "completed", backgroundTaskKinds: ["subagent"] });
+    update("t1", { status: "completed", backgroundTasks: [backgroundTask("subagent")] });
     await wait(10_000);
     assert.deepEqual(session.spoken, []);
-    update("t1", { backgroundTaskKinds: [] });
+    update("t1", { backgroundTasks: [] });
     await wait(5_000);
 
     assert.deepEqual(session.spoken, [FINISHED]);
@@ -261,7 +262,7 @@ describe("an announcement that is no longer true", () => {
     update("t1", {
       status: "running",
       latestRunId: "run-2",
-      pendingRequest: { id: "r2", kind: "command", blocking: true },
+      pendingRequest: { id: "r2", kind: "command", userOnly: false },
     });
     await wait(0);
     release();
@@ -277,7 +278,7 @@ describe("an announcement that is no longer true", () => {
     const session = await open();
 
     session.emit({ type: "speech", speaker: "user", text: "Bonjour" });
-    update("t1", { pendingRequest: { id: "r1", kind: "user_input", blocking: true } });
+    update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
     await wait(500);
     // Answered in the T3 app before the user stopped talking.
     update("t1", { pendingRequest: null });
@@ -374,10 +375,10 @@ describe("a followed task that fails or needs the user", () => {
     const { open, update, wait } = setup();
     const session = await open();
 
-    update("t1", { pendingRequest: { id: "r1", kind: "user_input", blocking: true } });
+    update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
     await wait(0);
     update("t1", { pendingRequest: null });
-    update("t1", { pendingRequest: { id: "r2", kind: "command", blocking: true } });
+    update("t1", { pendingRequest: { id: "r2", kind: "command", userOnly: false } });
     await wait(3_000);
 
     assert.deepEqual(session.spoken, [
@@ -386,15 +387,78 @@ describe("a followed task that fails or needs the user", () => {
     ]);
   });
 
-  test("a thread nobody follows is never announced", async () => {
-    const { open, update, wait } = setup({ followed: [followedTask("t9")] });
+  test("a thread the user did not start by voice is followed at its first news", async () => {
+    const { open, update, wait, watcher, registry } = setup({ followed: [], threads: [NOBODYS] });
+    watcher.check();
     const session = await open();
 
-    update("t1", { status: "failed" });
     update("t1", { status: "completed" });
-    await wait(10_000);
+    await wait(5_000);
+
+    assert.deepEqual(session.spoken, [
+      "«Page offre totem» sur Joombo est terminée : Résumé de : J'ai corrigé les tests.",
+    ]);
+    assert.equal(registry.followedTasks()[0]?.spokenName, "Page offre totem");
+  });
+
+  test("what already happened when the companion started is no news", async () => {
+    const done = { ...NOBODYS, status: "completed" };
+    const { open, update, wait, watcher, registry } = setup({ followed: [], threads: [done] });
+    watcher.check();
+    const session = await open();
+
+    update("t1", { title: "Autre titre" });
+    await wait(5_000);
 
     assert.deepEqual(session.spoken, []);
+    assert.deepEqual(registry.followedTasks(), []);
+  });
+
+  test("a thread the user silenced is never announced", async () => {
+    const { open, update, wait, watcher, registry } = setup({ followed: [], threads: [NOBODYS] });
+    registry.silence("t1");
+    watcher.check();
+    const session = await open();
+
+    update("t1", { status: "completed" });
+    await wait(5_000);
+
+    assert.deepEqual(session.spoken, []);
+  });
+
+  test("a followed thread that is archived gives its name back", async () => {
+    const { update, registry } = setup();
+
+    update("t1", { archived: true });
+
+    assert.deepEqual(registry.followedTasks(), []);
+  });
+
+  test("an agent's question is read aloud with its options", async () => {
+    const { backend, open, update, wait } = setup();
+    backend.requests.set("r1", {
+      type: "questions",
+      questions: [
+        {
+          id: "q1",
+          text: "Quelle base ?",
+          options: [
+            { label: "Postgres", value: "pg" },
+            { label: "SQLite", value: "sqlite" },
+          ],
+          multiSelect: false,
+          allowsFreeAnswer: true,
+        },
+      ],
+    });
+    const session = await open();
+
+    update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
+    await wait(3_000);
+
+    assert.deepEqual(session.spoken, [
+      "«tests Reviews» sur Joombo attend ta réponse. Quelle base ? Au choix : Postgres ou SQLite.",
+    ]);
   });
 
   test("a task unfollowed while its completion settles is not announced", async () => {
@@ -580,7 +644,7 @@ describe("speaking at the next gap", () => {
     });
     await settle();
 
-    update("t1", { pendingRequest: { id: "r1", kind: "command", blocking: true } });
+    update("t1", { pendingRequest: { id: "r1", kind: "command", userOnly: false } });
     await wait(10_000);
     assert.deepEqual(session.spoken, []);
     release();
@@ -677,7 +741,7 @@ describe("speaking at the next gap", () => {
 
     session.emit({ type: "speech", speaker: "user", text: "Bonjour" });
     update("t2", { status: "failed" });
-    update("t1", { pendingRequest: { id: "r1", kind: "user_input", blocking: true } });
+    update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
     await wait(0);
     assert.deepEqual(session.spoken, []);
     await wait(2_000);

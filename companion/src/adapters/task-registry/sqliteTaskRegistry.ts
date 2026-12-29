@@ -47,6 +47,7 @@ const MIGRATIONS = [
   // Minutes on a ChatGPT plan cost no money (#56); the records before were all in dollars.
   `ALTER TABLE usage_records ADD COLUMN billing TEXT NOT NULL DEFAULT 'usd'
      CHECK (billing IN ('usd', 'plan_quota'))`,
+  "CREATE TABLE silenced_threads (thread_id TEXT PRIMARY KEY)",
 ];
 
 interface Row {
@@ -107,6 +108,7 @@ export class SqliteTaskRegistry implements TaskRegistry {
   }
 
   follow(task: FollowedTask): void {
+    this.db.prepare("DELETE FROM silenced_threads WHERE thread_id = ?").run(task.threadId);
     this.db
       .prepare(
         `INSERT INTO followed_tasks (thread_id, project_id, spoken_name, origin,
@@ -129,6 +131,16 @@ export class SqliteTaskRegistry implements TaskRegistry {
     this.db.prepare("DELETE FROM task_summaries WHERE thread_id = ?").run(threadId);
     const result = this.db.prepare("DELETE FROM followed_tasks WHERE thread_id = ?").run(threadId);
     return Number(result.changes) > 0;
+  }
+
+  silence(threadId: string): void {
+    this.unfollow(threadId);
+    this.db.prepare("INSERT OR IGNORE INTO silenced_threads (thread_id) VALUES (?)").run(threadId);
+  }
+
+  isSilenced(threadId: string): boolean {
+    const row = this.db.prepare("SELECT 1 FROM silenced_threads WHERE thread_id = ?").get(threadId);
+    return row !== undefined;
   }
 
   markAnnounced(threadId: string, state: string, eventKey: string): void {

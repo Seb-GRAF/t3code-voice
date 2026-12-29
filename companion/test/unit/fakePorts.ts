@@ -19,10 +19,12 @@ import type {
   TaskSummary,
 } from "../../src/ports/summarizer.ts";
 import {
+  type AgentRequest,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
   type RepositoryInfo,
+  type RequestResponse,
   type SendMessageRequest,
   type ServerInfo,
   type ShellSubscriber,
@@ -103,6 +105,7 @@ export class InMemoryConfigStore implements ConfigStore {
 export type T3Command =
   | ({ type: "launch" } & LaunchThreadRequest)
   | ({ type: "send" } & SendMessageRequest)
+  | { type: "respond"; threadId: string; requestId: string; response: RequestResponse }
   | { type: "cancel_queued"; commandId: string; threadId: string; messageId: string }
   | { type: "stop"; commandId: string; threadId: string }
   | { type: "archive"; commandId: string; threadId: string };
@@ -155,6 +158,19 @@ export class FakeT3Backend implements T3Backend {
     const start = options.limit === undefined ? 0 : Math.max(end - options.limit, 0);
     const messages = all.slice(start, end);
     return { messages, olderCursor: start > 0 ? (messages[0]?.id ?? null) : null };
+  }
+  /** What pending requests ask, by request id. */
+  readonly requests = new Map<string, AgentRequest>();
+  async readRequest(_threadId: string, requestId: string) {
+    return this.requests.get(requestId) ?? null;
+  }
+  async respondToRequest(
+    _commandId: string,
+    threadId: string,
+    requestId: string,
+    response: RequestResponse,
+  ) {
+    this.record({ type: "respond", threadId, requestId, response });
   }
   async launchThread(request: LaunchThreadRequest) {
     if (this.launchGate !== null) await this.launchGate;
@@ -280,6 +296,8 @@ export interface FakeVoiceSession extends VoiceSession {
   readonly toolResults: Array<{ callId: string; result: unknown }>;
   /** What the core asked the engine to say, in order. */
   readonly spoken: string[];
+  /** The states of the tasks the core sent after the opening, in order. */
+  readonly taskUpdates: string[];
   closed: boolean;
   /** Sends an event to the core, as the engine would. */
   emit(event: VoiceEvent): void;
@@ -318,10 +336,14 @@ export class FakeVoiceEngine implements VoiceEngine {
       sdpAnswer: `answer to ${request.sdpOffer}`,
       toolResults: [],
       spoken: [],
+      taskUpdates: [],
       closed: false,
       emit: onEvent,
       speak: (text) => {
         session.spoken.push(text);
+      },
+      updateTasks: (tasks) => {
+        session.taskUpdates.push(tasks);
       },
       resolveToolCall: (callId, result) => {
         session.toolResults.push({ callId, result });
@@ -372,6 +394,15 @@ export class InMemoryTaskRegistry implements TaskRegistry {
       throw new Error("The spoken name is taken.");
     }
     this.tasks.push(task);
+    this.silenced.delete(task.threadId);
+  }
+  readonly silenced = new Set<string>();
+  silence(threadId: string) {
+    this.unfollow(threadId);
+    this.silenced.add(threadId);
+  }
+  isSilenced(threadId: string) {
+    return this.silenced.has(threadId);
   }
   unfollow(threadId: string) {
     const before = this.tasks.length;

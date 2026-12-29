@@ -240,6 +240,9 @@ class LiveSession implements VoiceSession {
     this.send({ type: "session.commentary.append", delegation_id: null, content: text });
   }
 
+  /** Nothing to replace: this engine is not given the state, and asks the tools for it. */
+  updateTasks(): void {}
+
   resolveToolCall(callId: string, result: unknown): void {
     if (!this.pendingCalls.delete(callId)) return;
     this.send({

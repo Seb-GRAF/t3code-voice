@@ -1,7 +1,7 @@
 // What an announcement says, in French, for the voice model to tell the user.
 
 import type { PushNotification } from "../ports/pushSender.ts";
-import type { ThreadError } from "../ports/t3Backend.ts";
+import type { AgentRequest, ThreadError } from "../ports/t3Backend.ts";
 
 /** An event of a followed task, ready to be spoken or pushed. */
 export interface Announcement {
@@ -15,6 +15,8 @@ export interface Announcement {
   summary: string | null;
   /** Why a failed run failed, as T3 reports it. */
   error: ThreadError | null;
+  /** What the agent asks, or null when nothing waits or T3 only shows it on screen. */
+  request: AgentRequest | null;
 }
 
 /** Plain French for T3's failure classes. */
@@ -42,10 +44,24 @@ export function spokenAnnouncement(
     case "failed":
       return `${task} a échoué : ${failureOf(announcement.error, timeZone, now)}`;
     case "waiting_for_input":
-      return `${task} attend ta réponse.`;
+      return `${task} attend ta réponse.${spokenRequest(announcement.request)}`;
     case "waiting_for_approval":
-      return `${task} demande une autorisation.`;
+      return `${task} demande une autorisation.${spokenRequest(announcement.request)}`;
   }
+}
+
+function spokenRequest(request: AgentRequest | null): string {
+  if (request === null) return "";
+  if (request.type === "permission") {
+    return ` Type : ${request.permission}. ${request.prompt ?? request.reason ?? ""}`;
+  }
+  const oneOf = new Intl.ListFormat("fr", { type: "disjunction" });
+  return request.questions
+    .map(({ text, options }) => {
+      const choices = oneOf.format(options.map((option) => option.label));
+      return ` ${text}${choices === "" ? "" : ` Au choix : ${choices}.`}`;
+    })
+    .join("");
 }
 
 function failureOf(error: ThreadError | null, timeZone: string, now: Date): string {

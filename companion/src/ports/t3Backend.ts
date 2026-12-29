@@ -28,8 +28,50 @@ export interface PendingRequest {
   id: string;
   /** "user_input" for a question, otherwise a permission kind ("command", "file-change", ...). */
   kind: string;
-  /** False for async questions the agent keeps working past. */
-  blocking: boolean;
+  /** Secret and sign-in cards: they are answered in T3 only, never by voice. */
+  userOnly: boolean;
+}
+
+export interface RequestQuestion {
+  id: string;
+  text: string;
+  /** `value` is what T3 expects for the option the user knows by its `label`. */
+  options: Array<{ label: string; value: string }>;
+  multiSelect: boolean;
+  /** Whether the user may answer in their own words instead of an option. */
+  allowsFreeAnswer: boolean;
+}
+
+/** What a pending request asks. */
+export type AgentRequest =
+  | { type: "questions"; questions: RequestQuestion[] }
+  | {
+      type: "permission";
+      /** What the agent wants to do: "command", "file-change", ... */
+      permission: string;
+      /** The command or change, as the agent wrote it, or null. */
+      prompt: string | null;
+      reason: string | null;
+    };
+
+/** By question id: one value, or several for a multiple choice. */
+export type RequestAnswers = Record<string, string | string[]>;
+
+export type RequestResponse =
+  | { answers: RequestAnswers }
+  /** "accept" allows this one request, never the next ones. */
+  | { decision: "accept" | "decline" };
+
+/** Work a run left behind, which may wake the agent again. */
+export interface BackgroundTask {
+  /** "subagent", "monitor", "command", ... */
+  kind: string;
+  /** What it does, in the agent's words, or null. */
+  description: string | null;
+  /** The agent resumes when it ends. */
+  awaited: boolean;
+  /** It ends only once the user acted outside the thread, like opening a sign-in link. */
+  needsUserAction: boolean;
 }
 
 export interface ThreadError {
@@ -51,11 +93,9 @@ export interface Thread {
   activeRunStatus: string | null;
   /** The thread's last run, or null before its first one. Each run has its own id. */
   latestRunId: string | null;
-  /**
-   * Kinds of the work a finished run left behind ("subagent", "monitor", "command", ...).
-   * Some of it wakes the agent again, so the run is not over yet.
-   */
-  backgroundTaskKinds: string[];
+  /** The user stopped the last run, or it was a scheduled check with nothing to say. */
+  latestRunSilent: boolean;
+  backgroundTasks: BackgroundTask[];
   /** The user dismissed the thread's result in T3 ("settled"): there is nothing to tell. */
   settled: boolean;
   providerInstanceId: string;
@@ -203,6 +243,15 @@ export interface T3Backend {
    * cursor reads nothing. Only `orchestration:read` is needed.
    */
   readThread(threadId: string, options?: ReadThreadOptions): Promise<ThreadPage>;
+  /** What the thread's pending request asks, or null when T3 no longer has it. */
+  readRequest(threadId: string, requestId: string): Promise<AgentRequest | null>;
+  /** Throws when the request no longer waits. */
+  respondToRequest(
+    commandId: string,
+    threadId: string,
+    requestId: string,
+    response: RequestResponse,
+  ): Promise<void>;
   launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }>;
   sendMessage(request: SendMessageRequest): Promise<void>;
   /**

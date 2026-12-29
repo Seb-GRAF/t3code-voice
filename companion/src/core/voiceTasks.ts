@@ -1,6 +1,7 @@
 // Starting and steering T3 tasks by voice: the tools start_task, send_message,
 // interrupt_task, follow_thread, unfollow_thread, the undo behind cancel_last_action, and
-// the reading tools get_recent_messages and summarize_thread.
+// the reading tools get_recent_messages and summarize_thread, and the answers to the agents'
+// questions and permission requests.
 //
 // Every tool checks its arguments, finds the project or task the user named, and acts on
 // T3 only when exactly one fits. Several fits return the choices; nothing is guessed. A
@@ -8,11 +9,15 @@
 
 import type { Clock } from "../ports/clock.ts";
 import type {
+  AgentRequest,
   LaunchWorkspace,
   ModelSelection,
   Project,
   Provider,
   ProviderModel,
+  RequestAnswers,
+  RequestQuestion,
+  RequestResponse,
   T3Backend,
   T3Config,
   Thread,
@@ -24,7 +29,7 @@ import { type FolderClaim, FolderClaims } from "./folderClaims.ts";
 import { errorKind } from "./secrets.ts";
 import { hasQueuedOrLiveRun, isRunning, type ShellState } from "./shellState.ts";
 import { spokenExcerpt } from "./spokenExcerpts.ts";
-import { chooseSpokenName, findByName, keyOf } from "./spokenNames.ts";
+import { chooseSpokenName, findByName, keyOf, type NameMatch } from "./spokenNames.ts";
 import type { ConversationSummary, TaskSummaries } from "./taskSummaries.ts";
 
 export interface VoiceTasksOptions {
@@ -224,19 +229,18 @@ export class VoiceTasks {
     }
     const shell = this.options.shell();
     if (shell === null) return { result: { error: "t3_unavailable" } };
-    const match = this.findFollowed(reference);
+    const match = this.findTask(shell, reference);
     if (match.kind !== "found") return { result: match.result };
-    const task = match.task;
+    const { thread, name } = match;
 
-    const thread = shell.threads.get(task.threadId);
     // On a thread with no run, the message starts a new run at once instead of waiting.
-    const wasRunning = thread !== undefined && hasQueuedOrLiveRun(thread);
+    const wasRunning = hasQueuedOrLiveRun(thread);
     const commandId = this.options.newId();
     const messageId = this.options.newId();
     try {
       await this.options.backend.sendMessage({
         commandId,
-        threadId: task.threadId,
+        threadId: thread.id,
         messageId,
         text: message,
         mode,
@@ -245,8 +249,8 @@ export class VoiceTasks {
       return { result: this.failed("send_message", error) };
     }
     return {
-      result: { status: "sent", task: task.spokenName, mode, message },
-      undo: () => this.cancelMessage(task, messageId, mode, wasRunning),
+      result: { status: "sent", task: name, mode, message },
+      undo: () => this.cancelMessage(thread.id, name, messageId, mode, wasRunning),
     };
   }
 
@@ -415,10 +419,118 @@ export class VoiceTasks {
   unfollowThread(args: unknown): ToolResult {
     const reference = nonEmptyText((args as Record<string, unknown> | null)?.task);
     if (reference === null) return { error: "invalid_arguments" };
-    const match = this.findFollowed(reference);
+    const shell = this.options.shell();
+    if (shell === null) return { error: "t3_unavailable" };
+    const match = this.findTask(shell, reference);
     if (match.kind !== "found") return match.result;
-    this.options.registry.unfollow(match.task.threadId);
-    return { status: "unfollowed", task: match.task.spokenName };
+    this.options.registry.silence(match.thread.id);
+    return { status: "unfollowed", task: match.name };
+  }
+
+  /** read_request: what the agent of a task asks the user. */
+  async readRequest(args: unknown): Promise<ToolResult> {
+    const waiting = await this.waitingRequest("read_request", args);
+    if (waiting.kind !== "found") return waiting.result;
+    return { task: waiting.name, ...spokenRequest(waiting.request) };
+  }
+
+  /**
+   * answer_request: sends the user's answer to every question of the request. Each answer is
+   * one of the options, or the user's own words when the question takes them.
+   */
+  async answerRequest(args: unknown): Promise<ToolResult> {
+    const waiting = await this.waitingRequest("answer_request", args);
+    if (waiting.kind !== "found") return waiting.result;
+    const { request, name } = waiting;
+    if (request.type !== "questions") return { error: "use_decide_permission" };
+    const said = (args as { answers?: unknown }).answers;
+    if (!isListOfTexts(said) || said.length !== request.questions.length) {
+      return { error: "one_answer_per_question", ...spokenRequest(request) };
+    }
+    const answers: RequestAnswers = {};
+    for (const [index, question] of request.questions.entries()) {
+      const answer = answerTo(question, said[index] as string[]);
+      if (answer === null) {
+        return { error: "unknown_option", ...spokenRequest({ ...request, questions: [question] }) };
+      }
+      answers[question.id] = answer;
+    }
+    return this.respond(
+      "answer_request",
+      waiting,
+      { answers },
+      { status: "answered", task: name, answers: said },
+    );
+  }
+
+  /** decide_permission: refuses at once, or allows this one request after the user's "oui". */
+  async decidePermission(args: unknown): Promise<ToolOutcome> {
+    const decision = (args as Record<string, unknown> | null)?.decision;
+    if (decision !== "accept" && decision !== "decline") {
+      return { result: { error: "invalid_arguments" } };
+    }
+    const waiting = await this.waitingRequest("decide_permission", args);
+    if (waiting.kind !== "found") return { result: waiting.result };
+    const { request, name } = waiting;
+    if (request.type !== "permission") return { result: { error: "use_answer_request" } };
+    const decide = async (status: string) => ({
+      result: await this.respond(
+        "decide_permission",
+        waiting,
+        { decision },
+        { status, task: name },
+      ),
+    });
+    if (decision === "decline") return decide("declined");
+    return {
+      confirm: {
+        readBack: { action: "accept_permission", task: name, ...spokenRequest(request) },
+        run: () => decide("accepted_once"),
+      },
+    };
+  }
+
+  private async respond(
+    tool: string,
+    { threadId, requestId }: { threadId: string; requestId: string },
+    response: RequestResponse,
+    done: ToolResult,
+  ): Promise<ToolResult> {
+    const { backend, newId } = this.options;
+    try {
+      await backend.respondToRequest(newId(), threadId, requestId, response);
+    } catch (error) {
+      return this.failed(tool, error);
+    }
+    return done;
+  }
+
+  /** The request of the task the user named, or of the only task that waits when they named none. */
+  private async waitingRequest(
+    tool: string,
+    args: unknown,
+  ): Promise<
+    | { kind: "found"; name: string; threadId: string; requestId: string; request: AgentRequest }
+    | { kind: "other"; result: ToolResult }
+  > {
+    const shell = this.options.shell();
+    if (shell === null) return { kind: "other", result: { error: "t3_unavailable" } };
+    const reference = nonEmptyText((args as Record<string, unknown> | null)?.task);
+    const match = reference === null ? onlyWaiting(shell) : this.findTask(shell, reference);
+    if (match.kind !== "found") return match;
+    const { thread, name } = match;
+    const pending = thread.pendingRequest;
+    if (pending === null) return { kind: "other", result: { status: "nothing_waits", task: name } };
+    let request: AgentRequest | null;
+    try {
+      request = await this.options.backend.readRequest(thread.id, pending.id);
+    } catch (error) {
+      return { kind: "other", result: this.failed(tool, error) };
+    }
+    if (request === null || pending.userOnly) {
+      return { kind: "other", result: { error: "answer_in_t3", task: name } };
+    }
+    return { kind: "found", name, threadId: thread.id, requestId: pending.id, request };
   }
 
   /** "non, arrête" after a start: stop the agent, archive the thread, stop following it. */
@@ -438,29 +550,30 @@ export class VoiceTasks {
    * message that started an idle thread stops its agent. A steered one was already read.
    */
   private async cancelMessage(
-    task: FollowedTask,
+    threadId: string,
+    name: string,
     messageId: string,
     mode: "queue" | "steer",
     wasRunning: boolean,
   ): Promise<ToolResult> {
-    const tooLate = { status: "too_late", task: task.spokenName };
+    const tooLate = { status: "too_late", task: name };
     if (mode === "steer") return tooLate;
     const { backend } = this.options;
     try {
       if (wasRunning) {
         const cancelled = await backend.cancelQueuedMessage(
           this.options.newId(),
-          task.threadId,
+          threadId,
           messageId,
         );
         if (!cancelled) return tooLate;
       } else {
-        await backend.stopThread(this.options.newId(), task.threadId);
+        await backend.stopThread(this.options.newId(), threadId);
       }
     } catch (error) {
       return this.failed("cancel_last_action", error);
     }
-    return { status: "cancelled", action: "send_message", task: task.spokenName };
+    return { status: "cancelled", action: "send_message", task: name };
   }
 
   /**
@@ -588,6 +701,53 @@ export class VoiceTasks {
   }
 }
 
+function onlyWaiting(
+  shell: ShellState,
+): { kind: "found"; thread: Thread; name: string } | { kind: "other"; result: ToolResult } {
+  const waiting = shell.topLevelThreads().filter((thread) => thread.pendingRequest !== null);
+  const [only] = waiting;
+  if (only === undefined) return { kind: "other", result: { status: "nothing_waits" } };
+  if (waiting.length === 1) return { kind: "found", thread: only, name: only.title };
+  const choices = waiting.map((thread) => thread.title);
+  return { kind: "other", result: { status: "ambiguous_task", choices } };
+}
+
+/** A request as the voice model gets it: no ids. */
+function spokenRequest(request: AgentRequest): ToolResult {
+  if (request.type === "permission") {
+    const { permission, prompt, reason } = request;
+    return { permission, prompt, reason };
+  }
+  return {
+    questions: request.questions.map((question) => ({
+      question: question.text,
+      options: question.options.map((option) => option.label),
+      several_options: question.multiSelect,
+      free_answer: question.allowsFreeAnswer,
+    })),
+  };
+}
+
+/** What T3 expects for what the user said, or null when it is no clear answer to the question. */
+function answerTo(question: RequestQuestion, said: string[]): string | string[] | null {
+  const matches = said.map((text) => findByName(text, question.options, (option) => option.label));
+  const values = matches.flatMap((match) => (match.kind === "found" ? [match.item.value] : []));
+  const [first] = said;
+  if (said.length === 1 && matches[0]?.kind === "none" && question.allowsFreeAnswer) {
+    return first ?? null;
+  }
+  if (values.length === 0 || values.length !== said.length) return null;
+  if (question.multiSelect) return values;
+  return values.length === 1 ? (values[0] ?? null) : null;
+}
+
+function isListOfTexts(value: unknown): value is string[][] {
+  return (
+    Array.isArray(value) &&
+    value.every((each) => Array.isArray(each) && each.every((text) => nonEmptyText(text) !== null))
+  );
+}
+
 type ThreadMatch =
   | { kind: "found"; thread: Thread }
   | { kind: "ambiguous"; result: ToolResult }
@@ -696,7 +856,7 @@ function chooseModel(
       match.kind === "ambiguous" &&
       new Set(match.items.map(({ model }) => model.slug)).size > 1
     ) {
-      // Several models fit ("sonnet" with two Sonnet models): the user must pick one. The
+      // Several models fit ("claude" with Opus and Sonnet): the user must pick one. The
       // agent goes with each choice, since two agents can give a model the same name.
       return { kind: "other", result: ambiguousModel(match.items) };
     }
@@ -780,12 +940,27 @@ function ambiguousModel(offers: Array<{ provider: Provider; model: ProviderModel
   return { status: "ambiguous_model", choices };
 }
 
-/** The items whose model the user named, by its name or slug, short versions kept whole. */
-function findModel<T>(modelName: string, items: T[], modelOf: (item: T) => ProviderModel) {
-  return findByName(joinShortVersions(modelName), items, (item) => {
+/**
+ * The items whose model the user named, by its name or slug, short versions kept whole. A
+ * name without a version ("Sonnet") means the newest one, which T3 lists first.
+ */
+function findModel<T>(
+  modelName: string,
+  items: T[],
+  modelOf: (item: T) => ProviderModel,
+): NameMatch<T> {
+  const match = findByName(joinShortVersions(modelName), items, (item) => {
     const model = modelOf(item);
     return joinShortVersions(`${model.name} ${model.slug}`);
   });
+  if (match.kind !== "ambiguous") return match;
+  const withoutVersion = match.items.map((item) => modelOf(item).name.replace(/[\d.]+/g, ""));
+  const [newest] = match.items;
+  if (newest === undefined || new Set(withoutVersion).size > 1) return match;
+  const offers = match.items.filter((item) => modelOf(item).slug === modelOf(newest).slug);
+  return offers.length === 1
+    ? { kind: "found", item: newest }
+    : { kind: "ambiguous", items: offers };
 }
 
 /**

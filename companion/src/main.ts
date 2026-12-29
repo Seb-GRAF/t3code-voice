@@ -7,6 +7,7 @@ import { runCli } from "./adapters/cli/cli.ts";
 import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
+import { codexResponses } from "./adapters/codex-live/codexResponses.ts";
 import { DEFAULT_CODEX_VERSIONS } from "./adapters/codex-live/compatibility.ts";
 import { defaultConfigDir, FileConfigStore } from "./adapters/config/fileConfigStore.ts";
 import { OpaqueTokenAuth } from "./adapters/device-auth/opaqueTokenAuth.ts";
@@ -30,6 +31,9 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   throw error;
 });
 
+/** The quickest Codex model that writes good summaries: about 4 s for one. */
+const CODEX_SUMMARY_MODEL = "gpt-6-luna";
+
 const configDir = defaultConfigDir();
 const store = new FileConfigStore(configDir);
 const auth = new OpaqueTokenAuth(store);
@@ -51,6 +55,10 @@ process.exitCode = await runCli(process.argv.slice(2), {
         threadReasoningEffort: reasoningEffort,
       }),
       quota: new CodexPlanQuota(appServer),
+      summarizer: new OpenAiSummarizer({
+        transport: codexResponses(appServer),
+        model: CODEX_SUMMARY_MODEL,
+      }),
     };
   },
   summarizer: ({ apiKey, model }) =>

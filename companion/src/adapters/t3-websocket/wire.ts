@@ -5,10 +5,13 @@
 
 import { LIVE_RUN_STATUSES } from "../../core/awareness.ts";
 import type {
+  AgentRequest,
+  BackgroundTask,
   LaunchThreadRequest,
   ModelSelection,
   Project,
   RepositoryInfo,
+  RequestResponse,
   SendMessageRequest,
   ShellEvent,
   T3Config,
@@ -59,14 +62,17 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     status: String(wire.status ?? "idle"),
     activeRunStatus: wire.activityRunStatus ?? null,
     latestRunId: typeof wire.latestRunId === "string" ? wire.latestRunId : null,
-    backgroundTaskKinds: backgroundTasks.map((task) => String(task?.kind)),
+    latestRunSilent: wire.latestRunStopRequested === true || wire.latestRunQuiet === true,
+    backgroundTasks: backgroundTasks.map((task) =>
+      toBackgroundTask(task, wire.latestRunBackgroundWake === true),
+    ),
     settled: wire.settledOverride === "settled",
     providerInstanceId: String(wire.providerInstanceId ?? wire.modelSelection?.instanceId ?? ""),
     model: String(wire.modelSelection?.model ?? ""),
     branch: wire.branch ?? null,
     worktreePath: wire.worktreePath ?? null,
     pendingRequest: pending
-      ? { id: String(pending.id), kind: String(pending.kind), blocking: pending.blocking !== false }
+      ? { id: String(pending.id), kind: String(pending.kind), userOnly: pending.userOnly === true }
       : null,
     lastError: wire.lastError
       ? {
@@ -80,6 +86,20 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     isSubagent: wire.lineage?.relationshipToParent === "subagent",
     archived: location === "archive" || wire.archivedAt != null,
     updatedAt: String(wire.updatedAt ?? ""),
+  };
+}
+
+/**
+ * `wake`: a monitor's line started the last run. T3 then holds the thread for its monitors
+ * as if they were awaited, except its own pull request watches.
+ */
+function toBackgroundTask(wire: WireJson, wake: boolean): BackgroundTask {
+  const ownWatch = String(wire.taskId).startsWith("pull-request-watch:");
+  return {
+    kind: String(wire.kind),
+    description: wire.description ?? null,
+    awaited: wire.awaited === true || (wake && wire.kind === "monitor" && !ownWatch),
+    needsUserAction: wire.needsUserAction === true,
   };
 }
 
@@ -208,6 +228,53 @@ export function toMessageDispatch(request: SendMessageRequest): WireJson {
     // "steer" asks it to deliver the message into the active run instead.
     dispatchMode: { type: "start_immediately" },
     ...(request.mode === "steer" ? { deliveryIntent: "steer" } : {}),
+  };
+}
+
+/** What a request asks, from the turn item a thread projection keeps for it, or null. */
+export function toAgentRequest(projection: WireJson, requestId: string): AgentRequest | null {
+  const items: WireJson[] = projection.turnItems;
+  const item = items.find((each) => each.requestId === requestId);
+  switch (item?.type) {
+    case "user_input_request":
+      return {
+        type: "questions",
+        questions: item.questions.map((question: WireJson) => ({
+          id: question.id,
+          text: question.question,
+          options: question.options.map((option: WireJson) => ({
+            label: option.label,
+            value: option.value ?? option.label,
+          })),
+          multiSelect: question.multiSelect === true,
+          allowsFreeAnswer: question.allowCustomAnswer !== false,
+        })),
+      };
+    case "approval_request":
+      return {
+        type: "permission",
+        permission: item.requestKind,
+        prompt: item.prompt ?? null,
+        reason: item.reason ?? null,
+      };
+    default:
+      return null;
+  }
+}
+
+export function toRequestResponse(
+  commandId: string,
+  threadId: string,
+  requestId: string,
+  response: RequestResponse,
+): WireJson {
+  return {
+    type: "runtime-request.respond",
+    commandId,
+    threadId,
+    requestId,
+    ...response,
+    creationSource: CREATION_SOURCE,
   };
 }
 

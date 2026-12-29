@@ -33,7 +33,7 @@ describe("ShellState", () => {
         thread("question", {
           status: "running",
           updatedAt: "2026-10-26T10:03:00.000Z",
-          pendingRequest: { id: "r1", kind: "user_input", blocking: true },
+          pendingRequest: { id: "r1", kind: "user_input", userOnly: false },
         }),
         thread("subagent", { status: "running", isSubagent: true }),
         thread("archived", { status: "running", archived: true }),

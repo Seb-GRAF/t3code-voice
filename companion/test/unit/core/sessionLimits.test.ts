@@ -187,6 +187,7 @@ describe("stopping after a silence", () => {
       project: "Joombo",
       summary: null,
       error: null,
+      request: null,
     });
     assert.equal(engine.last.spoken.length, 1);
     clock.advance(150 * SECOND - 1);
@@ -196,8 +197,8 @@ describe("stopping after a silence", () => {
     assert.match(engine.last.spoken[1] ?? "", WARNING);
   });
 
-  test("waits 20 minutes while a followed task runs", async () => {
-    const { clock, engine, open } = setup({ followed: ["t1"], threads: [running("t1")] });
+  test("waits 20 minutes while a task runs", async () => {
+    const { clock, engine, open } = setup({ threads: [running("t1")] });
     await open();
 
     clock.advance(19 * MINUTE + 30 * SECOND - 1);
@@ -207,15 +208,6 @@ describe("stopping after a silence", () => {
     assert.match(engine.last.spoken[0] ?? "", WARNING);
     clock.advance(30 * SECOND);
     assert.match(engine.last.spoken[1] ?? "", IDLE_STOP);
-  });
-
-  test("a task nobody follows does not keep the session open", async () => {
-    const { clock, engine, open } = setup({ threads: [running("t1")] });
-    await open();
-
-    clock.advance(150 * SECOND);
-
-    assert.match(engine.last.spoken[0] ?? "", WARNING);
   });
 
   test("when the followed task stops running, it still warns 30 s before it stops", async () => {
@@ -329,6 +321,7 @@ describe("mute", () => {
       project: "Joombo",
       summary: null,
       error: null,
+      request: null,
     });
 
     assert.equal(engine.last.spoken.length, 1);

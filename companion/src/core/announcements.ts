@@ -1,21 +1,24 @@
-// Watches the followed tasks in T3's state and announces their news: a run that completed,
-// a run that failed, a question or a permission request that waits for the user.
+// Watches T3's state and announces the news of every task: a run that completed, a run that
+// failed, a question or a permission request that waits for the user. A thread the user did
+// not start by voice is followed at its first news, unless they silenced it.
 //
 // A completion is announced only once it stayed completed for 5 s: a run can end moments before
 // its continuation starts (T3's own relay waits the same). Each event has a key made of T3's
 // ids, kept in the registry once told, so a reconnect or a restart never tells it again.
 
 import type { Clock } from "../ports/clock.ts";
-import type { Thread } from "../ports/t3Backend.ts";
+import type { AgentRequest, T3Backend, Thread } from "../ports/t3Backend.ts";
 import type { FollowedTask, TaskRegistry } from "../ports/taskRegistry.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import type { Announcement } from "./announcementText.ts";
 import { awarenessOf, eventKeyOf } from "./awareness.ts";
 import { errorKind } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
+import { chooseSpokenName } from "./spokenNames.ts";
 import type { TaskSummaries } from "./taskSummaries.ts";
 
 export interface TaskWatcherOptions {
+  backend: Pick<T3Backend, "readRequest">;
   registry: TaskRegistry;
   /** The current T3 state, or null while the companion is not connected to T3. */
   shell(): ShellState | null;
@@ -35,6 +38,8 @@ export class TaskWatcher {
   private readonly settling = new Map<string, { eventKey: string; cancel: () => void }>();
   /** Announcements being prepared (their summary is being made), by thread id. */
   private readonly preparing = new Map<string, string>();
+  /** The event of each thread when the companion started: old news, by thread id. */
+  private oldNews: Map<string, string | null> | null = null;
   /** Set by stop: the registry is about to close, so nothing more is announced. */
   private stopped = false;
 
@@ -42,10 +47,11 @@ export class TaskWatcher {
     this.options = options;
   }
 
-  /** Looks at every followed task. Call it after each change of T3's state. */
+  /** Looks at every task. Call it after each change of T3's state. */
   check(): void {
     const shell = this.options.shell();
     if (shell === null || this.stopped) return;
+    this.followNews(shell);
     const tasks = this.options.registry.followedTasks();
     for (const [threadId, settling] of this.settling) {
       if (!tasks.some((task) => task.threadId === threadId)) {
@@ -55,7 +61,10 @@ export class TaskWatcher {
     }
     for (const task of tasks) {
       const thread = shell.threads.get(task.threadId);
-      if (thread !== undefined) this.checkTask(task, thread);
+      if (thread === undefined) continue;
+      // Every thread with news is followed, so the names of archived ones must be freed.
+      if (thread.archived) this.options.registry.unfollow(thread.id);
+      else this.checkTask(task, thread);
     }
   }
 
@@ -64,6 +73,44 @@ export class TaskWatcher {
     this.stopped = true;
     for (const settling of this.settling.values()) settling.cancel();
     this.settling.clear();
+  }
+
+  private followNews(shell: ShellState) {
+    const { registry, clock } = this.options;
+    const threads = shell.topLevelThreads();
+    if (this.oldNews === null) {
+      this.oldNews = new Map(threads.map((thread) => [thread.id, eventKeyOf(thread)]));
+      return;
+    }
+    const followed = registry.followedTasks();
+    for (const thread of threads) {
+      const eventKey = eventKeyOf(thread);
+      if (
+        eventKey === null ||
+        eventKey === this.oldNews.get(thread.id) ||
+        followed.some((task) => task.threadId === thread.id) ||
+        registry.isSilenced(thread.id)
+      ) {
+        continue;
+      }
+      const task: FollowedTask = {
+        threadId: thread.id,
+        projectId: thread.projectId,
+        spokenName: chooseSpokenName({
+          proposed: thread.title,
+          source: thread.title,
+          project: shell.projects.get(thread.projectId)?.title ?? "",
+          taken: followed.map((other) => other.spokenName),
+        }),
+        origin: "followed",
+        lastAnnouncedState: null,
+        lastEventKey: null,
+        cursor: null,
+        followedAt: new Date(clock.now()).toISOString(),
+      };
+      registry.follow(task);
+      followed.push(task);
+    }
   }
 
   private checkTask(task: FollowedTask, thread: Thread) {
@@ -139,7 +186,15 @@ export class TaskWatcher {
       project: this.options.shell()?.projects.get(thread.projectId)?.title ?? null,
       summary: summary?.short ?? null,
       error: thread.lastError,
+      request: await this.requestOf(thread),
     };
+  }
+
+  /** Null also when T3 cannot give it: that the task waits is still news. */
+  private async requestOf(thread: Thread): Promise<AgentRequest | null> {
+    const pending = thread.pendingRequest;
+    if (pending === null || pending.userOnly) return null;
+    return this.options.backend.readRequest(thread.id, pending.id).catch(() => null);
   }
 
   private followed(threadId: string): FollowedTask | undefined {

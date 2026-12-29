@@ -8,7 +8,10 @@ import { type ServerInfo, T3IncompatibleError } from "../../ports/t3Backend.ts";
 export const SUPPORTED_ORCHESTRATION_PROTOCOL = 2;
 
 export interface T3Pin {
-  /** T3 server versions the adapter was tested against (see test/integration). */
+  /**
+   * T3 server versions the adapter was tested against (see test/integration). "*" accepts any
+   * version: a nightly T3 changes every day, and the protocol number is still checked.
+   */
   serverVersions: string[];
   /** Capability flags of the environment descriptor that the companion relies on. */
   requiredCapabilities: string[];
@@ -16,7 +19,7 @@ export interface T3Pin {
 
 export const DEFAULT_T3_PIN: T3Pin = {
   // Add a version only after `T3_VERSION=<version> npm run test:integration` passes.
-  serverVersions: ["0.1.0", "0.1.1", "0.1.9"],
+  serverVersions: ["0.1.0", "0.1.1", "0.1.9", "0.1.19-nightly.20261229.6965"],
   // No feature used so far is gated by a capability flag. Add a flag here as soon as one is.
   requiredCapabilities: [],
 };
@@ -39,7 +42,7 @@ export function findIncompatibilities(descriptor: EnvironmentDescriptor, pin: T3
     );
   }
 
-  if (!pin.serverVersions.includes(descriptor.serverVersion)) {
+  if (!pin.serverVersions.includes("*") && !pin.serverVersions.includes(descriptor.serverVersion)) {
     problems.push(
       `server version is ${descriptor.serverVersion}, tested versions: ${pin.serverVersions.join(", ")}`,
     );

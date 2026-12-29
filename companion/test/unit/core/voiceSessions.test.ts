@@ -8,7 +8,7 @@ import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
 import type { Project, Thread } from "../../../src/ports/t3Backend.ts";
-import { project, thread } from "../builders.ts";
+import { backgroundTask, project, thread } from "../builders.ts";
 import {
   FakeClock,
   FakeT3Backend,
@@ -129,6 +129,9 @@ describe("opening a voice session", () => {
         "send_message",
         "cancel_last_action",
         "interrupt_task",
+        "read_request",
+        "answer_request",
+        "decide_permission",
         "follow_thread",
         "unfollow_thread",
         "summarize_thread",
@@ -136,6 +139,59 @@ describe("opening a voice session", () => {
         "end_session",
       ],
     );
+  });
+});
+
+describe("the state of the tasks", () => {
+  const joombo = [project("p1", "Joombo")];
+  const running = thread("t1", { projectId: "p1", title: "Tests", status: "running" });
+
+  test("the first words tell what finished since the last call, what waits and what runs", async () => {
+    const shell = shellWith(joombo, [running]);
+    const { engine, clock, sessions } = setup({ shell, start: Date.parse("2026-10-26T10:00:00Z") });
+    const first = await openOne(sessions);
+    sessions.handleEvent("d1", first.sessionId, "connected");
+    assert.deepEqual(engine.last.spoken, ["Salut ! En cours : 1."]);
+    await sessions.close("d1", first.sessionId);
+
+    clock.advance(60_000);
+    const updatedAt = new Date(clock.now()).toISOString();
+    const pendingRequest = { id: "r1", kind: "user_input", userOnly: false };
+    shell.apply({
+      type: "snapshot",
+      sequence: 2,
+      projects: joombo,
+      threads: [
+        { ...running, status: "completed", updatedAt },
+        thread("t2", { projectId: "p1", title: "Base", status: "running", pendingRequest }),
+      ],
+    });
+    const second = await openOne(sessions);
+    sessions.handleEvent("d1", second.sessionId, "connected");
+
+    assert.deepEqual(engine.last.spoken, [
+      "Salut ! Depuis ton dernier appel : «Tests» sur Joombo terminée. Attend ta réponse : «Base» sur Joombo. Rien ne tourne.",
+    ]);
+  });
+
+  test("the voice model has it at the start, and again only when it changed", async () => {
+    const backgroundTasks = [backgroundTask("command", { description: "CI du commit" })];
+    const { engine, sessions, disconnectT3 } = setup({
+      shell: shellWith(joombo, [{ ...running, backgroundTasks }]),
+    });
+    await openOne(sessions);
+    assert.match(
+      engine.last.request.tasks,
+      /- «Tests» sur Joombo : en cours, en arrière-plan : CI du commit/,
+    );
+
+    sessions.tasksChanged();
+    assert.deepEqual(engine.last.taskUpdates, []);
+    disconnectT3();
+    sessions.tasksChanged();
+    sessions.tasksChanged();
+    assert.equal(engine.last.taskUpdates.length, 1);
+    assert.match(engine.last.taskUpdates[0] ?? "", /l'état des tâches est inconnu/);
   });
 });
 
@@ -185,7 +241,7 @@ describe("tools", () => {
           thread("t2", {
             title: "Add dark mode",
             status: "running",
-            pendingRequest: { id: "r1", kind: "command", blocking: true },
+            pendingRequest: { id: "r1", kind: "command", userOnly: false },
             updatedAt: "2026-10-26T09:00:00.000Z",
           }),
           thread("t3", { title: "Done earlier", status: "completed" }),

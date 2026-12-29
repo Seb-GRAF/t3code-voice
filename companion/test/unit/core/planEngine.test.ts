@@ -107,11 +107,14 @@ describe("picking the engine when a session opens", () => {
     assert.equal(planEngine.sessions.length, 0);
   });
 
-  test("opens on the API engine when the plan reports only one of its two limits", async () => {
-    const { apiEngine, planEngine, open } = setup({ reading: quota(80, null) });
-    await open();
-    assert.equal(apiEngine.sessions.length, 1);
-    assert.equal(planEngine.sessions.length, 0);
+  test("a plan with a weekly limit only is judged on that one", async () => {
+    const enough = setup({ reading: quota(null, 80) });
+    await enough.open();
+    assert.equal(enough.planEngine.sessions.length, 1);
+
+    const tooLittle = setup({ reading: quota(null, 19) });
+    await tooLittle.open();
+    assert.equal(tooLittle.planEngine.sessions.length, 0);
   });
 
   test("opens on the API engine when the quota cannot be read", async () => {

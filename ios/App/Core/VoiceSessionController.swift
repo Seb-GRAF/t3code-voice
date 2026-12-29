@@ -251,6 +251,7 @@ final class VoiceSessionController: ObservableObject {
             guard state == .connecting else { return }
             show(.live(muted: false))
             feedback.playStartSound()
+            if let session { try? await client.send(.connected, in: session) }
             if muteWhenLive { await setMuted(true) }
         case .sessionClosed:
             await finish(.voice)

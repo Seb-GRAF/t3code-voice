@@ -21,6 +21,7 @@ import { Confirmations } from "./confirmations.ts";
 import { planQuotaRefusal } from "./engineChoice.ts";
 import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
+import { briefing, tasksState } from "./tasksState.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
 import type { ToolOutcome, Undo, VoiceTasks } from "./voiceTasks.ts";
 
@@ -66,6 +67,8 @@ interface ActiveSession {
   deviceId: string;
   engine: VoiceEngine;
   engineSession: VoiceSession;
+  /** The state of the tasks the voice model was last given. */
+  toldTasks: string;
   /** IANA time zone of the device. */
   timeZone: string;
   /** Clock time when the engine answered. */
@@ -121,6 +124,7 @@ const BUDGET_WARNING_SHARE = 0.8;
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Tu es en sourdine depuis un moment : je coupe dans 30 secondes. Réactive le micro pour continuer.";
+const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
 const BUDGET_STOP = "Le budget voix du jour est atteint : je coupe la conversation.";
@@ -135,8 +139,10 @@ export class VoiceSessionManager implements VoiceSessions {
   private stopping = false;
   private cancelRevocationCheck: (() => void) | null = null;
   private cancelLimitCheck: (() => void) | null = null;
-  /** Whether a followed task ran when T3 was last reachable: kept while T3 is away. */
+  /** Whether a task ran when T3 was last reachable: kept while T3 is away. */
   private taskRanWhenLastSeen = false;
+  /** When the last conversation ended (ISO date), or null before the first one. */
+  private lastEndedAt: string | null = null;
 
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
@@ -158,9 +164,24 @@ export class VoiceSessionManager implements VoiceSessions {
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean {
     const session = this.byDevice.get(deviceId);
     if (session === undefined || session.id !== sessionId) return false;
+    if (event === "connected") {
+      const shell = this.options.shell();
+      this.say(session, shell === null ? T3_AWAY : briefing(shell, this.lastEndedAt));
+      return true;
+    }
     session.muted = event === "mute";
     if (event === "unmute") this.markActivity(session);
     return true;
+  }
+
+  /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
+  tasksChanged(): void {
+    const tasks = tasksState(this.options.shell(), new Date(this.options.clock.now()));
+    for (const session of this.byDevice.values()) {
+      if (session.toldTasks === tasks) continue;
+      session.toldTasks = tasks;
+      session.engineSession.updateTasks(tasks);
+    }
   }
 
   /** Ends every session, those still opening included: `serve` calls it before it stops. */
@@ -195,6 +216,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const voiceRequest = {
       sdpOffer: request.sdpOffer,
       instructions: voiceInstructions(this.projectNames()),
+      tasks: tasksState(this.options.shell(), new Date(this.options.clock.now())),
       tools: VOICE_TOOLS,
     };
     // Events can only arrive once an engine answered, so `session` is set by then.
@@ -245,6 +267,7 @@ export class VoiceSessionManager implements VoiceSessions {
       deviceId,
       engine,
       engineSession,
+      toldTasks: voiceRequest.tasks,
       timeZone,
       openedAt,
       confirmations: new Confirmations(this.options.clock, (open) =>
@@ -268,6 +291,8 @@ export class VoiceSessionManager implements VoiceSessions {
       },
       timeZone,
     });
+    // T3 may have changed while the engine answered.
+    this.tasksChanged();
     this.saveUsage(opened);
     this.options.log(`t3-voice: voice session opened for device ${deviceId} on ${engine.model}.`);
     this.watchRevocations();
@@ -284,6 +309,7 @@ export class VoiceSessionManager implements VoiceSessions {
     session.cancelEnd?.();
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
+    this.lastEndedAt = new Date(this.options.clock.now()).toISOString();
     if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
   }
 
@@ -392,17 +418,16 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   /**
-   * The longer limit while a followed task runs. While T3 is away, the last known answer
+   * The longer limit while a task runs. While T3 is away, the last known answer
    * holds (decided by Thomas in #24): a short restart of T3 does not cut a wait.
    */
   private silenceLimitMs(): number {
     const { idleMinutes, idleMinutesWhileTasksRun } = this.options.limits;
     const shell = this.options.shell();
     if (shell !== null) {
-      this.taskRanWhenLastSeen = this.options.registry.followedTasks().some((task) => {
-        const thread = shell.threads.get(task.threadId);
-        return thread !== undefined && awarenessOf(thread) === "running";
-      });
+      this.taskRanWhenLastSeen = shell
+        .topLevelThreads()
+        .some((thread) => awarenessOf(thread) === "running");
     }
     return (this.taskRanWhenLastSeen ? idleMinutesWhileTasksRun : idleMinutes) * MINUTE_MS;
   }
@@ -552,6 +577,12 @@ export class VoiceSessionManager implements VoiceSessions {
         return tasks.summarizeThread(args);
       case "get_recent_messages":
         return tasks.recentMessages(args);
+      case "read_request":
+        return tasks.readRequest(args);
+      case "answer_request":
+        return tasks.answerRequest(args);
+      case "decide_permission":
+        return this.act(session, name, args, () => tasks.decidePermission(args));
       case "cancel_last_action": {
         const last = session.lastAction;
         if (last === undefined || this.options.clock.now() > last.until) {

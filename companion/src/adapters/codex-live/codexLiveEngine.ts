@@ -137,6 +137,8 @@ class CodexLiveSession implements VoiceSession {
       includeStartupContext: false,
       // Replaces Codex's own voice prompt (a coding companion) with ours.
       prompt: request.instructions,
+      // Only the voice model gets the state: the Codex thread reads the current one with tools.
+      initialItems: [{ role: "developer", text: request.tasks }],
     });
     // Waiting on both at once: a failure of either one is always handled.
     const [, answer] = await withTimeout(
@@ -149,7 +151,26 @@ class CodexLiveSession implements VoiceSession {
     this.opened = true;
   }
 
+  /**
+   * An instruction rather than `appendSpeech`: before the user spoke, the voice model stays
+   * silent on 1 in 4 of those.
+   */
   speak(text: string): void {
+    this.instruct(`Dis maintenant à voix haute : ${text}`);
+  }
+
+  updateTasks(tasks: string): void {
+    this.instruct(tasks);
+  }
+
+  private instruct(text: string) {
+    if (this.ended) return;
+    this.rpc
+      .request("thread/realtime/appendText", { threadId: this.threadId, role: "developer", text })
+      .catch(() => {});
+  }
+
+  private speakAnswer(text: string) {
     if (this.ended) return;
     this.rpc
       .request("thread/realtime/appendSpeech", { threadId: this.threadId, text })
@@ -226,7 +247,7 @@ class CodexLiveSession implements VoiceSession {
         const turnId = params.turn?.id;
         const answer = this.answers.get(turnId);
         this.answers.delete(turnId);
-        if (answer !== undefined) this.speak(answer);
+        if (answer !== undefined) this.speakAnswer(answer);
         return;
       }
       case "thread/realtime/error":

@@ -1,4 +1,4 @@
-// T3's own awareness rule: upstream `projectThreadAwarenessV2` at T3 0.1.1 (the research
+// T3's own awareness rule: upstream `projectThreadAwarenessV2` at T3 0.1.19 (the research
 // note `research/agent-lifecycle-events.md` explains it). It says whether a thread runs, has
 // finished, or waits for the user. The app list (GET /activity), the voice tools and the
 // announcements all use it, so they never disagree.
@@ -15,17 +15,16 @@ export type Awareness =
 /** Statuses of a run still doing work. In `waiting`, only the checkpoint capture is left. */
 export const LIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 
-/** Run statuses during which the agent's turn is still going: not `waiting`, where only the checkpoint is left. */
-const LIVE_TURN_STATUSES = new Set(["preparing", "starting", "running"]);
-
 /**
  * Null for what T3 keeps silent: a thread that never ran, a queued, interrupted, cancelled
- * or rolled back run, a result the user dismissed in T3, and subagent threads.
+ * or rolled back run, a completed run the user stopped or that had nothing to say, a result
+ * the user dismissed in T3, and subagent threads.
  * Upstream's "starting" is "running" here.
  */
 export function awarenessOf(thread: Thread): Awareness | null {
   if (thread.isSubagent) return null;
   const state = stateOf(thread);
+  if (state === "completed" && thread.latestRunSilent) return null;
   const finished = state === "completed" || state === "failed";
   if (finished && thread.settled && !backgroundWorkHoldsCompletion(thread)) return null;
   return state;
@@ -58,21 +57,18 @@ export function eventKeyOf(thread: Thread): string | null {
       return `${state}:${thread.latestRunId ?? thread.updatedAt}`;
     case "waiting_for_input":
     case "waiting_for_approval":
-      return `${state}:${thread.pendingRequest?.id ?? thread.updatedAt}`;
+      return `${state}:${thread.pendingRequest?.id ?? thread.latestRunId}`;
     default:
       return null;
   }
 }
 
 function stateOf(thread: Thread): Awareness | null {
-  const runStatus = thread.activeRunStatus ?? thread.status;
   const request = thread.pendingRequest;
-  if (request?.kind === "user_input" && (request.blocking || !LIVE_TURN_STATUSES.has(runStatus))) {
-    return "waiting_for_input";
-  }
-  if (request !== null && request.kind !== "user_input" && request.kind !== "auth_refresh") {
-    return "waiting_for_approval";
-  }
+  if (request?.kind === "user_input") return "waiting_for_input";
+  if (request !== null && request.kind !== "auth_refresh") return "waiting_for_approval";
+  if (thread.backgroundTasks.some((task) => task.needsUserAction)) return "waiting_for_input";
+  const runStatus = thread.activeRunStatus ?? thread.status;
   if (LIVE_RUN_STATUSES.has(runStatus)) return "running";
   switch (runStatus) {
     case "completed":
@@ -85,10 +81,11 @@ function stateOf(thread: Thread): Awareness | null {
 }
 
 /**
- * Subagents, monitors and background tasks wake the agent again, so its run is not over.
- * A command (a dev server) does not: the agent is done and may leave it running for hours.
- * A kind this companion does not know holds, as upstream does.
+ * Subagents and background tasks wake the agent again, so its run is not over. A command or a
+ * monitor holds it only when the agent waits for it: either can be a dev server left running.
  */
 function backgroundWorkHoldsCompletion(thread: Thread): boolean {
-  return thread.backgroundTaskKinds.some((kind) => kind !== "command");
+  return thread.backgroundTasks.some(
+    (task) => task.awaited || (task.kind !== "command" && task.kind !== "monitor"),
+  );
 }

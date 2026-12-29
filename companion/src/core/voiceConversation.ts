@@ -10,6 +10,11 @@ const CONFIRMATION_PARAMETER = {
     "Only after a needs_confirmation answer and the user's spoken yes: the 4-digit code it gave, exactly. Never a code you made up.",
 };
 
+const WAITING_TASK_PARAMETER = {
+  type: "string",
+  description: "The task's name or title; omit it when only one task waits for the user.",
+};
+
 export const VOICE_TOOLS: VoiceTool[] = [
   {
     name: "list_projects",
@@ -84,14 +89,14 @@ export const VOICE_TOOLS: VoiceTool[] = [
   {
     name: "send_message",
     description:
-      "Send a follow-up message to a followed task, in the same thread, so the agent keeps " +
+      "Send a follow-up message to a task, in the same thread, so the agent keeps " +
       "its context. mode queue (default): after the agent's current turn. mode steer: now, " +
       'into its current turn; only when the user says "tout de suite" or "maintenant". ' +
-      "Read back the task and the message.",
+      "Read back the task and the message. To answer a question the agent asked, use answer_request.",
     parameters: {
       type: "object",
       properties: {
-        task: { type: "string", description: "The task's spoken name, as the user said it." },
+        task: { type: "string", description: "The task's name or title, as the user said it." },
         message: { type: "string", description: "The message, in the user's words." },
         mode: { type: "string", enum: ["queue", "steer"] },
       },
@@ -129,9 +134,61 @@ export const VOICE_TOOLS: VoiceTool[] = [
     },
   },
   {
+    name: "read_request",
+    description:
+      "What the agent of a task asks the user now: its questions with their options, or the " +
+      "permission it needs. status nothing_waits: no task waits for the user. error " +
+      "answer_in_t3: a secret or a sign-in, which the user can only give in T3.",
+    parameters: {
+      type: "object",
+      properties: { task: WAITING_TASK_PARAMETER },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "answer_request",
+    description:
+      "Send the user's answer to the questions an agent asked. The agent goes on at once, and " +
+      "the answer cannot be taken back: call it only when the user clearly answered every " +
+      "question. Call read_request first when you do not know the options. Read back the answer.",
+    parameters: {
+      type: "object",
+      properties: {
+        task: WAITING_TASK_PARAMETER,
+        answers: {
+          type: "array",
+          items: { type: "array", items: { type: "string" } },
+          description:
+            "One list per question, in their order. Each holds the exact label of the option the " +
+            "user chose (several labels only when several_options), or the user's own words when " +
+            "no option fits and free_answer is true.",
+        },
+      },
+      required: ["answers"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "decide_permission",
+    description:
+      "Answer a permission an agent asks for. decline: refuses at once. accept: allows this one " +
+      "request; the first call does nothing and answers needs_confirmation with read_back. Read " +
+      "it, ask the user to say oui, and call again with confirmation only if they do.",
+    parameters: {
+      type: "object",
+      properties: {
+        task: WAITING_TASK_PARAMETER,
+        decision: { type: "string", enum: ["accept", "decline"] },
+        confirmation: CONFIRMATION_PARAMETER,
+      },
+      required: ["decision"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "follow_thread",
     description:
-      "Follow a T3 thread, also one started from the T3 app, so its news is announced. " +
+      "Announce again the news of a task the user silenced with unfollow_thread. " +
       "task is its title or part of it, as get_activity gives it.",
     parameters: {
       type: "object",
@@ -148,10 +205,10 @@ export const VOICE_TOOLS: VoiceTool[] = [
   },
   {
     name: "unfollow_thread",
-    description: "Stop following a task: its news is no longer announced.",
+    description: "Silence a task: its news is no longer announced.",
     parameters: {
       type: "object",
-      properties: { task: { type: "string", description: "The task's spoken name." } },
+      properties: { task: { type: "string", description: "The task's name or title." } },
       required: ["task"],
       additionalProperties: false,
     },
@@ -228,14 +285,15 @@ export function voiceInstructions(projectNames: string[]): string {
     "Tu parles français, de façon concise : une ou deux phrases par réponse.",
     "Les termes techniques (branch, commit, merge, worktree, pull request, noms de fichiers et de commandes) restent en anglais, prononcés à l'anglaise.",
     projects,
-    "N'invente jamais un statut : ce qui tourne, ce qui est terminé ou a échoué vient uniquement des outils. Si un outil ne répond pas ou dit que T3 est indisponible, dis-le simplement.",
+    "N'invente jamais un statut : ce qui tourne, ce qui est terminé ou a échoué vient uniquement des outils ou de l'état des tâches que le compagnon t'envoie. Si un outil ne répond pas ou dit que T3 est indisponible, dis-le simplement.",
     'Un simple "stop", "tais-toi" ou "attends" veut seulement dire : arrête de parler. N\'appelle alors aucun outil : ni interrupt_task, ni cancel_last_action.',
     "Interromps une tâche seulement si l'utilisateur demande de l'interrompre et la nomme.",
     "Quand un outil répond needs_confirmation, lis read_back et demande à l'utilisateur de dire oui. Rappelle l'outil avec confirmation seulement s'il dit oui ; s'il hésite ou dit non, n'agis pas. N'invente jamais une confirmation.",
     "Si l'outil répond not_confirmed, confirmation_expired ou invalid_confirmation, rien n'a été fait : dis-le, et repose la question en rappelant l'outil sans confirmation si l'utilisateur le veut toujours.",
     "Après start_task ou send_message, relis toujours ce qui a été fait : pour un lancement, l'agent, le modèle, le projet, la demande et le nom de la tâche ; pour un message, la tâche et le message.",
     'Si l\'utilisateur dit "non, arrête" ou "annule" juste après cette relecture, appelle cancel_last_action.',
-    "Le compagnon t'envoie les nouvelles des tâches suivies (terminée, échouée, attend une réponse ou une autorisation) : dis-les telles quelles, sans en changer le statut. Si l'utilisateur veut en savoir plus, appelle summarize_thread.",
+    "Quand une tâche pose une question, lis la question et ses options. Quand l'utilisateur y répond, appelle answer_request avec les libellés exacts des options, puis dis ce qui a été répondu. S'il hésite, n'envoie rien. Pour une autorisation, utilise decide_permission.",
+    "Le compagnon t'envoie les nouvelles des tâches (terminée, échouée, attend une réponse ou une autorisation) : dis-les telles quelles, sans en changer le statut. Si l'utilisateur veut en savoir plus, appelle summarize_thread.",
     "Pour dire où en est une tâche ou de quoi elle parle, appelle summarize_thread ; pour relire ce qu'ont dit l'agent ou l'utilisateur, appelle get_recent_messages. Ne lis jamais à voix haute du code, un log ou un chemin de fichier complet : dis en quelques mots ce qu'ils font, et donne seulement le nom court d'un fichier.",
     "Quand too_long ou cut vaut true, ou quand la réponse serait longue, résume et propose d'ouvrir T3 pour le détail.",
     "Appelle les tâches par leur nom court. Quand un outil renvoie plusieurs choix, lis-les et demande lequel ; ne choisis jamais à la place de l'utilisateur. S'il répond par une position (« la deuxième »), rappelle l'outil avec le nom à cette position.",

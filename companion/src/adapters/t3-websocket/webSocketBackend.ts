@@ -2,10 +2,12 @@
 // short-lived `wsTicket` per socket.
 
 import {
+  type AgentRequest,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
   type RepositoryInfo,
+  type RequestResponse,
   type SendMessageRequest,
   type ServerInfo,
   type ShellEvent,
@@ -38,10 +40,12 @@ import {
 import {
   runOfMessage,
   runsToStop,
+  toAgentRequest,
   toConfig,
   toLaunchThreadInput,
   toMessageDispatch,
   toRepositoryInfo,
+  toRequestResponse,
   toShellEvent,
   toThreadMessages,
   type WireJson,
@@ -166,6 +170,19 @@ export class WebSocketT3Backend implements T3Backend {
     const start = options.limit === undefined ? 0 : Math.max(end - options.limit, 0);
     const messages = all.slice(start, end);
     return { messages, olderCursor: start > 0 ? (messages[0]?.id ?? null) : null };
+  }
+
+  async readRequest(threadId: string, requestId: string): Promise<AgentRequest | null> {
+    return toAgentRequest(await this.recentProjection(threadId), requestId);
+  }
+
+  async respondToRequest(
+    commandId: string,
+    threadId: string,
+    requestId: string,
+    response: RequestResponse,
+  ): Promise<void> {
+    await this.dispatch(toRequestResponse(commandId, threadId, requestId, response));
   }
 
   async launchThread(request: LaunchThreadRequest): Promise<{ threadId: string }> {

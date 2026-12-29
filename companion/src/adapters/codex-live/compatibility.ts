@@ -5,9 +5,9 @@
 /**
  * Add a version only after a voice session from the iPhone works on it: the session opens,
  * the assistant speaks, and a tool action with a spoken "oui" runs. `voice.acceptedCodexVersions`
- * in config.json replaces this list.
+ * in config.json replaces this list; "*" in it accepts any version.
  */
-export const DEFAULT_CODEX_VERSIONS = ["0.163.0", "0.167.1"];
+export const DEFAULT_CODEX_VERSIONS = ["0.163.0", "0.167.1", "0.180.0"];
 
 /**
  * The version in the `userAgent` that `initialize` returns, e.g. "0.163.0" in
@@ -24,6 +24,6 @@ export function findCodexIncompatibility(
   acceptedVersions: string[],
 ): string | null {
   if (version === null) return "the codex app-server did not say its version";
-  if (acceptedVersions.includes(version)) return null;
+  if (acceptedVersions.includes("*") || acceptedVersions.includes(version)) return null;
   return `codex ${version} is not a tested version (tested: ${acceptedVersions.join(", ")})`;
 }
