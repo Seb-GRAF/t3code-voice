@@ -113,15 +113,15 @@ final class WebRTCCall: VoiceCall {
             let outputs = previous?.outputs.map(\.portType) ?? []
             if AudioRoute.headsetLost(reason: reason, previousOutputs: outputs) { observer?.report(.headsetLost) }
         }
-        // On iOS the system mutes the input itself on a stem press, then posts this. Best
-        // effort: whether it reaches this app is unverified (T8 of the prototype).
+        // On a stem press, iOS mutes or unmutes the input itself, then posts this. It refuses the
+        // press of an app that observes this before it made the shared instance.
+        let application = AVAudioApplication.shared
         muteObserver = NotificationCenter.default.addObserver(
             forName: AVAudioApplication.inputMuteStateChangeNotification,
             object: nil,
             queue: nil
-        ) { [weak observer] notification in
-            guard let muted = notification.userInfo?[AVAudioApplication.muteStateKey] as? Bool else { return }
-            observer?.report(.headsetMuteChanged(muted: muted))
+        ) { [weak observer] _ in
+            observer?.report(.headsetMuteChanged(muted: application.isInputMuted))
         }
     }
 
