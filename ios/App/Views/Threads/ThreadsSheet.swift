@@ -10,10 +10,11 @@ struct ThreadsSheet: View {
     var body: some View {
         Sheet(
             space: space,
-            list: AnyView(ThreadsView(layout: layout).environment(store).environment(space)),
+            layout: layout,
+            list: AnyView(ThreadsView().environment(store).environment(space)),
             page: { thread, bar in
                 AnyView(
-                    ThreadPageView(thread: thread, layout: layout, bar: bar)
+                    ThreadPageView(thread: thread, layout: space.layout, bar: bar)
                         .environment(store).environment(space).environment(\.pictures, pictures)
                 )
             }
@@ -25,8 +26,8 @@ struct ThreadsSheet: View {
 private struct ThreadPageView: View {
     @Environment(Space.self) private var space
     let thread: OpenThread
+    /// The place it has and the height of the bar at the bottom, before the thread opens.
     let layout: SpaceLayout
-    /// The height of the bar at the bottom, before the thread opens.
     let bar: CGFloat
     /// These last rows fill the screen. Before the user opens the page, they come one after the other,
     /// so that no frame is late. The rest comes once the page is in its place.
@@ -35,31 +36,36 @@ private struct ThreadPageView: View {
 
     var body: some View {
         let isOpen = space.thread === thread, isLoading = thread.status == .loading
-        ThreadView(thread: thread, layout: layout, bar: isOpen ? space.barHeight : bar, rows: rows)
-            .task(id: isOpen && space.showsThread) {
-                if isOpen, space.showsThread { await thread.follow() }
+        ThreadView(
+            thread: thread,
+            layout: isOpen ? space.layout : layout,
+            bar: isOpen ? space.barHeight : bar,
+            rows: rows
+        )
+        .task(id: isOpen && space.showsThread) {
+            if isOpen, space.showsThread { await thread.follow() }
+        }
+        .task(id: [isLoading, isOpen]) {
+            if isOpen { rows = max(rows, Self.screen) }
+            guard !isLoading else { return }
+            while rows < Self.screen, !Task.isCancelled {
+                rows += 1
+                try? await Task.sleep(for: .milliseconds(20))
             }
-            .task(id: [isLoading, isOpen]) {
-                if isOpen { rows = max(rows, Self.screen) }
-                guard !isLoading else { return }
-                while rows < Self.screen, !Task.isCancelled {
-                    rows += 1
-                    try? await Task.sleep(for: .milliseconds(20))
-                }
-                guard isOpen, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
-                rows = .max
-            }
-            .accessibilityAction(.escape) { space.closeThread() }
+            guard isOpen, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
+            rows = .max
+        }
+        .accessibilityAction(.escape) { space.closeThread() }
     }
 }
 
 private struct ThreadsView: View {
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
-    let layout: SpaceLayout
 
     var body: some View {
-        ScrollView {
+        let layout = space.layout
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text("Threads")
                     .font(.largeTitle.weight(.bold))
@@ -107,11 +113,11 @@ private struct ThreadsView: View {
                 .contentShape(.rect)
         }
         .accessibilityLabel("Revenir à l'orbe")
-        .padding(.top, layout.top - 16)
+        .padding(.top, space.layout.top - 16)
         .frame(maxWidth: .infinity)
         .background(alignment: .top) {
             VStack(spacing: 0) {
-                Color.ground.frame(height: layout.top + 12)
+                Color.ground.frame(height: space.layout.top + 12)
                 LinearGradient(colors: [.ground, .ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 24)
             }
             .allowsHitTesting(false)

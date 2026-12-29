@@ -5,15 +5,20 @@ import UIKit
 /// updated apart from the rest of the screen, and Core Animation moves them.
 struct Sheet: UIViewControllerRepresentable {
     let space: Space
+    let layout: SpaceLayout
     let list: AnyView
     let page: (OpenThread, _ bar: CGFloat) -> AnyView
 
     func makeUIViewController(context: Context) -> SheetController {
-        SheetController(space: space, list: list, page: page)
+        space.layout = layout
+        return SheetController(space: space, list: list, page: page)
     }
 
     func updateUIViewController(_ sheet: SheetController, context: Context) {
-        withTransaction(context.transaction) { sheet.update(list: list, page: page) }
+        guard space.layout != layout else { return }
+        space.layout = layout
+        // Now, inside the animation of the keyboard: the list and the page move with it.
+        sheet.view.layoutIfNeeded()
     }
 }
 
@@ -37,7 +42,7 @@ final class SheetController: UIViewController {
 
     private let space: Space
     private let list: UIHostingController<AnyView>
-    private var page: (OpenThread, _ bar: CGFloat) -> AnyView
+    private let page: (OpenThread, _ bar: CGFloat) -> AnyView
     /// The most recent is the last, and in front.
     private var pages: [Page] = []
     private weak var shown: Page?
@@ -94,13 +99,6 @@ final class SheetController: UIViewController {
         space.sheet.parts = [.init(view: sheet, path: "transform.translation.y", start: view.bounds.height + 60, end: 0)]
     }
 
-    func update(list: AnyView, page: @escaping (OpenThread, _ bar: CGFloat) -> AnyView) {
-        self.list.rootView = list
-        self.page = page
-        // The others get it when they show.
-        if let shown { shown.host?.rootView = page(shown.thread, shown.bar) }
-    }
-
     func isReady(_ id: String) -> Bool {
         pages.contains { $0.thread.id == id && $0.bar == bar }
     }
@@ -114,7 +112,6 @@ final class SheetController: UIViewController {
         pages.removeAll { $0 === page }
         pages.append(page)
         corners.bringSubviewToFront(page.paper)
-        page.host?.rootView = self.page(thread, page.bar)
         let width = view.bounds.width
         space.page.parts = [
             .init(view: page.paper, path: "transform.translation.x", start: width, end: 0),
