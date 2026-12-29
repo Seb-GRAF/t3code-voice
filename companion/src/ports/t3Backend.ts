@@ -120,6 +120,8 @@ export interface Thread {
   lastError: ThreadError | null;
   /** The thread that started this one as a subagent, or null when it is not a subagent. */
   parentThreadId: string | null;
+  /** A subagent that Claude or Codex runs itself: T3 takes no message for it. */
+  readOnly: boolean;
   archived: boolean;
   updatedAt: string;
   /** ISO date of the last message the user wrote, or null. What wakes the agent does not count. */

@@ -69,7 +69,7 @@ struct T3VoiceApp: App {
                 // Face ID and the Control Center make the app inactive, then active again.
                 case .active where !isOpen:
                     isOpen = true
-                    Task { await session.start() }
+                    if settings.callsOnOpening { Task { await session.start() } }
                 default: break
                 }
             }

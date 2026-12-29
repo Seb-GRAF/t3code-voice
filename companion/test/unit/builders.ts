@@ -63,6 +63,7 @@ export function thread(id: string, fields: Partial<Thread> = {}): Thread {
     pendingRequest: null,
     lastError: null,
     parentThreadId: null,
+    readOnly: false,
     archived: false,
     updatedAt: "2026-10-26T10:00:00.000Z",
     lastUserMessageAt: "2026-10-26T09:00:00.000Z",
