@@ -87,6 +87,8 @@ const SPEAKERS = { user: "user", assistant: "agent", system: "t3" } as const;
 
 export class VoiceTasks {
   private readonly options: VoiceTasksOptions;
+  /** What the tasks that wait ask, by request id: null until T3 gives it. */
+  readonly requests = new Map<string, AgentRequest | null>();
 
   constructor(options: VoiceTasksOptions) {
     this.options = options;
@@ -456,6 +458,27 @@ export class VoiceTasks {
   /** read_request: what the agent of a task asks the user. */
   async readRequest(args: unknown): Promise<ToolResult> {
     return askedBy(await this.waitingRequest("read_request", args));
+  }
+
+  /** Reads what the tasks that just started to wait ask. True when there is something new. */
+  async readNewRequests(): Promise<boolean> {
+    const pending = (this.options.shell()?.topLevelThreads() ?? []).flatMap((thread) =>
+      thread.pendingRequest === null || thread.pendingRequest.userOnly
+        ? []
+        : [{ threadId: thread.id, id: thread.pendingRequest.id }],
+    );
+    for (const id of this.requests.keys()) {
+      if (!pending.some((request) => request.id === id)) this.requests.delete(id);
+    }
+    const added = pending.filter(({ id }) => !this.requests.has(id));
+    for (const { id } of added) this.requests.set(id, null);
+    await Promise.all(
+      added.map(async ({ threadId, id }) => {
+        const request = await this.options.backend.readRequest(threadId, id).catch(() => null);
+        this.requests.set(id, request);
+      }),
+    );
+    return added.length > 0;
   }
 
   /**

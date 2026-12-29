@@ -10,6 +10,8 @@ export interface SummaryRequest {
   openDecisions: string[];
   /** What the agent answered at the end of its run. It may hold code and file paths. */
   output: string;
+  /** T3 says that the agent waits for the user to act, such as opening a sign-in link. */
+  waitsForAction: boolean;
 }
 
 export interface TaskSummary {

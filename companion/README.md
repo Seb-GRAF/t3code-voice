@@ -248,10 +248,11 @@ reconnect or a restart. With no session open, the news becomes a notification on
 iPhone (see [Notifications](#notifications)).
 
 An agent often ends its run with questions in plain text, which T3 shows as a finished task.
-The summary of the run lists them. A task that left such decisions waits for the user, also
-while its subagents still work: the companion tells its news with the first question, the
-first words of the next call ask it again, and the voice model asks the others in turn, then
-sends all the answers in one message. The decisions stay open until the user writes in the
+The summary of the run lists them. So does it for what the user must do themselves, such as a
+sign-in, when T3 says that the agent waits for it. A task that left such decisions waits for
+the user, also while its subagents still work: the companion asks the first one at once,
+without telling what was done, the first words of the next call ask it again, and the voice
+model asks the others in turn, then sends all the answers in one message. The decisions stay open until the user writes in the
 thread, by voice or in T3, or dismisses it there.
 
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:

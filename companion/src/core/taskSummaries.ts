@@ -136,6 +136,7 @@ export class TaskSummaries {
           request,
           openDecisions: openDecisions(this.options.registry, thread),
           output: output.slice(-MAX_OUTPUT_CHARS),
+          waitsForAction: thread.backgroundTasks.some((task) => task.needsUserAction),
         }),
       );
     } catch (error) {

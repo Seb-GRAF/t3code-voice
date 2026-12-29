@@ -210,7 +210,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo coince et compte sur toi. Quelle base ? Au choix : Postgres ou SQLite.",
+      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo te demande : Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 
@@ -238,7 +238,7 @@ describe("the state of the tasks", () => {
       { short: "Tout passe.", decisions: ["On merge ?", "On déploie ?"] },
       done.lastUserMessageAt,
     );
-    const asked = "«Tests» sur Joombo te laisse 2 décisions. La première : On merge ?";
+    const asked = "«Tests» sur Joombo. 2 questions pour toi. La première : On merge ?";
     const update = (sequence: number, fields: Partial<Thread>) =>
       shell.apply({ type: "thread.updated", sequence, thread: { ...done, ...fields } });
 
@@ -278,8 +278,32 @@ describe("the state of the tasks", () => {
     await settle();
 
     assert.deepEqual(spoken, [
-      "Salut ! Rien ne tourne. «Base» sur Joombo coince et compte sur toi.",
+      "Salut ! Rien ne tourne. «Base» sur Joombo attend quelque chose de toi, à voir dans T3.",
     ]);
+  });
+
+  test("the voice model has what a task asks as soon as T3 gives it", async () => {
+    const { engine, backend, sessions } = setup({
+      shell: shellWith(joombo, [
+        thread("t1", {
+          title: "Tag",
+          pendingRequest: { id: "r1", kind: "command", userOnly: false },
+        }),
+      ]),
+    });
+    backend.requests.set("r1", {
+      type: "permission",
+      permission: "command",
+      prompt: "git tag v2",
+      reason: null,
+    });
+    await openOne(sessions);
+    await settle();
+
+    assert.match(
+      engine.last.taskUpdates.at(-1) ?? "",
+      /«Tag» sur Joombo : attend une autorisation .* 1\) Autoriser ceci, de type command : git tag v2 \?/,
+    );
   });
 
   test("the voice model has it at the start, and again only when it changed", async () => {

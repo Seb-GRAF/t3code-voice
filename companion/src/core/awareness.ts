@@ -49,21 +49,23 @@ export function readingStatusOf(thread: Thread): ReadingStatus {
  * user. Null when there is nothing to announce. The key comes from T3's ids, so it is the
  * same after a reconnect or a restart.
  * A run that ended while background work goes on has its key too: T3 still says "running",
- * but the agent may have left decisions to the user.
+ * but the agent may have left decisions to the user. So has one whose background work waits
+ * for the user: its last messages say what for.
  */
 export function eventKeyOf(thread: Thread): string | null {
   const state = awarenessOf(thread);
+  const run = thread.latestRunId ?? thread.updatedAt;
+  const runEnded = (thread.activeRunStatus ?? thread.status) === "completed";
   switch (state) {
     case "running":
-      return (thread.activeRunStatus ?? thread.status) === "completed" && !thread.latestRunSilent
-        ? `completed:${thread.latestRunId ?? thread.updatedAt}`
-        : null;
+      return runEnded && !thread.latestRunSilent ? `completed:${run}` : null;
     case "completed":
     case "failed":
-      return `${state}:${thread.latestRunId ?? thread.updatedAt}`;
+      return `${state}:${run}`;
     case "waiting_for_input":
     case "waiting_for_approval":
-      return `${state}:${thread.pendingRequest?.id ?? thread.latestRunId}`;
+      if (thread.pendingRequest !== null) return `${state}:${thread.pendingRequest.id}`;
+      return runEnded ? `completed:${run}` : `${state}:${run}`;
     default:
       return null;
   }

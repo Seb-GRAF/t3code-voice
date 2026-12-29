@@ -215,6 +215,13 @@ export class VoiceSessionManager implements VoiceSessions {
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
   tasksChanged(): void {
+    this.tellTasks();
+    this.options.tasks.readNewRequests().then((read) => {
+      if (read) this.tellTasks();
+    });
+  }
+
+  private tellTasks() {
     const tasks = this.tasksState();
     for (const session of this.byDevice.values()) {
       if (session.toldTasks === tasks) continue;
@@ -721,8 +728,8 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   private tasksState(): string {
-    const { shell, registry, clock } = this.options;
-    return tasksState(shell(), registry, new Date(clock.now()));
+    const { shell, registry, clock, tasks } = this.options;
+    return tasksState(shell(), registry, new Date(clock.now()), tasks.requests);
   }
 
   private projectNames(): string[] {
