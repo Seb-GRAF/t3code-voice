@@ -58,7 +58,7 @@ private struct ThreadsView: View {
         .contentMargins(.top, layout.top + 26, for: .scrollContent)
         .contentMargins(.bottom, layout.barBottom + space.barHeight + 24, for: .scrollContent)
         .contentMargins(.bottom, layout.barBottom + space.barHeight, for: .scrollIndicators)
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 1 } action: { _, atTop in
             space.listIsAtTop = atTop
         }
