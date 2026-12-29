@@ -236,11 +236,15 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         switch type {
         case "session.started": report(.sessionStarted)
         case "session.closed": report(.sessionClosed)
-        case "turn.created":
-            let turn = message["turn"] as? [String: Any]
-            report(turn?["role"] as? String == "user" ? .userSpeaks : .assistantSpeaks)
+        case "delegation.created": report(.assistantActs)
+        case "turn.created": report(isUserTurn(message) ? .userSpeaks : .assistantSpeaks)
+        case "turn.done": if !isUserTurn(message) { report(.assistantStopsSpeaking) }
         default: break
         }
+    }
+
+    private func isUserTurn(_ message: [String: Any]) -> Bool {
+        (message["turn"] as? [String: Any])?["role"] as? String == "user"
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}

@@ -40,3 +40,6 @@ A short high beep says that the microphone is open. It closes by itself when the
 answers what you said, with a short low beep. A second press closes it too. For a press on
 the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
 microphone is closed.
+
+While the assistant acts on what you said, two soft low beeps repeat every 2 seconds, until it
+tells the result or for 30 seconds at most.

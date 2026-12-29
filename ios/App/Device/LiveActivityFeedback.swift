@@ -8,6 +8,7 @@ final class LiveActivityFeedback: SessionFeedback {
     // ActivityKit.Activity: the app has its own `Activity` (what T3 runs).
     private var activity: ActivityKit.Activity<VoiceActivityAttributes>?
     private var player: AVAudioPlayer?
+    private var actingPlayer: AVAudioPlayer?
     /// What the Live Activity shows. Each event changes its own field and sends the whole
     /// state, so one update never brings back what another replaced.
     private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: true)
@@ -62,6 +63,19 @@ final class LiveActivityFeedback: SessionFeedback {
         player?.play()
     }
 
+    func playActingSound() {
+        // Starts with a silence: the assistant often says a word right after it starts to act.
+        let beeps = [(0.0, 0.7), (440, 0.06), (0, 0.12), (440, 0.06), (0, 1.06)]
+        actingPlayer = try? AVAudioPlayer(data: Self.wav(beeps, volume: 0.15))
+        actingPlayer?.numberOfLoops = 14
+        actingPlayer?.play()
+    }
+
+    func stopActingSound() {
+        actingPlayer?.stop()
+        actingPlayer = nil
+    }
+
     /// Each beep's frequency and duration.
     private static func beeps(for sound: SessionSound) -> [(Double, Double)] {
         switch sound {
@@ -72,7 +86,7 @@ final class LiveActivityFeedback: SessionFeedback {
     }
 
     /// The beeps as a WAV file made in memory: the app ships no sound file.
-    private static func wav(_ beeps: [(Double, Double)]) -> Data {
+    private static func wav(_ beeps: [(Double, Double)], volume: Double = 0.4) -> Data {
         let sampleRate = 16_000
         var samples: [Int16] = []
         for (frequency, seconds) in beeps {
@@ -81,7 +95,7 @@ final class LiveActivityFeedback: SessionFeedback {
                 let time = Double(index) / Double(sampleRate)
                 // Fades in and out over 5 ms so the beep does not click.
                 let fade = min(1, min(time, seconds - time) / 0.005)
-                let value = sin(2 * .pi * frequency * time) * fade * 0.4
+                let value = sin(2 * .pi * frequency * time) * fade * volume
                 samples.append(Int16(value * Double(Int16.max)))
             }
         }

@@ -109,6 +109,7 @@ final class FakeFeedback: SessionFeedback {
     private(set) var speakerShown: [Bool] = []
     private(set) var shown: [SessionState] = []
     private(set) var sounds: [SessionSound] = []
+    private(set) var actingSoundPlays = false
 
     func show(_ state: SessionState) {
         shown.append(state)
@@ -120,5 +121,13 @@ final class FakeFeedback: SessionFeedback {
 
     func play(_ sound: SessionSound) {
         sounds.append(sound)
+    }
+
+    func playActingSound() {
+        actingSoundPlays = true
+    }
+
+    func stopActingSound() {
+        actingSoundPlays = false
     }
 }

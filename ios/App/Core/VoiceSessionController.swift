@@ -107,6 +107,9 @@ enum VoiceCallEvent: Equatable {
     case userSpeaks
     /// The assistant starts to speak.
     case assistantSpeaks
+    case assistantStopsSpeaking
+    /// The assistant starts to act on what the user said: it calls the companion's tools.
+    case assistantActs
     /// The audio route changed: a headset came or went, or the speaker was turned on or off.
     case routeChanged
     /// The peer connection or the data channel failed.
@@ -148,6 +151,9 @@ protocol SessionFeedback {
     func showSpeaker(_ on: Bool)
     func show(_ state: SessionState)
     func play(_ sound: SessionSound)
+    /// A quiet sound that repeats while the assistant acts, 30 s at most.
+    func playActingSound()
+    func stopActingSound()
 }
 
 /// Runs a voice conversation from "Parler" to its end: Face ID, the WebRTC call, and the
@@ -167,25 +173,31 @@ final class VoiceSessionController: ObservableObject {
     private let feedback: SessionFeedback
     /// The IANA zone the companion uses for "today".
     private let timeZone: String
+    private let now: () -> Date
 
     /// The call of the current session, and the session on the companion once it answered.
     private var call: VoiceCall?
     private var session: OpenedSession?
     /// The user spoke since the microphone opened: it closes when the assistant answers.
     private var userSpoke = false
+    private var assistantSpeaking = false
+    /// When the assistant started to act, until it tells the result.
+    private var actsSince: Date?
 
     init(
         client: CompanionClient,
         authenticator: Authenticator,
         makeCall: @escaping @MainActor () -> VoiceCall,
         feedback: SessionFeedback,
-        timeZone: String
+        timeZone: String,
+        now: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.authenticator = authenticator
         self.makeCall = makeCall
         self.feedback = feedback
         self.timeZone = timeZone
+        self.now = now
     }
 
     /// Returns once the call waits for `session.started`, or when the start failed.
@@ -270,9 +282,20 @@ final class VoiceSessionController: ObservableObject {
             await finish(.voice)
         case .userSpeaks:
             userSpoke = true
+            stopActing()
+        case .assistantActs:
+            actsSince = now()
+            if !assistantSpeaking { feedback.playActingSound() }
+            await closeMicrophoneAfterSpeech()
         case .assistantSpeaks:
-            // An announcement can start after the press, before the user's first word.
-            if userSpoke { await setMuted(true) }
+            assistantSpeaking = true
+            feedback.stopActingSound()
+            // Words at once ("je m'en occupe") come before the action, later ones tell its result.
+            if let actsSince, now().timeIntervalSince(actsSince) > 2 { self.actsSince = nil }
+            await closeMicrophoneAfterSpeech()
+        case .assistantStopsSpeaking:
+            assistantSpeaking = false
+            if actsSince != nil { feedback.playActingSound() }
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
@@ -287,11 +310,23 @@ final class VoiceSessionController: ObservableObject {
         }
     }
 
+    /// An announcement can start after the press, before the user's first word: the microphone
+    /// then stays open.
+    private func closeMicrophoneAfterSpeech() async {
+        if userSpoke { await setMuted(true) }
+    }
+
+    private func stopActing() {
+        actsSince = nil
+        feedback.stopActingSound()
+    }
+
     /// Mutes or unmutes the microphone at once. The companion is told so it counts muted
     /// time as silence; a failed request leaves the microphone as the user asked.
     private func setMuted(_ muted: Bool, byHeadset: Bool = false) async {
         guard case let .live(current) = state, current != muted, let call else { return }
         userSpoke = false
+        if !muted { stopActing() }
         call.setMuted(muted)
         show(.live(muted: muted))
         // iOS plays its own sound for a press on the AirPods.
@@ -308,6 +343,8 @@ final class VoiceSessionController: ObservableObject {
         show(.ending(reason))
         call?.hangUp()
         call = nil
+        stopActing()
+        assistantSpeaking = false
         showSpeaker(false)
         let session = self.session
         self.session = nil
