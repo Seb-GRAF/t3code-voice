@@ -10,10 +10,12 @@ enum Services {
     static let transport = URLSessionTransport()
     static let client = CompanionClient(transport: transport, store: store)
     static let authenticator = FaceIDAuthenticator()
+    static let settings = AppSettings()
     static let pictures = PictureLoader(client: client)
     static let session = VoiceSessionController(
         client: client,
         authenticator: authenticator,
+        settings: settings,
         makeCall: { WebRTCCall() },
         feedback: LiveActivityFeedback(),
         timeZone: TimeZone.current.identifier
@@ -25,7 +27,10 @@ struct T3VoiceApp: App {
     @UIApplicationDelegateAdaptor private var notifications: PushNotifications
     @StateObject private var model: AppModel
     @State private var threads: ThreadStore
+    @State private var isOpen = false
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var session = Services.session
+    private let settings = Services.settings
 
     init() {
         let model = AppModel(
@@ -38,6 +43,7 @@ struct T3VoiceApp: App {
         threads = ThreadStore(
             client: Services.client,
             authenticator: Services.authenticator,
+            settings: Services.settings,
             onUnauthorized: { await model.forget() }
         )
     }
@@ -52,7 +58,21 @@ struct T3VoiceApp: App {
             .environmentObject(model)
             .environmentObject(session)
             .environment(threads)
+            .environment(settings)
             .environment(\.pictures, Services.pictures)
+            .onChange(of: settings.keepsScreenOn && session.state != .idle) { _, on in
+                UIApplication.shared.isIdleTimerDisabled = on
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                switch phase {
+                case .background: isOpen = false
+                // Face ID and the Control Center make the app inactive, then active again.
+                case .active where !isOpen:
+                    isOpen = true
+                    Task { await session.start() }
+                default: break
+                }
+            }
             .task(id: model.isPaired) {
                 if model.isPaired {
                     await PushNotifications.start()

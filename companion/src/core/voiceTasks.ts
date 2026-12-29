@@ -7,6 +7,7 @@
 // T3 only when exactly one fits. Several fits return the choices; nothing is guessed. A
 // risky action answers a question instead of acting: it runs after the user's "oui".
 
+import type { FocusReason, ModelChoice } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type {
   AgentRequest,
@@ -27,12 +28,13 @@ import type {
 import type { FollowedTask, TaskRegistry } from "../ports/taskRegistry.ts";
 import { allActivity, openDecisions } from "./activity.ts";
 import { awarenessOf, eventKeyOf, readingStatusOf } from "./awareness.ts";
-import { type FolderClaim, FolderClaims } from "./folderClaims.ts";
+import type { FolderClaim } from "./folderClaims.ts";
 import { errorKind } from "./secrets.ts";
-import { hasQueuedOrLiveRun, isRunning, type ShellState } from "./shellState.ts";
+import { hasQueuedOrLiveRun, type ShellState } from "./shellState.ts";
 import { spokenExcerpt } from "./spokenExcerpts.ts";
 import { chooseSpokenName, findByName, keyOf, type NameMatch } from "./spokenNames.ts";
 import type { ConversationSummary, TaskSummaries } from "./taskSummaries.ts";
+import type { ThreadLauncher, WorkspaceChoice } from "./threadLauncher.ts";
 
 export interface VoiceTasksOptions {
   backend: T3Backend;
@@ -41,6 +43,9 @@ export interface VoiceTasksOptions {
   shell(): ShellState | null;
   /** The summaries summarize_thread reads. */
   summaries: TaskSummaries;
+  launcher: ThreadLauncher;
+  /** Shows the thread the assistant acts on or talks about on the phone's screen. */
+  focus(threadId: string, reason: FocusReason): void;
   clock: Clock;
   /** A new unique id, for T3 command and message ids. */
   newId(): string;
@@ -80,19 +85,17 @@ const MAX_MESSAGE_COUNT = 10;
 /** Who wrote a message, in the words the voice model gets. */
 const SPEAKERS = { user: "user", assistant: "agent", system: "t3" } as const;
 
-/** Longest first title sent to T3, which writes the real one from the prompt. */
-const TITLE_LENGTH = 80;
-
 export class VoiceTasks {
   private readonly options: VoiceTasksOptions;
-  private readonly folderClaims: FolderClaims;
+  /** What the tasks that wait ask, by request id: null until T3 gives it. */
+  readonly requests = new Map<string, AgentRequest | null>();
 
   constructor(options: VoiceTasksOptions) {
     this.options = options;
-    this.folderClaims = new FolderClaims(options.clock);
   }
 
-  async startTask(args: unknown): Promise<ToolOutcome> {
+  /** `usual` is the model the user set for their new threads, or null. */
+  async startTask(args: unknown, usual: ModelChoice | null): Promise<ToolOutcome> {
     const input = args as Record<string, unknown> | null;
     const projectName = nonEmptyText(input?.project);
     const prompt = nonEmptyText(input?.prompt);
@@ -127,14 +130,18 @@ export class VoiceTasks {
     const selection = chooseModel(
       config,
       project,
+      offeredSelection(config, usual),
       nonEmptyText(input?.agent),
       nonEmptyText(input?.model),
     );
     if (selection.kind !== "found") return { result: selection.result };
+    const { providerInstanceId, model } = selection.model;
+    const isUsual = usual?.instanceId === providerInstanceId && usual.model === model;
     const effort = chooseEffort(
       selection.provider,
-      selection.model.model,
+      model,
       nonEmptyText(input?.effort),
+      isUsual ? usual.effort : null,
     );
     if (effort.kind !== "found") return { result: effort.result };
 
@@ -149,13 +156,20 @@ export class VoiceTasks {
       runtimeMode: (runtimeMode as string | undefined) ?? config.defaultRuntimeMode,
       proposedName: nonEmptyText(input?.spoken_name),
     };
-    const place = await this.chooseWorkspace(
-      shell,
-      project,
-      workspace === "new_worktree" || workspace === "shared" ? workspace : null,
-    );
-    if (place.kind === "error") return { result: place.result };
-    if (place.kind === "confirm") {
+    const { launcher } = this.options;
+    let place: WorkspaceChoice;
+    try {
+      place = await launcher.chooseWorkspace(
+        shell,
+        project,
+        workspace === "new_worktree" || workspace === "shared" ? workspace : null,
+      );
+    } catch (error) {
+      return { result: this.failed("start_task", error) };
+    }
+    if (place.kind === "no_worktree") return { result: { error: "worktree_unavailable" } };
+    // A folder another agent works in needs the user's "oui".
+    if (place.kind === "busy") {
       // The read-back is what runs after the "oui", whatever the next call says.
       return {
         confirm: {
@@ -169,41 +183,34 @@ export class VoiceTasks {
             workspace: "shared_folder",
             request: prompt,
           },
-          run: () =>
-            this.launch(launch, { type: "project_folder" }, this.folderClaims.claim(project.id)),
+          run: () => this.launch(launch, launcher.shareFolder(project)),
         },
       };
     }
-    return this.launch(launch, place.workspace, place.claim);
+    return this.launch(launch, place);
   }
 
-  /**
-   * Starts the thread in `workspace`, follows it, and reads back what started. `claim` holds
-   * the project folder while T3 starts the thread in it.
-   */
+  /** Starts the thread, follows it, and reads back what started. */
   private async launch(
     launch: Launch,
-    workspace: LaunchWorkspace,
-    claim: FolderClaim | null,
+    place: { workspace: LaunchWorkspace; claim: FolderClaim | null },
   ): Promise<ToolOutcome> {
     const { shell, project, prompt, provider } = launch;
     let threadId: string;
     try {
-      ({ threadId } = await this.options.backend.launchThread({
-        commandId: this.options.newId(),
-        projectId: project.id,
-        title: prompt.slice(0, TITLE_LENGTH),
-        model: launch.model,
-        effort: launch.effort,
-        runtimeMode: launch.runtimeMode,
-        prompt,
-        workspace,
-      }));
+      ({ threadId } = await this.options.launcher.launch(
+        {
+          projectId: project.id,
+          model: launch.model,
+          effort: launch.effort,
+          runtimeMode: launch.runtimeMode,
+          prompt,
+        },
+        place,
+      ));
     } catch (error) {
-      if (claim !== null) this.folderClaims.release(claim);
       return { result: this.failed("start_task", error) };
     }
-    if (claim !== null) this.folderClaims.launched(claim, threadId);
     // Chosen right before it is stored, with no await between, so two starts never take the same name.
     const spokenName = chooseSpokenName({
       proposed: launch.proposedName,
@@ -222,6 +229,7 @@ export class VoiceTasks {
       return { result: { error: "internal_error" }, ...("error" in cancelled ? { undo } : {}) };
     }
     this.options.log(`t3-voice: started a voice task in project ${project.id}.`);
+    this.options.focus(threadId, "launched");
 
     return {
       result: {
@@ -231,7 +239,7 @@ export class VoiceTasks {
         model: modelName(provider, launch.model.model),
         effort: launch.effortLabel,
         project: spokenProject(shell, project),
-        workspace: workspace.type,
+        workspace: place.workspace.type,
         request: prompt,
       },
       undo: () => this.cancelStart(threadId, spokenName),
@@ -264,10 +272,12 @@ export class VoiceTasks {
         messageId,
         text: message,
         mode,
+        model: null,
       });
     } catch (error) {
       return { result: this.failed("send_message", error) };
     }
+    this.options.focus(thread.id, "message_sent");
     const sent = { status: "sent", task: name, mode, message };
     return {
       result: answersDecisions ? await this.withNext(sent, thread.id) : sent,
@@ -363,6 +373,7 @@ export class VoiceTasks {
     const match = this.findTask(shell, reference, { archived: true });
     if (match.kind !== "found") return match.result;
     const { thread, name } = match;
+    this.options.focus(thread.id, "asked");
 
     const status = readingStatusOf(thread);
     let conversation: ConversationSummary;
@@ -412,6 +423,7 @@ export class VoiceTasks {
     const match = this.findTask(shell, reference, { archived: true });
     if (match.kind !== "found") return match.result;
     const { thread, name } = match;
+    this.options.focus(thread.id, "asked");
 
     let page: ThreadPage;
     try {
@@ -453,6 +465,27 @@ export class VoiceTasks {
     return askedBy(await this.waitingRequest("read_request", args));
   }
 
+  /** Reads what the tasks that just started to wait ask. True when there is something new. */
+  async readNewRequests(): Promise<boolean> {
+    const pending = (this.options.shell()?.topLevelThreads() ?? []).flatMap((thread) =>
+      thread.pendingRequest === null || thread.pendingRequest.userOnly
+        ? []
+        : [{ threadId: thread.id, id: thread.pendingRequest.id }],
+    );
+    for (const id of this.requests.keys()) {
+      if (!pending.some((request) => request.id === id)) this.requests.delete(id);
+    }
+    const added = pending.filter(({ id }) => !this.requests.has(id));
+    for (const { id } of added) this.requests.set(id, null);
+    await Promise.all(
+      added.map(async ({ threadId, id }) => {
+        const request = await this.options.backend.readRequest(threadId, id).catch(() => null);
+        this.requests.set(id, request);
+      }),
+    );
+    return added.length > 0;
+  }
+
   /**
    * What the first task that waits asks, for the first words. Null when T3 only shows it on
    * screen, or when the task waits for decisions.
@@ -469,7 +502,9 @@ export class VoiceTasks {
     const { running } = allActivity(shell, this.options.registry);
     const first = running.find((item) => item.state !== "running" && item.threadId !== answeredId);
     const thread = first && shell.threads.get(first.threadId);
-    return thread === undefined ? null : this.requestOf("read_request", thread, thread.title);
+    if (thread === undefined) return null;
+    this.options.focus(thread.id, "asked");
+    return this.requestOf("read_request", thread, thread.title);
   }
 
   /** `done`, and what the next task that waits asks: the model goes on with it. */
@@ -558,6 +593,7 @@ export class VoiceTasks {
     const match =
       reference === null ? onlyWaiting(shell, registry) : this.findTask(shell, reference);
     if (match.kind !== "found") return match;
+    this.options.focus(match.thread.id, "asked");
     return this.requestOf(tool, match.thread, match.name);
   }
 
@@ -624,52 +660,6 @@ export class VoiceTasks {
       return this.failed("cancel_last_action", error);
     }
     return { status: "cancelled", action: "send_message", task: name };
-  }
-
-  /**
-   * Where the new thread works: the project folder, or a new worktree when it must or was
-   * asked. Sharing a folder another agent works in needs the user's "oui".
-   */
-  private async chooseWorkspace(
-    shell: ShellState,
-    project: Project,
-    asked: "new_worktree" | "shared" | null,
-  ): Promise<WorkspaceChoice> {
-    const worktreeAsked = asked === "new_worktree";
-    // Checked again after each wait for T3: another start may claim the folder meanwhile.
-    const folderBusy = () =>
-      this.folderClaims.isClaimed(project.id, shell) ||
-      shell
-        .topLevelThreads()
-        .some(
-          (thread) =>
-            thread.projectId === project.id && thread.worktreePath === null && isRunning(thread),
-        );
-    const projectFolder = (): WorkspaceChoice => ({
-      kind: "ok",
-      workspace: { type: "project_folder" },
-      claim: this.folderClaims.claim(project.id),
-    });
-    if (asked === "shared") {
-      return folderBusy() ? { kind: "confirm", reason: "folder_busy" } : projectFolder();
-    }
-    if (!(worktreeAsked || project.newThreadWorkspace === "new_worktree" || folderBusy())) {
-      return projectFolder();
-    }
-    let baseBranch: string | null;
-    try {
-      const repository = await this.options.backend.inspectRepository(project.workspaceRoot);
-      baseBranch = repository.isGitRepository ? repository.defaultBranch : null;
-    } catch (error) {
-      return { kind: "error", result: this.failed("start_task", error) };
-    }
-    if (baseBranch !== null) {
-      return { kind: "ok", workspace: { type: "new_worktree", baseBranch }, claim: null };
-    }
-    if (worktreeAsked) return { kind: "error", result: { error: "worktree_unavailable" } };
-    // No worktree without git: the task can only share the busy folder.
-    if (folderBusy()) return { kind: "confirm", reason: "folder_busy_not_git" };
-    return projectFolder();
   }
 
   /**
@@ -844,11 +834,6 @@ function namesAProject(shell: ShellState, reference: string): boolean {
   );
 }
 
-type WorkspaceChoice =
-  | { kind: "ok"; workspace: LaunchWorkspace; claim: FolderClaim | null }
-  | { kind: "confirm"; reason: "folder_busy" | "folder_busy_not_git" }
-  | { kind: "error"; result: ToolResult };
-
 /** What start_task chose before it launches: the same after a "oui". */
 interface Launch {
   shell: ShellState;
@@ -892,19 +877,30 @@ type ModelMatch =
   | { kind: "found"; provider: Provider; model: ModelSelection }
   | { kind: "other"; result: ToolResult };
 
+/** Null when T3 does not offer the model, or no longer. */
+function offeredSelection(config: T3Config, choice: ModelChoice | null): ModelSelection | null {
+  if (choice === null) return null;
+  const provider = config.providers.find(
+    (each) => each.enabled && each.instanceId === choice.instanceId,
+  );
+  if (!provider?.models.some((model) => model.slug === choice.model)) return null;
+  return { providerInstanceId: choice.instanceId, model: choice.model };
+}
+
 /**
- * The agent and model the user named. What they did not name comes from the project's
- * default, then T3's default, then the agent's first model.
+ * The agent and model the user named. What they did not name comes from their usual model,
+ * then the project's default, then T3's default, then the agent's first model.
  */
 function chooseModel(
   config: T3Config,
   project: Project,
+  usual: ModelSelection | null,
   agentName: string | null,
   modelName: string | null,
 ): ModelMatch {
   const providers = config.providers.filter((provider) => provider.enabled);
-  const defaults = [project.defaultModel, config.defaultModel].filter(
-    (selection): selection is ModelSelection => selection !== null,
+  const defaults = [usual, project.defaultModel, config.defaultModel].filter(
+    (selection) => selection !== null,
   );
   const usedByDefaults = (candidate: Provider) =>
     defaults.some((selection) => selection.providerInstanceId === candidate.instanceId);
@@ -1003,9 +999,20 @@ type EffortMatch =
   | { kind: "found"; effort: LaunchThreadRequest["effort"]; label: string | null }
   | { kind: "other"; result: ToolResult };
 
-function chooseEffort(provider: Provider, slug: string, effortName: string | null): EffortMatch {
+/** `usual` is the level the user set for the model, or null. */
+function chooseEffort(
+  provider: Provider,
+  slug: string,
+  effortName: string | null,
+  usual: string | null,
+): EffortMatch {
   const setting = provider.models.find((model) => model.slug === slug)?.effort ?? null;
   const levels = setting?.levels ?? [];
+  const usualLevel = levels.find(({ value }) => value === usual);
+  if (effortName === null && setting !== null && usualLevel !== undefined) {
+    const { value, label } = usualLevel;
+    return { kind: "found", effort: { id: setting.id, value }, label };
+  }
   if (effortName === null) {
     const level = levels.find(({ value }) => value === setting?.defaultLevel);
     return { kind: "found", effort: null, label: level?.label ?? null };

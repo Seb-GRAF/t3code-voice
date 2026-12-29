@@ -17,6 +17,8 @@ export interface TaskSummariesOptions {
   /** Null when no OpenAI key is set up: there are no summaries then. */
   summarizer: Summarizer | null;
   registry: TaskRegistry;
+  /** Called once the registry has a new summary: the thread may now wait for decisions. */
+  onSaved(threadId: string): void;
   clock: Clock;
   /** Operational lines only: never messages or summaries. */
   log(line: string): void;
@@ -134,6 +136,7 @@ export class TaskSummaries {
           request,
           openDecisions: openDecisions(this.options.registry, thread),
           output: output.slice(-MAX_OUTPUT_CHARS),
+          waitsForAction: thread.backgroundTasks.some((task) => task.needsUserAction),
         }),
       );
     } catch (error) {
@@ -150,6 +153,7 @@ export class TaskSummaries {
       .some((task) => task.threadId === thread.id);
     if (followed) {
       this.options.registry.saveSummary(thread.id, eventKey, summary, thread.lastUserMessageAt);
+      this.options.onSaved(thread.id);
     }
     return summary;
   }

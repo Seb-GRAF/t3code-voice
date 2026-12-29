@@ -3,6 +3,7 @@
 
 import {
   type AgentRequest,
+  type ImageFile,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -17,6 +18,7 @@ import {
   type T3Config,
   T3IncompatibleError,
   type ThreadPage,
+  type ThreadSubscriber,
 } from "../../ports/t3Backend.ts";
 import {
   assertCompatible,
@@ -26,6 +28,7 @@ import {
   toServerInfo,
 } from "./compatibility.ts";
 import {
+  fetchAsset,
   fetchDescriptor,
   fetchWholeThreadProjection,
   issueWebSocketTicket,
@@ -47,6 +50,7 @@ import {
   toRepositoryInfo,
   toRequestResponse,
   toShellEvent,
+  toThreadEvent,
   toThreadMessages,
   type WireJson,
 } from "./wire.ts";
@@ -58,6 +62,8 @@ const METHODS = {
   launchThread: "orchestration.launchThread",
   dispatchCommand: "orchestration.dispatchCommand",
   getThreadProjection: "orchestration.getThreadProjection",
+  subscribeThread: "orchestration.subscribeThread",
+  createAssetUrl: "assets.createUrl",
 };
 
 /** How long a one-off call waits for T3's answer. Pings keep a socket open even when T3 never answers. */
@@ -71,6 +77,8 @@ export interface T3Transport {
   openConnection(): Promise<RpcConnection>;
   /** The whole projection of a thread, over HTTP. */
   fetchWholeThreadProjection(threadId: string): Promise<WireJson>;
+  /** What a URL from `assets.createUrl` serves. */
+  fetchAsset(relativeUrl: string): Promise<ImageFile>;
 }
 
 export interface WebSocketBackendOptions {
@@ -86,6 +94,7 @@ export function makeHttpTransport(baseUrl: string, token: string): T3Transport {
   return {
     fetchDescriptor: () => fetchDescriptor(baseUrl),
     fetchWholeThreadProjection: (threadId) => fetchWholeThreadProjection(baseUrl, token, threadId),
+    fetchAsset: (relativeUrl) => fetchAsset(baseUrl, relativeUrl),
     openConnection: async () => {
       const ticket = await issueWebSocketTicket(baseUrl, token);
       const url = new URL("/ws", baseUrl);
@@ -172,6 +181,31 @@ export class WebSocketT3Backend implements T3Backend {
     return { messages, olderCursor: start > 0 ? (messages[0]?.id ?? null) : null };
   }
 
+  async followThread(threadId: string, subscriber: ThreadSubscriber): Promise<() => void> {
+    const connection = await this.connection();
+    // Bounded: every message, but only the latest steps.
+    const payload = { threadId, acceptBoundedSnapshot: true };
+    return connection.stream(METHODS.subscribeThread, payload, {
+      onValue: (item) => {
+        const event = toThreadEvent(item);
+        if (event !== null) subscriber.onEvent(event);
+      },
+      onEnd: () => subscriber.onEnd(),
+    });
+  }
+
+  async readAttachedImage(id: string): Promise<ImageFile | null> {
+    let asset: WireJson;
+    try {
+      const resource = { _tag: "attachment", attachmentId: id, disposition: "inline" };
+      asset = await this.call(METHODS.createAssetUrl, { resource }, "the picture's address");
+    } catch (error) {
+      if (error instanceof RpcError) return null;
+      throw error;
+    }
+    return this.options.transport.fetchAsset(asset.relativeUrl);
+  }
+
   async readRequest(threadId: string, requestId: string): Promise<AgentRequest | null> {
     return toAgentRequest(await this.recentProjection(threadId), requestId);
   }
@@ -235,6 +269,10 @@ export class WebSocketT3Backend implements T3Backend {
 
   async archiveThread(commandId: string, threadId: string): Promise<void> {
     await this.dispatch({ type: "thread.archive", commandId, threadId });
+  }
+
+  async settleThread(commandId: string, threadId: string): Promise<void> {
+    await this.dispatch({ type: "thread.settle", commandId, threadId });
   }
 
   subscribeShell(

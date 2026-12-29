@@ -1,6 +1,6 @@
 import Foundation
 
-/// The companion's routes about threads, models and pictures.
+/// The companion's routes about threads, models, pictures and the plan.
 extension CompanionClient {
     func threads(search: String = "", before: String? = nil) async throws -> ThreadPage {
         var query: [URLQueryItem] = []
@@ -11,6 +11,11 @@ extension CompanionClient {
 
     func models() async throws -> ModelCatalog {
         try await get("models")
+    }
+
+    /// It takes about a second: the companion asks Codex.
+    func planLeft() async throws -> PlanLeft {
+        try await get("quota")
     }
 
     func messages(of threadId: String, before: String) async throws -> MessagePage {
@@ -152,6 +157,14 @@ extension CompanionClient {
         }
         return decoder
     }()
+}
+
+/// What is left of the ChatGPT plan, in percents. A window the plan does not have is nil.
+struct PlanLeft: Decodable, Equatable {
+    let fiveHourPercentLeft: Int?
+    let weekPercentLeft: Int?
+    /// Under this share, no call opens.
+    let callsStopUnder: Int?
 }
 
 private struct Removed: Decodable { let id: String }

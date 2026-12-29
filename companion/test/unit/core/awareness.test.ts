@@ -92,7 +92,7 @@ describe("awarenessOf", () => {
   });
 
   test("a subagent's thread says nothing", () => {
-    assert.equal(awarenessOf(thread("t", { status: "completed", isSubagent: true })), null);
+    assert.equal(awarenessOf(thread("t", { status: "completed", parentThreadId: "t1" })), null);
   });
 });
 

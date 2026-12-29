@@ -3,17 +3,23 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { afterEach, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { revokeDevice } from "../../../../src/adapters/cli/devices.ts";
 import { OpaqueTokenAuth } from "../../../../src/adapters/device-auth/opaqueTokenAuth.ts";
 import { type HttpApiOptions, startHttpApi } from "../../../../src/adapters/http/httpApi.ts";
+import { AppThreads } from "../../../../src/core/appThreads.ts";
 import { DevicePairing, openPairingWindow } from "../../../../src/core/pairing.ts";
+import { ShellState } from "../../../../src/core/shellState.ts";
+import { ThreadLauncher } from "../../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../../src/core/voiceSessions.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../../src/ports/configStore.ts";
 import type { PairedDevice } from "../../../../src/ports/deviceAuth.ts";
-import { pairedDevice } from "../../builders.ts";
+import type { Thread } from "../../../../src/ports/t3Backend.ts";
+import { pairedDevice, project, thread } from "../../builders.ts";
 import {
   FakeClock,
   FakeDeviceAuth,
+  FakeT3Backend,
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
@@ -31,6 +37,20 @@ const ROUTES: Array<[string, string]> = [
   ["PUT", "/devices/me/push"],
   ["POST", "/requests/r1/respond"],
   ["GET", "/activity"],
+  ["POST", "/sessions/s1/text"],
+  ["PUT", "/sessions/s1/preferences"],
+  ["GET", "/quota"],
+  ["GET", "/events"],
+  ["GET", "/models"],
+  ["GET", "/threads"],
+  ["POST", "/threads"],
+  ["GET", "/threads/t1/events"],
+  ["GET", "/threads/t1/messages"],
+  ["POST", "/threads/t1/messages"],
+  ["POST", "/threads/t1/stop"],
+  ["POST", "/threads/t1/settle"],
+  ["POST", "/threads/t1/requests/r1"],
+  ["GET", "/threads/t1/image"],
 ];
 
 let stopServer: (() => Promise<void>) | null = null;
@@ -39,6 +59,29 @@ afterEach(async () => {
   await stopServer?.();
   stopServer = null;
 });
+
+/** The app's threads on a fake T3; with null, on a T3 that is away. */
+function appThreads(threads: Thread[] | null = []) {
+  const shell = new ShellState();
+  shell.apply({
+    type: "snapshot",
+    sequence: 1,
+    projects: [project("p1", "Joombo")],
+    threads: threads ?? [],
+  });
+  const backend = new FakeT3Backend();
+  const app = new AppThreads({
+    backend,
+    registry: new InMemoryTaskRegistry(),
+    shell: () => (threads === null ? null : shell),
+    launcher: new ThreadLauncher({ backend, clock: new FakeClock(), newId: () => "id" }),
+    imageFiles: {
+      read: async () => ({ contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) }),
+    },
+    newId: () => "id",
+  });
+  return { app, backend };
+}
 
 async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> {
   const api = await startHttpApi({
@@ -61,6 +104,9 @@ async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> 
       clock: new FakeClock(),
       log: () => {},
     }),
+    threads: appThreads().app,
+    planQuota: async () => null,
+    isRevoked: async () => false,
     savePushAddress: async () => {},
     ...options,
   });
@@ -188,6 +234,205 @@ describe("PUT /devices/me/push", () => {
         topic: "com.example.t3voice",
       },
     );
+  });
+});
+
+describe("GET /quota", () => {
+  test("gives what is left of the plan, or 503 when it cannot be read", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const left = { fiveHourPercentLeft: null, weekPercentLeft: 63, callsStopUnder: 20 };
+    let quota: typeof left | null = left;
+    const url = await startApi({ auth, planQuota: async () => quota });
+    const read = () => fetch(`${url}/quota`, { headers: { authorization: "Bearer phone-1" } });
+
+    assert.deepEqual(await (await read()).json(), left);
+    quota = null;
+    const unreadable = await read();
+    assert.equal(unreadable.status, 503);
+    assert.deepEqual(await unreadable.json(), { error: "quota_unavailable" });
+  });
+});
+
+describe("typed text (POST /sessions/:id/text)", () => {
+  test("reaches the engine of the device's own session", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1", { id: "d1", name: "iPhone" });
+    auth.addDevice("phone-2", { id: "d2", name: "iPad" });
+    const engine = new FakeVoiceEngine();
+    const voiceSessions = new VoiceSessionManager({
+      engine,
+      shell: () => null,
+      announcements: unusedAnnouncements(),
+      registry: new InMemoryTaskRegistry(),
+      limits: DEFAULT_SESSION_LIMITS,
+      isRevoked: async () => false,
+      tasks: unusedVoiceTasks(),
+      clock: new FakeClock(),
+      log: () => {},
+    });
+    const url = await startApi({ auth, voiceSessions });
+    const opened = await voiceSessions.open("d1", { sdpOffer: "v=0", timeZone: null });
+    assert.equal(opened.status, "opened");
+    const type = async (token: string, body: unknown) => {
+      const response = await fetch(`${url}/sessions/${opened.sessionId}/text`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    };
+
+    assert.equal(await type("phone-1", { text: "Où en sont mes tâches ?" }), 204);
+    assert.equal(await type("phone-1", { text: " " }), 400);
+    assert.equal(await type("phone-2", { text: "Bonjour" }), 404);
+    assert.deepEqual(engine.last.typed, ["Où en sont mes tâches ?"]);
+  });
+});
+
+describe("T3's threads", () => {
+  const ID = "thread:delegated-task:command%3Amcp%3A1";
+
+  async function threadsApi(
+    threads: Thread[] | null = [thread(ID)],
+    options: Partial<HttpApiOptions> = {},
+  ) {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const { app, backend } = appThreads(threads);
+    const url = await startApi({ auth, threads: app, ...options });
+    const request = (method: string, path: string, body?: unknown) =>
+      fetch(`${url}${path}`, {
+        method,
+        headers: { authorization: "Bearer phone-1" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    return { backend, request };
+  }
+
+  /** Reads the events of a stream one by one; null once it ended. */
+  function eventsOf(response: Response) {
+    const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+    assert.ok(reader);
+    let received = "";
+    const next = async () => {
+      while (!received.includes("\n\n")) {
+        const { done, value } = await reader.read();
+        if (done) return null;
+        received += value;
+      }
+      const [block = ""] = received.split("\n\n", 1);
+      received = received.slice(block.length + 2);
+      const [name = "", data = ""] = block.split("\n");
+      return { event: name.replace("event: ", ""), data: JSON.parse(data.replace("data: ", "")) };
+    };
+    return { next, leave: () => reader.cancel() };
+  }
+
+  const written = (text: string, streaming: boolean) => ({
+    id: "m1",
+    role: "assistant" as const,
+    text,
+    runId: null,
+    createdAt: "2026-10-26T10:00:00.000Z",
+    streaming,
+    images: [],
+  });
+
+  test("an open thread streams its messages as the agent writes, until the app leaves", async () => {
+    const { backend, request } = await threadsApi();
+
+    const response = await request("GET", `/threads/${encodeURIComponent(ID)}/events`);
+
+    assert.equal(response.headers.get("content-type"), "text/event-stream");
+    const { next, leave } = eventsOf(response);
+    const t3 = backend.followers.get(ID);
+    t3?.onEvent({ type: "snapshot", messages: [], steps: [] });
+    assert.equal((await next())?.event, "snapshot");
+    t3?.onEvent({ type: "message", message: written("C'est\n\nfait.", true) });
+    const { event, data } = (await next()) ?? {};
+    assert.equal(event, "message");
+    assert.equal(data.text, "C'est\n\nfait.");
+
+    await leave();
+    while (backend.followers.size > 0) await delay(5);
+  });
+
+  test("a stream ends when T3 drops it", async () => {
+    const { backend, request } = await threadsApi();
+    const { next } = eventsOf(await request("GET", `/threads/${encodeURIComponent(ID)}/events`));
+
+    backend.followers.get(ID)?.onEnd();
+
+    assert.equal(await next(), null);
+  });
+
+  test("a stream open when its device is revoked ends within 15 seconds", async (context) => {
+    context.mock.timers.enable({ apis: ["setInterval"] });
+    let revoked = false;
+    const { request } = await threadsApi([], { isRevoked: async () => revoked });
+    const { next } = eventsOf(await request("GET", "/events"));
+
+    revoked = true;
+    context.mock.timers.tick(15_000);
+
+    assert.equal(await next(), null);
+  });
+
+  test("what cannot be done answers with a code the app can tell the user", async () => {
+    const { backend, request } = await threadsApi([thread("t1")]);
+    const errorOf = async (response: Response) => [
+      response.status,
+      ((await response.json()) as { error: string }).error,
+    ];
+    const message = { text: "Continue", mode: "queue", model: null };
+
+    assert.deepEqual(await errorOf(await request("POST", "/threads/nope/messages", message)), [
+      404,
+      "not_found",
+    ]);
+    assert.deepEqual(
+      await errorOf(await request("POST", "/threads/t1/messages", { ...message, text: " " })),
+      [400, "invalid_message"],
+    );
+    assert.deepEqual(
+      await errorOf(
+        await request("POST", "/threads/t1/messages", {
+          ...message,
+          model: { instanceId: "claudeAgent", model: "nope", effort: null },
+        }),
+      ),
+      [400, "unknown_model"],
+    );
+    assert.deepEqual(await errorOf(await request("POST", "/threads/t1/requests/r1", {})), [
+      400,
+      "invalid_answers",
+    ]);
+    assert.deepEqual(
+      await errorOf(await request("POST", "/threads/t1/requests/r1", { decision: "accept" })),
+      [409, "no_longer_waits"],
+    );
+    assert.deepEqual(backend.commands, []);
+
+    await stopServer?.();
+    const away = await threadsApi(null);
+    assert.deepEqual(await errorOf(await away.request("GET", "/threads")), [503, "t3_unavailable"]);
+  });
+
+  test("a picture a message shows is served, and no other file", async () => {
+    const { backend, request } = await threadsApi([thread("t1")]);
+    const { next } = eventsOf(await request("GET", "/threads/t1/events"));
+    const messages = [written("Voici : ![écran](/tmp/a b.png)", false)];
+    backend.followers.get("t1")?.onEvent({ type: "snapshot", messages, steps: [] });
+    await next();
+    const image = (path: string) =>
+      request("GET", `/threads/t1/image?path=${encodeURIComponent(path)}`);
+
+    const shown = await image("/tmp/a b.png");
+
+    assert.equal(shown.headers.get("content-type"), "image/png");
+    assert.deepEqual(new Uint8Array(await shown.arrayBuffer()), new Uint8Array([1, 2, 3]));
+    assert.equal((await image("/tmp/other.png")).status, 404);
   });
 });
 
@@ -727,6 +972,29 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });
+  });
+
+  test("preferences reach the device's own session: 204, else 404 or 400", async () => {
+    const { auth, voiceSessions } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
+      sessionId: string;
+    };
+    const put = async (body: unknown, token = "phone-1") => {
+      const response = await fetch(`${url}/sessions/${sessionId}/preferences`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    };
+    const newThreadModel = { instanceId: "codex", model: "gpt-6.1-terra", effort: null };
+
+    assert.equal(await put({ announceFinished: false, newThreadModel }), 204);
+    assert.equal(await put({ announceFinished: true }), 204);
+    assert.equal(await put({ announceFinished: true }, "phone-2"), 404);
+    assert.equal(await put({ announceFinished: "no" }), 400);
+    assert.equal(await put({ announceFinished: true, newThreadModel: "opus" }), 400);
   });
 
   test("DELETE ends the device's own session and answers 204, then 404", async () => {

@@ -1,7 +1,7 @@
 // The few HTTP calls the companion makes to T3: the environment descriptor, the pairing
 // token exchange, the short-lived WebSocket ticket, and the whole projection of a thread.
 
-import { REQUIRED_T3_SCOPES, type T3Pairing } from "../../ports/t3Backend.ts";
+import { type ImageFile, REQUIRED_T3_SCOPES, type T3Pairing } from "../../ports/t3Backend.ts";
 import { type EnvironmentDescriptor, SUPPORTED_ORCHESTRATION_PROTOCOL } from "./compatibility.ts";
 import type { WireJson } from "./wire.ts";
 
@@ -119,6 +119,20 @@ export async function fetchWholeThreadProjection(
     },
   );
   return body?.projection;
+}
+
+/** What a URL from `assets.createUrl` serves. The URL is signed, so errors leave it out. */
+export async function fetchAsset(baseUrl: string, relativeUrl: string): Promise<ImageFile> {
+  const response = await fetch(new URL(relativeUrl, baseUrl), {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new T3HttpError(`T3 answered ${response.status} for a picture.`, response.status);
+  }
+  return {
+    contentType: String(response.headers.get("content-type")),
+    bytes: await response.bytes(),
+  };
 }
 
 async function request(baseUrl: string, path: string, init: RequestInit): Promise<WireJson> {

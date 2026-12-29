@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Around the orb: without a call, what waits for the user; during one, what is said.
 struct HomeView: View {
-    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: VoiceSessionController
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
@@ -10,31 +9,39 @@ struct HomeView: View {
     /// Where the orb is, which this view leaves free.
     let orb: CGRect
     let writing: Bool
-    @State private var confirmForget = false
+    @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: orb.maxY + orb.height * 0.13)
             CallStatus()
-            if session.state == .idle {
-                Spacer(minLength: 20)
-                if !layout.keyboard { Waiting() }
-            } else {
-                if let thread = store.focusedThread {
-                    FocusCard(thread: thread)
-                        .padding(.top, 18)
-                        .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -50)))
+            Group {
+                if session.state == .idle {
+                    Spacer(minLength: 20)
+                    if !layout.keyboard { Waiting() }
+                } else {
+                    if let thread = store.focusedThread {
+                        FocusCard(thread: thread)
+                            .padding(.top, 18)
+                            .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -50)))
+                    }
+                    CaptionsView(captions: session.captions)
+                        .padding(.top, 4)
                 }
-                CaptionsView(captions: session.captions)
-                    .padding(.top, 4)
             }
+            // It would blur behind the glass of the settings.
+            .opacity(showsSettings ? 0 : 1)
         }
         .padding(.bottom, layout.barBottom + space.barHeight + 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) { header }
         .animation(Space.spring, value: session.state == .idle)
         .animation(Space.spring, value: store.focusedThread?.id)
+        .animation(.smooth(duration: 0.3), value: showsSettings)
     }
+
+    /// The settings leave the orb and its words in sight.
+    private static let underOrb = PresentationDetent.fraction(0.46)
 
     private var header: some View {
         HStack {
@@ -46,10 +53,9 @@ struct HomeView: View {
                     .accessibilityLabel("Durée de l'appel")
             }
             Spacer()
-            Menu {
-                Button("Oublier ce companion", systemImage: "iphone.slash", role: .destructive) { confirmForget = true }
-            } label: {
-                Image(systemName: "ellipsis")
+            Button { showsSettings.toggle() } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 19))
                     .foregroundStyle(Color.ink)
                     .frame(width: 44, height: 44)
                     .contentShape(.circle)
@@ -59,17 +65,19 @@ struct HomeView: View {
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.top, layout.top + 4)
-        .confirmationDialog("Oublier ce companion ?", isPresented: $confirmForget, titleVisibility: .visible) {
-            Button("Oublier", role: .destructive) { Task { await model.forget() } }
-        } message: {
-            Text("Le jeton est effacé de cet iPhone. Pour le révoquer sur le serveur, lance « t3-voice devices revoke ».")
+        .sheet(isPresented: $showsSettings) {
+            SettingsView()
+                .presentationDetents([Self.underOrb, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: Self.underOrb))
         }
+        .onChange(of: space.rise > 0.5) { showsSettings = false }
     }
 }
 
 /// One short line under the orb: what it does, or what a press on it will do.
 private struct CallStatus: View {
     @EnvironmentObject private var session: VoiceSessionController
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(spacing: 6) {
@@ -94,9 +102,10 @@ private struct CallStatus: View {
     private var text: String {
         if session.state.isLive, session.acting || session.answerDue { return "Je m'en occupe" }
         return switch session.state {
-        case .idle: session.lastFailure == nil ? "Touche pour parler" : "Appel interrompu"
+        case .idle where session.lastFailure != nil: "Appel interrompu"
+        case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
-        case .live(muted: true): "Micro fermé, touche pour parler"
+        case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
         case .live(muted: false): "Micro ouvert"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }

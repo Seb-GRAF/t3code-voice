@@ -16,7 +16,6 @@ final class ThreadStore {
     /// Newest first, as the companion sends them.
     private(set) var threads: [ThreadItem] = []
     private(set) var status = FollowStatus.loading
-    private(set) var catalog: ModelCatalog?
     /// During a call, the thread the assistant just acted on or talks about.
     private(set) var focus: ThreadFocus?
     /// The last thread whose agent finished, or stopped to ask something.
@@ -27,6 +26,7 @@ final class ThreadStore {
     var problem: String?
 
     private var older: String?
+    private var loadedCatalog: ModelCatalog?
     private var loadsOlder = false
     /// Kept for as long as the app runs: a thread opens at once the second time, with the text
     /// the user was writing.
@@ -34,6 +34,7 @@ final class ThreadStore {
 
     private let client: CompanionClient
     private let authenticator: Authenticator
+    private let settings: AppSettings
     /// The companion refused this iPhone: only pairing again helps.
     private let onUnauthorized: @MainActor () async -> Void
     private let sleep: (TimeInterval) async -> Void
@@ -41,13 +42,31 @@ final class ThreadStore {
     init(
         client: CompanionClient,
         authenticator: Authenticator,
+        settings: AppSettings,
         onUnauthorized: @escaping @MainActor () async -> Void,
         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) {
         self.client = client
         self.authenticator = authenticator
+        self.settings = settings
         self.onUnauthorized = onUnauthorized
         self.sleep = sleep
+    }
+
+    /// The user's own model for new threads replaces each project's.
+    var catalog: ModelCatalog? {
+        guard let loadedCatalog, let model = newThreadModel else { return loadedCatalog }
+        return ModelCatalog(
+            agents: loadedCatalog.agents,
+            projects: loadedCatalog.projects.map { .init(id: $0.id, title: $0.title, defaultModel: model) },
+            defaultModel: loadedCatalog.defaultModel
+        )
+    }
+
+    /// Nil also when T3 no longer offers the model the user chose.
+    var newThreadModel: ModelChoice? {
+        guard let model = settings.newThreadModel, loadedCatalog?.model(of: model) != nil else { return nil }
+        return model
     }
 
     var focusedThread: ThreadItem? {
@@ -68,7 +87,7 @@ final class ThreadStore {
                 let page = try await client.threads()
                 (threads, older) = (page.threads, page.older)
                 (status, delay) = (.live, 1)
-                catalog = try await client.models()
+                loadedCatalog = try await client.models()
                 for try await event in events { apply(event) }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -82,7 +101,7 @@ final class ThreadStore {
 
     /// Another companion can be paired next: nothing of this one stays.
     func forget() {
-        (threads, older, status, catalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
+        (threads, older, status, loadedCatalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
         opened = [:]
     }
 
@@ -140,7 +159,9 @@ final class ThreadStore {
     /// The id of the new thread, or nil when it could not start.
     func start(in project: ModelCatalog.Project, text: String, model: ModelChoice?) async -> String? {
         var id: String?
-        await attempt { id = try await client.startThread(projectId: project.id, text: text, model: model) }
+        await attempt {
+            id = try await client.startThread(projectId: project.id, text: text, model: model ?? newThreadModel)
+        }
         return id
     }
 

@@ -5,9 +5,11 @@ import { randomUUID } from "node:crypto";
 import { activityOf } from "../../core/activity.ts";
 import { AnnouncementQueue } from "../../core/announcementQueue.ts";
 import { TaskWatcher } from "../../core/announcements.ts";
+import { AppThreads } from "../../core/appThreads.ts";
 import { systemClock } from "../../core/clock.ts";
 import { ShellState } from "../../core/shellState.ts";
 import { TaskSummaries } from "../../core/taskSummaries.ts";
+import { ThreadLauncher } from "../../core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../core/voiceSessions.ts";
 import { VoiceTasks } from "../../core/voiceTasks.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
@@ -20,6 +22,7 @@ import {
   DEFAULT_SESSION_LIMITS,
   DEFAULT_VOICE,
 } from "../../ports/configStore.ts";
+import type { ImageFiles } from "../../ports/imageFiles.ts";
 import type { PlanQuota } from "../../ports/planQuota.ts";
 import type { PushSender } from "../../ports/pushSender.ts";
 import type { Summarizer } from "../../ports/summarizer.ts";
@@ -82,6 +85,7 @@ export interface ServeOptions {
   pushSender(settings: PushSenderSettings): PushSender;
   /** main.ts plugs the SQLite registry in here. */
   openTaskRegistry(): TaskRegistry;
+  imageFiles: ImageFiles;
   /** Resolves when the process must stop (SIGTERM from systemd, Ctrl-C). */
   waitForStop(): Promise<void>;
   out(line: string): void;
@@ -100,6 +104,7 @@ export async function runServe({
   summarizer,
   pushSender,
   openTaskRegistry,
+  imageFiles,
   waitForStop,
   out,
   clock = systemClock,
@@ -144,11 +149,15 @@ export async function runServe({
     ...(acceptedCodexVersions === undefined ? {} : { acceptedVersions: acceptedCodexVersions }),
   });
   const push = pushSender({ key: apnsKey, log: out });
-  const queue = new AnnouncementQueue({ registry, shell, push, clock, log: out });
+  const launcher = new ThreadLauncher({ backend, clock, newId });
+  const threads = new AppThreads({ backend, registry, shell, launcher, imageFiles, newId });
+  const focus = threads.focus.bind(threads);
+  const queue = new AnnouncementQueue({ registry, shell, push, focus, clock, log: out });
   const summaries = new TaskSummaries({
     backend,
     summarizer: apiKey === null ? codex.summarizer : summarizer({ apiKey, model: summaryModel }),
     registry,
+    onSaved: (threadId) => threads.threadChanged(threadId),
     clock,
     log: out,
   });
@@ -164,6 +173,9 @@ export async function runServe({
       state.apply(event);
       watcher.check();
       voiceSessions.tasksChanged();
+      if (event.type === "snapshot") threads.stateReplaced();
+      if (event.type === "thread.updated") threads.threadChanged(event.thread.id);
+      if (event.type === "thread.removed") threads.threadChanged(event.threadId);
     },
     onConnectionChange: (change) => {
       connected = change === "connected";
@@ -179,20 +191,31 @@ export async function runServe({
       `No OpenAI key in ${store.location}/openai.env: voice sessions open on Codex only, while ${minPlanQuotaPercent} % of the plan's quota is left.`,
     );
   }
+  // `t3-voice devices revoke` writes the revocation; serve reads it from the store.
+  const isRevoked = async (deviceId: string) => {
+    const device = (await store.loadDevices()).find((candidate) => candidate.id === deviceId);
+    return device === undefined || device.revokedAt !== null;
+  };
   const engine = apiKey === null ? null : voiceEngine({ apiKey, model, voice, delegationModel });
   const voiceSessions = new VoiceSessionManager({
     engine,
     plan: { engine: codex.engine, quota: codex.quota, minPercentLeft: minPlanQuotaPercent },
     shell,
-    tasks: new VoiceTasks({ backend, registry, shell, summaries, clock, newId, log: out }),
+    tasks: new VoiceTasks({
+      backend,
+      registry,
+      shell,
+      summaries,
+      launcher,
+      focus,
+      clock,
+      newId,
+      log: out,
+    }),
     announcements: queue,
     registry,
     limits: { idleMinutes, idleMinutesWhileTasksRun, dailyBudgetUsd },
-    // `t3-voice devices revoke` writes the revocation; serve reads it from the store.
-    isRevoked: async (deviceId) => {
-      const device = (await store.loadDevices()).find((candidate) => candidate.id === deviceId);
-      return device === undefined || device.revokedAt !== null;
-    },
+    isRevoked,
     clock,
     log: out,
   });
@@ -214,6 +237,15 @@ export async function runServe({
         return current === null ? null : activityOf(current, registry, new Date(clock.now()));
       },
       voiceSessions,
+      threads,
+      planQuota: async () => {
+        const reading = await codex.quota.read().catch(() => null);
+        if (reading === null) return null;
+        const { fiveHourPercentLeft, weekPercentLeft } = reading;
+        const callsStopUnder = engine === null ? minPlanQuotaPercent : null;
+        return { fiveHourPercentLeft, weekPercentLeft, callsStopUnder };
+      },
+      isRevoked,
       savePushAddress: async (deviceId, address) => {
         await store.updateDevices((paired) =>
           paired.map((device) => {

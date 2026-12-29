@@ -48,6 +48,7 @@ const REQUEST = {
   request: "Corrige les tests des Reviews",
   openDecisions: [],
   output: "J'ai corrigé `reviews_test.rb`.",
+  waitsForAction: false,
 };
 
 describe("OpenAiSummarizer", () => {

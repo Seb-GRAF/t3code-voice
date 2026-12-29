@@ -136,7 +136,7 @@ export class TaskWatcher {
     ) {
       return;
     }
-    if (state === "completed" || state === "running") {
+    if (eventKey.startsWith("completed:")) {
       const cancel = this.options.clock.schedule(SETTLE_MS, () => {
         this.settling.delete(task.threadId);
         this.settled(task.threadId, eventKey);
@@ -184,11 +184,11 @@ export class TaskWatcher {
     // eventKeyOf gave a key, so there is something to announce.
     if (state === null) throw new Error("Nothing to announce.");
     const toldDecisions = openDecisions(this.options.registry, thread);
-    // A failure is told at once, by its cause, without waiting for a summary.
+    // A failure is told at once, by its cause, and a request by what it asks.
     const summary =
-      state === "completed" || state === "running"
-        ? await this.options.summaries.summaryOf(thread, eventKey)
-        : null;
+      state === "failed" || thread.pendingRequest !== null
+        ? null
+        : await this.options.summaries.summaryOf(thread, eventKey);
     const decisions =
       summary?.decisions.filter((decision) => !toldDecisions.includes(decision)) ?? [];
     if (state === "running" && decisions.length === 0) return null;

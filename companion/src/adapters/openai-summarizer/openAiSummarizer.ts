@@ -91,6 +91,11 @@ export class OpenAiSummarizer implements Summarizer {
         ...(open.length === 0 ? [] : ["Open questions of earlier runs:", ...asked]),
         "Agent's last messages:",
         request.output,
+        ...(request.waitsForAction
+          ? [
+              'The agent now waits for the developer to do something themselves: "decisions" must say what.',
+            ]
+          : []),
       ].join("\n\n"),
       "task_summary",
       RUN_SCHEMA,

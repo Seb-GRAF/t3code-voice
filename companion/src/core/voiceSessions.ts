@@ -4,6 +4,8 @@
 
 import type {
   ActivityItem,
+  CallPreferences,
+  ModelChoice,
   OpenSessionRequest,
   OpenSessionResult,
   SessionEvent,
@@ -94,6 +96,8 @@ interface ActiveSession {
   lastAction?: { undo: Undo; until: number };
   /** The question the user must answer "oui" to, before a risky action runs. */
   confirmations: Confirmations;
+  /** The user's model for the tasks they start, or null for the project's own. */
+  newThreadModel: ModelChoice | null;
 }
 
 /** How often open sessions are checked for a revoked device, when no tool is called. */
@@ -182,8 +186,27 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
-    const missed = this.options.announcements.toldSince(lostAt, session.timeZone);
+    const missed = this.options.announcements.toldSince(session.id, lostAt);
     this.say(session, [RECONNECTED, ...missed].join(" "));
+    return true;
+  }
+
+  /** Typed words count like spoken ones: they can answer a confirmation. */
+  handleText(deviceId: string, sessionId: string, text: string): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    session.engineSession.userTyped(text);
+    session.confirmations.heard(text);
+    this.markActivity(session);
+    this.options.announcements.heardSpeech(session.id);
+    return true;
+  }
+
+  setPreferences(deviceId: string, sessionId: string, preferences: CallPreferences): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    session.newThreadModel = preferences.newThreadModel;
+    this.options.announcements.announceFinished(session.id, preferences.announceFinished);
     return true;
   }
 
@@ -204,6 +227,13 @@ export class VoiceSessionManager implements VoiceSessions {
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
   tasksChanged(): void {
+    this.tellTasks();
+    this.options.tasks.readNewRequests().then((read) => {
+      if (read) this.tellTasks();
+    });
+  }
+
+  private tellTasks() {
     const tasks = this.tasksState();
     for (const session of this.byDevice.values()) {
       if (session.toldTasks === tasks) continue;
@@ -309,6 +339,7 @@ export class VoiceSessionManager implements VoiceSessions {
       idleWarnedAt: null,
       budgetWarned: false,
       stopping: false,
+      newThreadModel: null,
     };
     session = opened;
     this.byDevice.set(deviceId, opened);
@@ -595,7 +626,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const { tasks } = this.options;
     switch (name) {
       case "start_task":
-        return this.act(session, name, args, () => tasks.startTask(args));
+        return this.act(session, name, args, () => tasks.startTask(args, session.newThreadModel));
       case "interrupt_task":
         return this.act(session, name, args, async () => tasks.interruptTask(args));
       case "send_message":
@@ -710,8 +741,8 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   private tasksState(): string {
-    const { shell, registry, clock } = this.options;
-    return tasksState(shell(), registry, new Date(clock.now()));
+    const { shell, registry, clock, tasks } = this.options;
+    return tasksState(shell(), registry, new Date(clock.now()), tasks.requests);
   }
 
   private projectNames(): string[] {

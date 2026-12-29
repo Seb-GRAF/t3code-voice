@@ -21,7 +21,12 @@ import {
 } from "../../src/adapters/t3-websocket/webSocketBackend.ts";
 import { awarenessOf, eventKeyOf } from "../../src/core/awareness.ts";
 import { isRunning, ShellState } from "../../src/core/shellState.ts";
-import { type ShellEvent, T3IncompatibleError, type Thread } from "../../src/ports/t3Backend.ts";
+import {
+  type ShellEvent,
+  T3IncompatibleError,
+  type Thread,
+  type ThreadEvent,
+} from "../../src/ports/t3Backend.ts";
 import { findT3Binary, T3TestServer } from "./t3Server.ts";
 
 const binary = findT3Binary();
@@ -304,6 +309,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         messageId,
         text: "Say goodbye.",
         mode: "queue",
+        model: null,
       });
       assert.equal(
         typeof (await backend.cancelQueuedMessage(`${messageId}-cancel`, threadId, messageId)),
@@ -316,6 +322,68 @@ describe("T3Backend WebSocket adapter against a real T3", {
         () => !state.threads.has(threadId) || state.threads.get(threadId)?.archived,
         "the thread to be archived",
       );
+    } finally {
+      subscription.close();
+      backend.close();
+    }
+  });
+
+  test("an open thread: its messages arrive as they are written, on the model the user picks", async () => {
+    const backend = await connect();
+    const state = new ShellState();
+    const subscription = backend.subscribeShell({
+      onEvent: (event) => state.apply(event),
+      onFatalError: (error) => assert.fail(error),
+    });
+    try {
+      await waitFor(() => findProject(state, "gamma"), "gamma");
+      const { threadId } = await backend.launchThread({
+        commandId: `t3voice-it-open-${Date.now()}`,
+        projectId: findProject(state, "gamma")?.id as string,
+        title: "Open thread probe",
+        model: { providerInstanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+        effort: null,
+        runtimeMode: "full-access",
+        prompt: "Say hello.",
+        workspace: { type: "project_folder" },
+      });
+      await waitFor(() => state.threads.get(threadId)?.status === "failed", "the run to fail");
+
+      const events: ThreadEvent[] = [];
+      const stop = await backend.followThread(threadId, {
+        onEvent: (event) => events.push(event),
+        onEnd: () => assert.fail("T3 ended the stream"),
+      });
+      await waitFor(() => events.length > 0, "the thread's snapshot");
+      const [snapshot] = events;
+      assert.ok(snapshot?.type === "snapshot");
+      assert.ok(snapshot.messages.some(({ text }) => text === "Say hello."));
+
+      const messageId = `t3voice-it-model-${Date.now()}`;
+      await backend.sendMessage({
+        commandId: `${messageId}-send`,
+        threadId,
+        messageId,
+        text: "Say goodbye.",
+        mode: "queue",
+        model: {
+          providerInstanceId: "claudeAgent",
+          model: "claude-opus-5-5",
+          options: [{ id: "effort", value: "low" }],
+        },
+      });
+      await waitFor(
+        () => events.some((event) => event.type === "message" && event.message.id === messageId),
+        "the new message",
+      );
+      await waitFor(() => state.threads.get(threadId)?.model === "claude-opus-5-5", "the model");
+      assert.deepEqual(state.threads.get(threadId)?.modelOptions, [{ id: "effort", value: "low" }]);
+      stop();
+
+      await waitFor(() => !isRunning(state.threads.get(threadId) as Thread), "the run to end");
+      await backend.settleThread(`${messageId}-settle`, threadId);
+      await waitFor(() => state.threads.get(threadId)?.settled, "the thread to be settled");
+      assert.equal(await backend.readAttachedImage("missing"), null);
     } finally {
       subscription.close();
       backend.close();

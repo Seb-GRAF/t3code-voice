@@ -38,8 +38,9 @@ export function providerModel(
   slug: string,
   name: string,
   effort: EffortSetting | null = null,
+  legacy = false,
 ): ProviderModel {
-  return { slug, name, effort };
+  return { slug, name, effort, legacy };
 }
 
 export function thread(id: string, fields: Partial<Thread> = {}): Thread {
@@ -50,16 +51,18 @@ export function thread(id: string, fields: Partial<Thread> = {}): Thread {
     status: "idle",
     activeRunStatus: null,
     latestRunId: null,
+    runStartedAt: null,
     latestRunSilent: false,
     backgroundTasks: [],
     settled: false,
     providerInstanceId: "claudeAgent",
     model: "claude-opus-5-5",
+    modelOptions: [],
     branch: null,
     worktreePath: null,
     pendingRequest: null,
     lastError: null,
-    isSubagent: false,
+    parentThreadId: null,
     archived: false,
     updatedAt: "2026-10-26T10:00:00.000Z",
     lastUserMessageAt: "2026-10-26T09:00:00.000Z",

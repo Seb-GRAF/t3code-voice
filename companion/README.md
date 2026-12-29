@@ -82,11 +82,62 @@ Routes:
   it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
+- `POST /sessions/:id/text` is what the user types to the assistant instead of saying it. Body
+  `{"text": "..."}`. The assistant answers aloud, and a typed "oui" confirms like a spoken one.
+  It goes to the Codex thread, since the voice model does not hand typed words over: the answer
+  starts after 2 to 9 s. Only Codex sessions take it. It answers `204`, `400` `invalid_text`,
+  or `404`.
+- `PUT /sessions/:id/preferences` says what the user chose in the app for this session. Body
+  `{"announceFinished": true, "newThreadModel": null}`. With `announceFinished` false, a
+  completed task is not announced: its news becomes a notification when the session ends.
+  Questions, permission requests, decisions and failures always are. `newThreadModel`, a
+  `{"instanceId", "model", "effort"}`, is the model of the tasks started without naming one,
+  instead of the project's; a model T3 no longer offers is ignored. A session starts with the
+  body above. It answers `204`, `400` `invalid_preferences`, or `404`.
+- `GET /quota` gives what is left of the ChatGPT plan, read when it is asked (about 1 s):
+  `{"fiveHourPercentLeft", "weekPercentLeft", "callsStopUnder"}`, in whole percents, a window
+  the plan does not have being null. `callsStopUnder` is `voice.minPlanQuotaPercent`, or null
+  when calls then open on GPT-Live. `503` `quota_unavailable` when Codex cannot tell it.
 - `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
   from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
   `invalid_push_address`.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
+
+The app's thread screens use these routes. Thread ids can hold `%`: encode them as one path
+segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`, `404`
+`not_found`, `400` for a body or a choice that is not valid.
+
+- `GET /threads?q=&before=` lists the threads, the latest first, 60 per page, without archived
+  ones and subagents. `q` searches titles and projects; `before` is the `older` of the page
+  before. Each thread has its `state` (those of `/activity`, or `idle`), model, branch, the
+  decisions the agent left to the user, why its last run failed, and its `agents`: the
+  subagents at work, at any depth. The routes of a thread also take the id of a subagent.
+- `GET /events` streams what changes in the list as server-sent events: `thread`, `removed`,
+  and `focus` when the assistant starts a thread, writes to it, or talks about it.
+- `GET /threads/:id/events` streams one thread: `snapshot` (its last 40 messages, its pending
+  request, what the agent does now), then `message` (whole, up to 20 times a second while the
+  agent writes), `thread`, `request` and `doing`.
+- `GET /threads/:id/messages?before=` gives the 40 messages before one.
+- `GET /threads/:id/image?path=` gives a picture a message shows, from the companion's disk.
+  Only png, jpeg, gif, webp and heic files whose path is a Markdown image in a message the
+  app received are served: T3 would want the `filesystem:read` scope for the same, which
+  opens every file. `?attachment=<id>` gives a picture attached to a message.
+- `GET /models` lists the agents, their models and efforts, and the projects. A model is
+  `older` when T3 calls it legacy, or lists a newer version of it.
+- `POST /threads` starts a thread. Body `{"projectId", "text", "model"}`, where `model` is
+  `{"instanceId", "model", "effort"}`, or null for the project's own. It answers `201`
+  `{"threadId"}`. When another agent works in the project folder, the thread gets its own
+  worktree, or shares the folder when the project is not a git repository.
+- `POST /threads/:id/messages` writes to a thread. Body `{"text", "mode", "model"}`: `mode` is
+  `queue` or `steer`, and a `model` that is not null is the thread's from then on.
+- `POST /threads/:id/requests/:requestId` answers what the agent asks: `{"answers":
+  {"<question id>": ["..."]}}` or `{"decision": "accept" | "decline"}`. `409`
+  `no_longer_waits` when it was answered elsewhere.
+- `POST /threads/:id/stop` stops the agent; `POST /threads/:id/settle` puts the thread away.
+
+A stream ends when the companion loses T3, and within 15 s when the device is revoked: the app
+opens it again and reads the state again.
 
 The companion writes what is said when a call opens and for each piece of news, in the tone
 of a senior colleague ("«Checkout» sur Joombo, c'est plié : les tests passent, il ne manque
@@ -105,10 +156,11 @@ During a session the companion answers the voice model's tools from T3's state:
 - `start_task` starts a T3 thread at once and follows it under a short French spoken name
   (2 to 4 words, unique among followed tasks, never changed). When a name is taken, the
   project's name, then a number, is added to it. It uses the agent and model
-  the user named, else the project's default, else T3's, and T3's default runtime mode.
+  the user named, else the one they set in the app, else the project's default, else T3's, and
+  T3's default runtime mode.
   The reasoning effort the user named (`effort`) must be one T3 lists for the model, else
-  `unknown_effort` starts nothing and lists them; with none named, T3 applies the model's
-  own. The answer names the effort in both cases. `unknown_model` lists every agent's models.
+  `unknown_effort` starts nothing and lists them; with none named, the one set in the app
+  with its model applies, else T3 applies the model's own. The answer names the effort in both cases. `unknown_model` lists every agent's models.
   The agent works in a new worktree when the project is set to `worktree` in T3, when the
   project's folder already has a running agent, or when the user asks for one. The
   worktree starts from the repository's main branch (the one `origin/HEAD` names), fetched
@@ -210,10 +262,11 @@ reconnect or a restart. With no session open, the news becomes a notification on
 iPhone (see [Notifications](#notifications)).
 
 An agent often ends its run with questions in plain text, which T3 shows as a finished task.
-The summary of the run lists them. A task that left such decisions waits for the user, also
-while its subagents still work: the companion tells its news with the first question, the
-first words of the next call ask it again, and the voice model asks the others in turn, then
-sends all the answers in one message. The decisions stay open until the user writes in the
+The summary of the run lists them. So does it for what the user must do themselves, such as a
+sign-in, when T3 says that the agent waits for it. A task that left such decisions waits for
+the user, also while its subagents still work: the companion asks the first one at once,
+without telling what was done, the first words of the next call ask it again, and the voice
+model asks the others in turn, then sends all the answers in one message. The decisions stay open until the user writes in the
 thread, by voice or in T3, or dismisses it there.
 
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:
@@ -289,8 +342,8 @@ service runs as. The Codex voice has no `brise`: it uses Codex's default voice.
   carries the new token in a `T3Voice-Token` header; the app must store it. The old token
   keeps working until the new one is used. If the app missed the header, its next request
   with the old token (a minute later at least) gets another new token.
-- Every request is rate-limited: 120 requests per minute per client IP (counted before
-  the token check, so guessing tokens is throttled) and 60 per minute per device. IPv6
+- Every request is rate-limited: 1200 requests per minute per client IP (counted before
+  the token check, so guessing tokens is throttled) and 600 per minute per device. IPv6
   callers are counted by their /64 prefix. Over the limit, the answer is `429` with a
   `Retry-After` header.
 
@@ -540,7 +593,7 @@ src/
     configStore.ts           ConfigStore (settings, T3 token, paired devices)
     deviceAuth.ts            DeviceAuth: which device a token belongs to; issuing tokens
     apiServer.ts             what `serve` needs to start and stop the HTTP API; activity;
-                             voice sessions as the API opens and ends them
+                             voice sessions as the API opens and ends them; the app's threads
     voiceEngine.ts           VoiceEngine: the speech model the phone streams audio to,
                              billed in dollars or to a ChatGPT plan
     planQuota.ts             PlanQuota: what is left of the ChatGPT plan's quota
@@ -548,6 +601,7 @@ src/
                              usage of voice sessions
     summarizer.ts            Summarizer: the text model that tells what an agent did
     pushSender.ts            PushSender: notifications when no voice session can speak
+    imageFiles.ts            ImageFiles: the pictures agents leave on this machine
     clock.ts                 Clock: current time and timers, faked in tests
   core/
     shellState.ts            projects and threads kept up to date; "is this thread running?"
@@ -560,6 +614,8 @@ src/
                              or at the daily budget; records usage
     engineChoice.ts          whether the plan's quota lets a session open on Codex
     voiceConversation.ts     French instructions and tool definitions for the voice model
+    appThreads.ts            the app's thread screens: the list, an open thread, taps
+    threadLauncher.ts        starts threads: the project folder or a new worktree
     voiceTasks.ts            the task tools: start, message, answer, follow, details, cancel
     tasksState.ts            the state of the tasks and the first words, for the voice model
     spokenNames.ts           short French names for tasks, and finding a task by name
@@ -582,6 +638,7 @@ src/
     codex-live/              VoiceEngine, PlanQuota and the summaries' text requests on
                              `codex app-server`: pinned version check, realtime over WebRTC,
                              the Codex thread's tools
+    image-files/             ImageFiles on the disk
     task-registry/           TaskRegistry on SQLite (tasks.sqlite, node:sqlite)
     openai-summarizer/       Summarizer on OpenAI's Responses API
     apns/                    PushSender on Apple's push service: signed HTTP/2 requests

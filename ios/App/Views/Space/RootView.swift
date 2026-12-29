@@ -73,7 +73,7 @@ struct RootView: View {
         }
         .background { if writing { KeyboardPull() } }
         .contentShape(.rect)
-        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, writing: writing))
+        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld, writing: writing))
         // On a new thread, the same tap also chooses the project.
         .gesture(TapAway(area: writing ? layout.top + 52...layout.barTop(space.barHeight) : nil, isAlone: space.newThread == nil) {
             writing = false
@@ -112,7 +112,8 @@ private struct CallOrb: View {
             flight: space.flight,
             isHidden: isHidden,
             levels: { session.levels() },
-            onTap: press
+            onTap: { Task { await session.tap() } },
+            onHold: { pressed in Task { await session.hold(pressed) } }
         )
         .frame(width: orb.width * OrbView.margin, height: orb.width * OrbView.margin)
         .position(x: orb.midX, y: orb.midY)

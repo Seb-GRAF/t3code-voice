@@ -17,6 +17,8 @@ struct OrbView: UIViewRepresentable {
     var levels: @MainActor () -> VoiceLevels = { VoiceLevels() }
     /// Nil when the orb is only there to be seen.
     var onTap: (@MainActor () -> Void)?
+    /// A finger touches the orb, or leaves it.
+    var onHold: @MainActor (Bool) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,6 +36,7 @@ struct OrbView: UIViewRepresentable {
         view.dark = colorScheme == .dark
         view.levels = levels
         view.onTap = onTap
+        view.onHold = onHold
         view.isPaused = scenePhase == .background || isHidden
     }
 
@@ -47,6 +50,7 @@ final class OrbLayerView: UIView {
     var dark = true
     var levels: @MainActor () -> VoiceLevels = { VoiceLevels() }
     var onTap: (@MainActor () -> Void)?
+    var onHold: @MainActor (Bool) -> Void = { _ in }
     var flight: OrbFlight? {
         didSet { if let flight, flight != oldValue { motion.fly(flight) } }
     }
@@ -136,6 +140,7 @@ final class OrbLayerView: UIView {
         (pressed, last, ticked) = (point, point, 0)
         motion.press(at: place(point))
         haptics.impactOccurred(intensity: 0.6)
+        onHold(true)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -153,12 +158,14 @@ final class OrbLayerView: UIView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         motion.letGo()
+        onHold(false)
         if hypot(last.x - pressed.x, last.y - pressed.y) < 12 { onTap?() } else { haptics.impactOccurred(intensity: 1) }
     }
 
     /// The finger went on to move the whole space.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         motion.letGo()
+        onHold(false)
     }
 
     /// In radiuses from the centre, up being positive.

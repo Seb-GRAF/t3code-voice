@@ -97,13 +97,21 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     },
     pushSender: () => push,
     openTaskRegistry: () => registry,
+    imageFiles: { read: async () => null },
     out: (line) => lines.push(line),
     clock,
   });
   const listenOptions = () =>
     started.map(
-      ({ activity: _activity, voiceSessions: _voiceSessions, savePushAddress: _save, ...rest }) =>
-        rest,
+      ({
+        activity: _activity,
+        voiceSessions: _voiceSessions,
+        threads: _threads,
+        planQuota: _planQuota,
+        isRevoked: _isRevoked,
+        savePushAddress: _save,
+        ...rest
+      }) => rest,
     );
   const activity = () => started[0]?.activity();
   return {
@@ -244,7 +252,7 @@ describe("runServe", () => {
         }),
         thread("sub", {
           status: "completed",
-          isSubagent: true,
+          parentThreadId: "t1",
           updatedAt: "2026-10-26T11:00:00.000Z",
         }),
       ];
@@ -482,6 +490,29 @@ describe("voice sessions", () => {
     assert.equal(run.codexEngine.sessions.length, 1);
     run.stop();
     await run.done;
+  });
+
+  test("the app gets the plan's quota, and the share under which no call opens", async () => {
+    const quota = async (openAiKey: string | null) => {
+      const store = setUpStore();
+      store.openAiKey = openAiKey;
+      const run = serve(store);
+      run.planQuota.reading = {
+        fiveHourPercentLeft: null,
+        weekPercentLeft: 63,
+        limitReached: false,
+      };
+      await settle();
+      const left = await run.started[0]?.planQuota();
+      run.stop();
+      await run.done;
+      return left;
+    };
+    const left = { fiveHourPercentLeft: null, weekPercentLeft: 63 };
+
+    assert.deepEqual(await quota(null), { ...left, callsStopUnder: 20 });
+    // Calls go on with the key.
+    assert.deepEqual(await quota("sk-test"), { ...left, callsStopUnder: null });
   });
 
   test("without an OpenAI key or Codex, serve still starts, says so, and sessions are unavailable", async () => {

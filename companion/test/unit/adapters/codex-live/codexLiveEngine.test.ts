@@ -288,6 +288,15 @@ describe("during a Codex voice session", () => {
     ]);
   });
 
+  test("what the user types goes to the Codex thread, which has the tools", async () => {
+    const { rpc, open } = setup();
+    const session = await open();
+    session.userTyped("Où en sont mes tâches ?");
+    assert.deepEqual(rpc.sent("turn/start"), [
+      { threadId: THREAD, input: [{ type: "text", text: "Où en sont mes tâches ?" }] },
+    ]);
+  });
+
   test("the voice model has the tasks before the first word, and each change after", async () => {
     const { rpc, open } = setup();
     const session = await open();

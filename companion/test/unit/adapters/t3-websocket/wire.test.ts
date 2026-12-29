@@ -71,7 +71,7 @@ describe("toShellEvent", () => {
       autoResume: false,
     });
     assert.equal(event.thread.activeRunStatus, "running");
-    assert.equal(event.thread.isSubagent, true);
+    assert.equal(event.thread.parentThreadId, "t0");
     assert.equal(event.thread.model, "claude-opus-5-5");
   });
 
@@ -211,7 +211,11 @@ describe("toProject", () => {
     });
 
     assert.equal(project.newThreadWorkspace, "new_worktree");
-    assert.deepEqual(project.defaultModel, { providerInstanceId: "codex", model: "gpt-5.6-codex" });
+    assert.deepEqual(project.defaultModel, {
+      providerInstanceId: "codex",
+      model: "gpt-5.6-codex",
+      options: [],
+    });
   });
 
   test("an unknown setting or a missing model reads as null", () => {

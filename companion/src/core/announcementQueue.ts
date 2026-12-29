@@ -2,6 +2,7 @@
 // yet, in order, and speaks them at the next gap in the conversation. With no session open,
 // or when a session ends before it could speak them, they are pushed instead.
 
+import type { FocusReason } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type { PushSender } from "../ports/pushSender.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
@@ -15,6 +16,8 @@ export interface AnnouncementQueueOptions {
   /** The current T3 state, or null while the companion is not connected to T3. */
   shell(): ShellState | null;
   push: PushSender;
+  /** Shows the thread of a spoken announcement on the phone's screen. */
+  focus(threadId: string, reason: FocusReason): void;
   clock: Clock;
   /** Operational lines only: never a spoken name, a summary or a title. */
   log(line: string): void;
@@ -35,6 +38,8 @@ interface QueuedSession extends SpeakingSession {
   pendingToolCalls: number;
   /** A confirmation question is open: an announcement would blur its answer. */
   questionOpen: boolean;
+  /** Off, completed tasks wait in `items` for the end of the session, which pushes them. */
+  announcesFinished: boolean;
   cancelFlush: () => void;
 }
 
@@ -66,6 +71,7 @@ export class AnnouncementQueue {
       lastSpeechAt: Number.NEGATIVE_INFINITY,
       pendingToolCalls: 0,
       questionOpen: false,
+      announcesFinished: true,
       cancelFlush: () => {},
     });
   }
@@ -110,6 +116,14 @@ export class AnnouncementQueue {
     this.flush(session);
   }
 
+  /** Whether the session announces completed tasks. */
+  announceFinished(id: string, on: boolean): void {
+    const session = this.sessions.get(id);
+    if (session === undefined) return;
+    session.announcesFinished = on;
+    this.flush(session);
+  }
+
   /**
    * Whether the session is at a gap: nobody spoke for 2 s, no tool result is awaited and no
    * confirmation question is open.
@@ -144,19 +158,22 @@ export class AnnouncementQueue {
     }
   }
 
-  /** What was told since `time` (clock time) and is still true, as sentences. */
-  toldSince(time: number, timeZone: string): string[] {
+  /** What was told since `time` (clock time) and is still true, as sentences for the session. */
+  toldSince(id: string, time: number): string[] {
+    const session = this.sessions.get(id);
+    if (session === undefined) return [];
     const now = new Date(this.options.clock.now());
     return this.lastTold
-      .filter(({ item, at }) => at >= time && this.stillTrue(item))
-      .map(({ item }) => spokenAnnouncement(item, timeZone, now));
+      .filter(({ item, at }) => at >= time && isWanted(item, session) && this.stillTrue(item))
+      .map(({ item }) => spokenAnnouncement(item, session.timeZone, now));
   }
 
   /** Speaks every waiting announcement now if the session is quiet, or later when it is. */
   private flush(session: QueuedSession) {
     session.cancelFlush();
     session.cancelFlush = () => {};
-    if (session.items.length === 0 || session.pendingToolCalls > 0 || session.questionOpen) {
+    const wanted = session.items.filter((item) => isWanted(item, session));
+    if (wanted.length === 0 || session.pendingToolCalls > 0 || session.questionOpen) {
       return;
     }
     const now = this.options.clock.now();
@@ -166,7 +183,8 @@ export class AnnouncementQueue {
       return;
     }
     // Another session may have spoken one meanwhile: each event is told once.
-    const items = session.items.splice(0).filter((item) => this.stillToTell(item));
+    const items = wanted.filter((item) => this.stillToTell(item));
+    session.items = session.items.filter((item) => !wanted.includes(item));
     if (items.length === 0) return;
     const nowDate = new Date(now);
     session.speak(
@@ -174,6 +192,8 @@ export class AnnouncementQueue {
     );
     session.lastSpeechAt = now;
     for (const item of items) this.recordTold(item);
+    // The last one said is the one the user can answer.
+    this.options.focus((items.at(-1) as Announcement).threadId, "announced");
   }
 
   private pushNow(item: Announcement) {
@@ -231,4 +251,8 @@ export class AnnouncementQueue {
     this.lastTold.push({ item, at: now });
     this.options.registry.markAnnounced(item.threadId, item.state, item.eventKey);
   }
+}
+
+function isWanted({ state }: Announcement, { announcesFinished }: QueuedSession): boolean {
+  return announcesFinished || state !== "completed";
 }

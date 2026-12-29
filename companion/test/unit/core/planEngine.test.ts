@@ -53,6 +53,7 @@ function setup({
     registry,
     shell: () => shell,
     push: new FakePushSender(),
+    focus: () => {},
     clock,
     log: () => {},
   });

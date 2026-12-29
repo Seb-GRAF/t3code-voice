@@ -1,7 +1,7 @@
 // The small task list the app shows (GET /activity): what runs now, and what finished
 // in the last 24 hours. The voice tools read the full lists.
 
-import type { Activity, ActivityItem } from "../ports/apiServer.ts";
+import type { Activity, ActivityItem, ActivityState } from "../ports/apiServer.ts";
 import type { Thread } from "../ports/t3Backend.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
 import { awarenessOf } from "./awareness.ts";
@@ -33,20 +33,24 @@ export function openDecisions(registry: Decisions, thread: Thread): string[] {
 }
 
 /**
- * Every top-level thread T3's awareness rule reports, the latest first, with no limit. One
- * whose agent left decisions to the user waits for them, even when its run is over.
+ * T3's awareness of the thread. One whose agent left decisions to the user waits for them,
+ * even when its run is over.
  */
+export function activityStateOf(registry: Decisions, thread: Thread): ActivityState | null {
+  const awareness = awarenessOf(thread);
+  return (awareness === "completed" || awareness === "running") &&
+    openDecisions(registry, thread).length > 0
+    ? "waiting_for_input"
+    : awareness;
+}
+
+/** Every top-level thread T3's awareness rule reports, the latest first, with no limit. */
 export function allActivity(state: ShellState, registry: Decisions): Activity {
   const running: ActivityItem[] = [];
   const finished: ActivityItem[] = [];
   for (const thread of state.topLevelThreads()) {
-    const awareness = awarenessOf(thread);
-    if (awareness === null) continue;
-    const threadState =
-      (awareness === "completed" || awareness === "running") &&
-      openDecisions(registry, thread).length > 0
-        ? "waiting_for_input"
-        : awareness;
+    const threadState = activityStateOf(registry, thread);
+    if (threadState === null) continue;
     const item: ActivityItem = {
       threadId: thread.id,
       title: thread.title,

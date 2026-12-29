@@ -186,6 +186,16 @@ class CodexLiveSession implements VoiceSession {
     this.instruct(tasks);
   }
 
+  /**
+   * To the Codex thread, which has the tools: the voice model hands over what it hears, but
+   * not what is typed to it. The thread's answer is spoken like any other.
+   */
+  userTyped(text: string): void {
+    this.rpc
+      .request("turn/start", { threadId: this.threadId, input: [{ type: "text", text }] })
+      .catch(() => {});
+  }
+
   private instruct(text: string) {
     if (this.ended) return;
     this.rpc

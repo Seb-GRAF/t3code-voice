@@ -12,15 +12,18 @@ final class ThreadStoreTests: XCTestCase {
     )
     private var transport: FakeTransport!
     private var authenticator: FakeAuthenticator!
+    private var settings: AppSettings!
     private var refused = false
     private var store: ThreadStore!
 
     override func setUp() async throws {
         transport = FakeTransport()
         authenticator = FakeAuthenticator()
+        settings = newSettings()
         store = ThreadStore(
             client: CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)),
             authenticator: authenticator,
+            settings: settings,
             onUnauthorized: { [unowned self] in refused = true },
             sleep: { _ in }
         )
@@ -115,6 +118,39 @@ final class ThreadStoreTests: XCTestCase {
 
         XCTAssertEqual(transport.requests.map(\.url?.lastPathComponent), ["events", "threads", "models"])
         XCTAssertEqual(store.status, .live)
+    }
+
+    func testTheUsersOwnModelReplacesTheProjectsWhileT3OffersIt() async throws {
+        let models = """
+        {"agents":[{"instanceId":"codex","driver":"codex","name":"Codex","models":[
+         {"model":"big","name":"Big","older":false,"efforts":[],"defaultEffort":null}]}],
+         "projects":[{"id":"p1","title":"Menu","defaultModel":null}],"defaultModel":null}
+        """
+        transport.streams = [[]]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#), response(200, json: models)]
+        let following = Task { await store.follow() }
+        while store.catalog == nil { await Task.yield() }
+        following.cancel()
+        let started = response(201, json: #"{"threadId":"t1"}"#)
+        transport.responses = [started, started, started]
+        let start = { [unowned self] (model: ModelChoice?) async throws -> NSDictionary? in
+            let project = try XCTUnwrap(store.catalog?.projects.first)
+            _ = await store.start(in: project, text: "Refais le menu", model: model)
+            let body = try XCTUnwrap(transport.requests.last?.httpBody)
+            return try JSONSerialization.jsonObject(with: body) as? NSDictionary
+        }
+
+        settings.newThreadModel = ModelChoice(instanceId: "codex", model: "big", effort: "high")
+        XCTAssertEqual(store.catalog?.projects.first?.defaultModel, settings.newThreadModel)
+        let usual = try await start(nil)
+        XCTAssertEqual(usual?["model"] as? NSDictionary, ["instanceId": "codex", "model": "big", "effort": "high"])
+        let picked = try await start(ModelChoice(instanceId: "codex", model: "other", effort: nil))
+        XCTAssertEqual((picked?["model"] as? NSDictionary)?["model"] as? String, "other")
+
+        settings.newThreadModel = ModelChoice(instanceId: "codex", model: "gone", effort: nil)
+        XCTAssertNil(store.catalog?.projects.first?.defaultModel)
+        let gone = try await start(nil)
+        XCTAssertEqual(gone?["model"] as? NSNull, NSNull())
     }
 
     func testARevokedIPhoneStopsFollowingAndSaysSo() async {
@@ -303,6 +339,8 @@ final class ThreadStoreTests: XCTestCase {
     func testAllowingAsksForFaceIDAndRefusingDoesNot() async throws {
         let permission = AgentRequest.Permission(id: "r1", permission: "git push", prompt: nil, reason: nil)
         let thread = store.open("t1")
+        // The start of a call can go without it, not this.
+        settings.asksFaceID = false
         authenticator.allows = false
 
         await thread.decide(permission, allow: true)

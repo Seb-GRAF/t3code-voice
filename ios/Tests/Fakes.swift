@@ -62,6 +62,14 @@ final class FakeAuthenticator: Authenticator {
     }
 }
 
+/// Settings that nobody changed yet, kept away from those of the app.
+@MainActor
+func newSettings() -> AppSettings {
+    let defaults = UserDefaults(suiteName: "T3VoiceTests")!
+    defaults.removePersistentDomain(forName: "T3VoiceTests")
+    return AppSettings(defaults: defaults)
+}
+
 /// A WebRTC call without WebRTC: it gives a fixed offer and lets the test send its events.
 @MainActor
 final class FakeVoiceCall: VoiceCall {
@@ -69,6 +77,7 @@ final class FakeVoiceCall: VoiceCall {
     var startError: Error?
     var acceptError: Error?
     var speakerError: Error?
+    var hasHeadset = false
     private(set) var speakerOn = false
     private(set) var acceptedAnswer: String?
     private(set) var reconnections = 0
@@ -111,6 +120,7 @@ final class FakeVoiceCall: VoiceCall {
     }
 
     var outputIsSpeaker: Bool { speakerOn }
+    var outputIsEarpiece: Bool { !speakerOn && !hasHeadset }
 
     func levels() -> VoiceLevels { VoiceLevels() }
 

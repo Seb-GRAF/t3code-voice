@@ -40,6 +40,8 @@ export interface VoiceSession {
   readonly sdpAnswer: string;
   /** Says `text` to the user now, outside of any tool call. */
   speak(text: string): void;
+  /** The user typed `text` instead of saying it: the assistant answers aloud. */
+  userTyped(text: string): void;
   /** Replaces what the voice model knows of the tasks, without a word to the user. */
   updateTasks(tasks: string): void;
   /** Sends the result of a tool call back to the model. `result` must be JSON-serializable. */

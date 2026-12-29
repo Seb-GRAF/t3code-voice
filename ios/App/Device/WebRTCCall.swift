@@ -91,6 +91,10 @@ final class WebRTCCall: VoiceCall {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
     }
 
+    var outputIsEarpiece: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInReceiver }
+    }
+
     func hangUp() {
         hungUp = true
         release()

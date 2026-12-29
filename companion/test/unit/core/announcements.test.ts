@@ -8,6 +8,7 @@ import { AnnouncementQueue } from "../../../src/core/announcementQueue.ts";
 import { TaskWatcher } from "../../../src/core/announcements.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { TaskSummaries } from "../../../src/core/taskSummaries.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
@@ -52,8 +53,15 @@ function setup({
   state.apply({ type: "snapshot", sequence: 1, projects: [project("p1", "Joombo")], threads });
   let connected = true;
   const shell = () => (connected ? state : null);
-  const queue = new AnnouncementQueue({ registry, shell, push, clock, log });
-  const summaries = new TaskSummaries({ backend, summarizer, registry, clock, log });
+  const queue = new AnnouncementQueue({ registry, shell, push, focus: () => {}, clock, log });
+  const summaries = new TaskSummaries({
+    backend,
+    summarizer,
+    registry,
+    onSaved: () => {},
+    clock,
+    log,
+  });
   const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log });
   const engine = new FakeVoiceEngine();
   const tasks = new VoiceTasks({
@@ -61,6 +69,8 @@ function setup({
     registry,
     shell,
     summaries,
+    launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    focus: () => {},
     clock,
     newId: () => "id",
     log,
@@ -140,7 +150,12 @@ describe("a followed task that completes", () => {
 
     assert.deepEqual(session.spoken, [FINISHED]);
     assert.deepEqual(summarizer.requests, [
-      { request: "Corrige les tests", openDecisions: [], output: "J'ai corrigé les tests." },
+      {
+        request: "Corrige les tests",
+        openDecisions: [],
+        output: "J'ai corrigé les tests.",
+        waitsForAction: false,
+      },
     ]);
   });
 
@@ -257,7 +272,7 @@ describe("a run that leaves decisions to the user", () => {
     "La branche est prête. On merge ?",
   ];
 
-  test("is announced with what was done and its first question; the voice model has them all", async () => {
+  test("is announced with its first question; the voice model has them all", async () => {
     const { open, update, wait, summarizer } = setup();
     summarizer.decisions = ASKS;
     const session = await open();
@@ -266,7 +281,7 @@ describe("a run that leaves decisions to the user", () => {
     await wait(5_000);
 
     assert.deepEqual(session.spoken, [
-      `«tests Reviews» sur Joombo te laisse 2 décisions. Résumé de : J'ai corrigé les tests. La première : ${ASKS[0]}`,
+      `«tests Reviews» sur Joombo. 2 questions pour toi. La première : ${ASKS[0]}`,
     ]);
     assert.match(
       session.taskUpdates.at(-1) ?? "",
@@ -284,9 +299,28 @@ describe("a run that leaves decisions to the user", () => {
     update("t1", { backgroundTasks: [] });
     await wait(10_000);
 
+    assert.deepEqual(session.spoken, [`«tests Reviews» sur Joombo. À toi : ${ASKS[1]}`]);
+  });
+
+  test("what the user must do themselves is told when the run ends, though T3 has no request to show", async () => {
+    const { open, update, wait, summarizer } = setup();
+    summarizer.decisions = ["Déverrouille ton iPhone près du Mac."];
+    const session = await open();
+
+    update("t1", {
+      status: "completed",
+      backgroundTasks: [backgroundTask("command", { needsUserAction: true })],
+    });
+    await wait(5_000);
+
+    assert.equal(summarizer.requests[0]?.waitsForAction, true);
     assert.deepEqual(session.spoken, [
-      `«tests Reviews» sur Joombo te laisse une décision. Résumé de : J'ai corrigé les tests. ${ASKS[1]}`,
+      "«tests Reviews» sur Joombo. À toi : Déverrouille ton iPhone près du Mac.",
     ]);
+    assert.match(
+      session.taskUpdates.at(-1) ?? "",
+      /Ses questions, dans l'ordre : 1\) Déverrouille/,
+    );
   });
 
   test("is pushed as waiting for the user when no session is open", async () => {
@@ -327,6 +361,7 @@ describe("a run that leaves decisions to the user", () => {
       request: "Corrige les tests",
       openDecisions: ASKS,
       output: "Le sous-agent a fini.",
+      waitsForAction: false,
     });
     assert.equal(
       session.spoken.at(-1),
@@ -358,7 +393,9 @@ describe("an announcement that is no longer true", () => {
     update("t1", { updatedAt: "2026-10-26T10:10:00.000Z" });
     await wait(10_000);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo demande une autorisation."]);
+    assert.deepEqual(session.spoken, [
+      "«tests Reviews» sur Joombo demande une autorisation, à voir dans T3.",
+    ]);
   });
 
   test("an announcement waiting for a gap is dropped when its event is over", async () => {
@@ -471,8 +508,8 @@ describe("a followed task that fails or needs the user", () => {
     await wait(3_000);
 
     assert.deepEqual(session.spoken, [
-      "«tests Reviews» sur Joombo coince et compte sur toi.",
-      "«tests Reviews» sur Joombo demande une autorisation.",
+      "«tests Reviews» sur Joombo attend quelque chose de toi, à voir dans T3.",
+      "«tests Reviews» sur Joombo demande une autorisation, à voir dans T3.",
     ]);
   });
 
@@ -546,7 +583,7 @@ describe("a followed task that fails or needs the user", () => {
     await wait(3_000);
 
     assert.deepEqual(session.spoken, [
-      "«tests Reviews» sur Joombo coince et compte sur toi. Quelle base ? Au choix : Postgres ou SQLite.",
+      "«tests Reviews» sur Joombo te demande : Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 
@@ -743,7 +780,9 @@ describe("speaking at the next gap", () => {
     assert.deepEqual(session.spoken, []);
     await wait(1);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo demande une autorisation."]);
+    assert.deepEqual(session.spoken, [
+      "«tests Reviews» sur Joombo demande une autorisation, à voir dans T3.",
+    ]);
   });
 
   test("an announcement waits while a confirmation question waits for its answer", async () => {
@@ -836,7 +875,7 @@ describe("speaking at the next gap", () => {
     await wait(2_000);
 
     assert.deepEqual(session.spoken, [
-      "«page offre» sur Joombo a échoué : erreur inconnue. «tests Reviews» sur Joombo coince et compte sur toi.",
+      "«page offre» sur Joombo a échoué : erreur inconnue. «tests Reviews» sur Joombo attend quelque chose de toi, à voir dans T3.",
     ]);
   });
 
@@ -857,6 +896,7 @@ describe("speaking at the next gap", () => {
       registry: new InMemoryTaskRegistry(),
       shell: () => null,
       push: new FakePushSender(),
+      focus: () => {},
       clock,
       log: () => {},
     });
@@ -898,6 +938,73 @@ describe("when a phone lost its call and is back", () => {
       "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «tests Reviews» sur Joombo a échoué : erreur inconnue.",
     ]);
     assert.equal(lost.closed, true);
+  });
+});
+
+describe("with the completed tasks off", () => {
+  const CHOICE = { announceFinished: false, newThreadModel: null };
+
+  async function openQuiet() {
+    const run = setup({
+      followed: [
+        followedTask("t1", { spokenName: "tests Reviews" }),
+        followedTask("t2", { spokenName: "page totem" }),
+      ],
+      threads: [RUNNING, thread("t2", { status: "running", latestRunId: "run-2" })],
+    });
+    const opened = await run.sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(opened.status, "opened");
+    const choose = (announceFinished: boolean) =>
+      run.sessions.setPreferences("d1", opened.sessionId, { ...CHOICE, announceFinished });
+    choose(false);
+    run.update("t1", { status: "completed" });
+    await run.wait(5_000);
+    return { ...run, session: run.engine.last, choose };
+  }
+
+  test("only what waits for the user and the failures are spoken", async () => {
+    const { session, update, wait } = await openQuiet();
+    assert.deepEqual(session.spoken, []);
+
+    update("t2", { status: "failed" });
+    await wait(0);
+
+    assert.equal(session.spoken.length, 1);
+    assert.match(session.spoken[0] ?? "", /page totem/);
+  });
+
+  test("the news kept back is spoken once they are on again", async () => {
+    const { session, choose } = await openQuiet();
+
+    choose(true);
+
+    assert.deepEqual(session.spoken, [FINISHED]);
+  });
+
+  test("the news kept back stays so in the session that replaces a lost one", async () => {
+    const { sessions, engine, wait } = await openQuiet();
+
+    const again = await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(again.status, "opened");
+    sessions.setPreferences("d1", again.sessionId, CHOICE);
+    await wait(0);
+    sessions.handleReconnected("d1", again.sessionId, 20);
+
+    assert.deepEqual(engine.last.spoken, [
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
+    ]);
+  });
+
+  test("the news kept back is pushed when the session ends", async () => {
+    const { session, sessions, push, wait } = await openQuiet();
+
+    await sessions.closeAll();
+    await wait(0);
+
+    assert.deepEqual(session.spoken, []);
+    assert.deepEqual(push.sent, [
+      { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "completed" },
+    ]);
   });
 });
 

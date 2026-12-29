@@ -12,7 +12,7 @@ export interface Announcement {
   state: PushNotification["state"];
   spokenName: string;
   project: string | null;
-  /** The short summary of a completed run, or null when there is none. */
+  /** The short summary of a run that ended or waits for the user to act, or null. */
   summary: string | null;
   /** What a completed run newly left to the user: `state` is then waiting_for_input. */
   decisions: string[];
@@ -48,52 +48,45 @@ export function spokenAnnouncement(
       return `${task} a échoué : ${failureOf(announcement.error, timeZone, now)}`;
     default:
       return announcement.decisions.length > 0
-        ? decisionsSentence(task, announcement.decisions, announcement.summary)
-        : waitingSentence(task, announcement.state, announcement.request);
+        ? decisionsSentence(task, announcement.decisions)
+        : waitingSentence(task, announcement.state, announcement.request, announcement.summary);
   }
 }
 
 /**
- * That `task` leaves decisions to the user, what was done, and the first question. The voice
- * model has them all in the state of the tasks, and asks the next ones in turn.
+ * The first thing `task` asks the user, so that they can answer at once. The voice model has
+ * them all in the state of the tasks, and asks the next ones in turn.
  */
-export function decisionsSentence(
-  task: string,
-  decisions: string[],
-  summary: string | null,
-): string {
+export function decisionsSentence(task: string, decisions: string[]): string {
   const [first] = decisions;
-  const many = decisions.length > 1;
-  return [
-    `${task} te laisse ${many ? `${decisions.length} décisions` : "une décision"}.`,
-    ...(summary === null ? [] : [summary]),
-    many ? `La première : ${first}` : first,
-  ].join(" ");
+  return decisions.length > 1
+    ? `${task}. ${decisions.length} questions pour toi. La première : ${first}`
+    : `${task}. À toi : ${first}`;
 }
 
-/** That `task` waits for the user, and what it asks. */
+/** What `task` asks the user. `summary` says what it waits for when T3 has no request to show. */
 export function waitingSentence(
   task: string,
   state: ActivityItem["state"],
   request: AgentRequest | null,
+  summary: string | null,
 ): string {
   if (request?.type === "permission") {
     const { permission, prompt, reason } = request;
     return `${task} demande une autorisation de type ${permission} : ${prompt ?? reason ?? "sans détail"}.`;
   }
-  const waits =
-    state === "waiting_for_input" ? "coince et compte sur toi." : "demande une autorisation.";
-  return `${task} ${waits}${request === null ? "" : spokenQuestions(request.questions)}`;
+  if (request !== null) {
+    return `${task} te demande : ${request.questions.map(spokenQuestion).join(" ")}`;
+  }
+  if (state === "waiting_for_approval") return `${task} demande une autorisation, à voir dans T3.`;
+  return `${task} attend quelque chose de toi${summary === null ? ", à voir dans T3." : ` : ${summary}`}`;
 }
 
-function spokenQuestions(questions: RequestQuestion[]): string {
+/** The question, with its options. */
+export function spokenQuestion({ text, options }: RequestQuestion): string {
   const oneOf = new Intl.ListFormat("fr", { type: "disjunction" });
-  return questions
-    .map(({ text, options }) => {
-      const choices = oneOf.format(options.map((option) => option.label));
-      return ` ${text}${choices === "" ? "" : ` Au choix : ${choices}.`}`;
-    })
-    .join("");
+  const choices = oneOf.format(options.map((option) => option.label));
+  return choices === "" ? text : `${text} Au choix : ${choices}.`;
 }
 
 function failureOf(error: ThreadError | null, timeZone: string, now: Date): string {
