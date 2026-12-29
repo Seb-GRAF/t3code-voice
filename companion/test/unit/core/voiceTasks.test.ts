@@ -1025,6 +1025,27 @@ describe("the agents' questions and permission requests", () => {
     assert.deepEqual(backend.commands, []);
   });
 
+  test("an answer comes back with what the next waiting task asks", async () => {
+    const done = thread("t2", { projectId: "p1", title: "Footer", status: "completed" });
+    const { backend, registry, call } = await setup({ threads: [asking, done] });
+    backend.requests.set("r1", { type: "questions", questions: [database] });
+    const summary = { short: "Footer refait.", decisions: ["On merge ?"] };
+    registry.saveSummary("t2", "completed:run-1", summary, done.lastUserMessageAt);
+
+    const answered = await call("answer_request", { task: "base", answers: [["SQLite"]] });
+    const sent = await call("send_message", { task: "footer", message: "Oui, merge." });
+
+    assert.deepEqual((answered as { next: unknown }).next, {
+      status: "decisions_wait",
+      task: "Footer",
+      decisions: ["On merge ?"],
+    });
+    assert.deepEqual((sent as { next: unknown }).next, {
+      task: "Choix de la base",
+      questions: [spokenDatabase],
+    });
+  });
+
   test("read_request lists the tasks when several wait", async () => {
     const other = { ...asking, id: "t2", title: "Nom du module" };
     const { call } = await setup({ threads: [asking, other] });

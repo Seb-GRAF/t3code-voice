@@ -252,6 +252,7 @@ export class VoiceTasks {
     if (match.kind !== "found") return { result: match.result };
     const { thread, name } = match;
 
+    const answersDecisions = openDecisions(this.options.registry, thread).length > 0;
     // On a thread with no run, the message starts a new run at once instead of waiting.
     const wasRunning = hasQueuedOrLiveRun(thread);
     const commandId = this.options.newId();
@@ -267,8 +268,9 @@ export class VoiceTasks {
     } catch (error) {
       return { result: this.failed("send_message", error) };
     }
+    const sent = { status: "sent", task: name, mode, message };
     return {
-      result: { status: "sent", task: name, mode, message },
+      result: answersDecisions ? await this.withNext(sent, thread.id) : sent,
       undo: () => this.cancelMessage(thread.id, name, messageId, mode, wasRunning),
     };
   }
@@ -448,9 +450,7 @@ export class VoiceTasks {
 
   /** read_request: what the agent of a task asks the user. */
   async readRequest(args: unknown): Promise<ToolResult> {
-    const waiting = await this.waitingRequest("read_request", args);
-    if (waiting.kind !== "found") return waiting.result;
-    return { task: waiting.name, ...spokenRequest(waiting.request) };
+    return askedBy(await this.waitingRequest("read_request", args));
   }
 
   /**
@@ -458,14 +458,24 @@ export class VoiceTasks {
    * screen, or when the task waits for decisions.
    */
   async firstRequest(): Promise<AgentRequest | null> {
+    const waiting = await this.firstWaiting(null);
+    return waiting?.kind === "found" ? waiting.request : null;
+  }
+
+  /** The first task that waits, other than the one just answered, or null. */
+  private async firstWaiting(answeredId: string | null): Promise<WaitingRequest | null> {
     const shell = this.options.shell();
     if (shell === null) return null;
     const { running } = allActivity(shell, this.options.registry);
-    const first = running.find((item) => item.state !== "running");
+    const first = running.find((item) => item.state !== "running" && item.threadId !== answeredId);
     const thread = first && shell.threads.get(first.threadId);
-    if (thread === undefined) return null;
-    const waiting = await this.requestOf("read_request", thread, thread.title);
-    return waiting.kind === "found" ? waiting.request : null;
+    return thread === undefined ? null : this.requestOf("read_request", thread, thread.title);
+  }
+
+  /** `done`, and what the next task that waits asks: the model goes on with it. */
+  private async withNext(done: ToolResult, answeredId: string): Promise<ToolResult> {
+    const next = await this.firstWaiting(answeredId);
+    return next === null ? done : { ...done, next: askedBy(next) };
   }
 
   /**
@@ -536,7 +546,7 @@ export class VoiceTasks {
     } catch (error) {
       return this.failed(tool, error);
     }
-    return done;
+    return this.withNext(done, threadId);
   }
 
   /** The request of the task the user named, or of the only task that waits when they named none. */
@@ -755,6 +765,12 @@ function onlyWaiting(
   if (waiting.length === 1) return { kind: "found", thread: only, name: only.title };
   const choices = waiting.map((thread) => thread.title);
   return { kind: "other", result: { status: "ambiguous_task", choices } };
+}
+
+function askedBy(waiting: WaitingRequest): ToolResult {
+  return waiting.kind === "found"
+    ? { task: waiting.name, ...spokenRequest(waiting.request) }
+    : waiting.result;
 }
 
 /** A request as the voice model gets it: no ids. */

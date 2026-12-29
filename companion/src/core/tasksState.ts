@@ -17,7 +17,7 @@ const STATES: Record<ActivityItem["state"], string> = {
 };
 
 const ASK_QUESTIONS =
-  "Les questions numérotées sont à poser à l'utilisateur, une par une, avec leur contexte. Quand il répond à l'une, pose toi-même la suivante tout de suite, sans déléguer. Délègue une seule fois, après sa dernière réponse ou s'il veut s'arrêter : fais envoyer à la tâche chaque question avec sa réponse. Passe ensuite à la tâche suivante qui l'attend.";
+  "Les questions numérotées sont à poser à l'utilisateur, une par une, avec leur contexte. Quand il répond à l'une, pose toi-même la suivante tout de suite, sans déléguer. Délègue une seule fois, après sa dernière réponse ou s'il veut s'arrêter : fais envoyer à la tâche chaque question avec sa réponse.";
 
 /** `shell` is null while T3 is away: the state told before must not be used any more. */
 export function tasksState(shell: ShellState | null, registry: Decisions, now: Date): string {
