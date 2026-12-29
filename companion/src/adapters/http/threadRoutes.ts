@@ -167,7 +167,7 @@ function isText(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-function isModel(value: unknown): value is ModelChoice | null {
+export function isModel(value: unknown): value is ModelChoice | null {
   if (value === null) return true;
   const { instanceId, model, effort } = Object(value);
   return (

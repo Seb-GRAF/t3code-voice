@@ -7,7 +7,7 @@
 // T3 only when exactly one fits. Several fits return the choices; nothing is guessed. A
 // risky action answers a question instead of acting: it runs after the user's "oui".
 
-import type { FocusReason } from "../ports/apiServer.ts";
+import type { FocusReason, ModelChoice } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type {
   AgentRequest,
@@ -94,7 +94,8 @@ export class VoiceTasks {
     this.options = options;
   }
 
-  async startTask(args: unknown): Promise<ToolOutcome> {
+  /** `usual` is the model the user set for their new threads, or null. */
+  async startTask(args: unknown, usual: ModelChoice | null): Promise<ToolOutcome> {
     const input = args as Record<string, unknown> | null;
     const projectName = nonEmptyText(input?.project);
     const prompt = nonEmptyText(input?.prompt);
@@ -129,14 +130,18 @@ export class VoiceTasks {
     const selection = chooseModel(
       config,
       project,
+      offeredSelection(config, usual),
       nonEmptyText(input?.agent),
       nonEmptyText(input?.model),
     );
     if (selection.kind !== "found") return { result: selection.result };
+    const { providerInstanceId, model } = selection.model;
+    const isUsual = usual?.instanceId === providerInstanceId && usual.model === model;
     const effort = chooseEffort(
       selection.provider,
-      selection.model.model,
+      model,
       nonEmptyText(input?.effort),
+      isUsual ? usual.effort : null,
     );
     if (effort.kind !== "found") return { result: effort.result };
 
@@ -872,18 +877,29 @@ type ModelMatch =
   | { kind: "found"; provider: Provider; model: ModelSelection }
   | { kind: "other"; result: ToolResult };
 
+/** Null when T3 does not offer the model, or no longer. */
+function offeredSelection(config: T3Config, choice: ModelChoice | null): ModelSelection | null {
+  if (choice === null) return null;
+  const provider = config.providers.find(
+    (each) => each.enabled && each.instanceId === choice.instanceId,
+  );
+  if (!provider?.models.some((model) => model.slug === choice.model)) return null;
+  return { providerInstanceId: choice.instanceId, model: choice.model };
+}
+
 /**
- * The agent and model the user named. What they did not name comes from the project's
- * default, then T3's default, then the agent's first model.
+ * The agent and model the user named. What they did not name comes from their usual model,
+ * then the project's default, then T3's default, then the agent's first model.
  */
 function chooseModel(
   config: T3Config,
   project: Project,
+  usual: ModelSelection | null,
   agentName: string | null,
   modelName: string | null,
 ): ModelMatch {
   const providers = config.providers.filter((provider) => provider.enabled);
-  const defaults = [project.defaultModel, config.defaultModel].filter(
+  const defaults = [usual, project.defaultModel, config.defaultModel].filter(
     (selection) => selection !== null,
   );
   const usedByDefaults = (candidate: Provider) =>
@@ -983,9 +999,20 @@ type EffortMatch =
   | { kind: "found"; effort: LaunchThreadRequest["effort"]; label: string | null }
   | { kind: "other"; result: ToolResult };
 
-function chooseEffort(provider: Provider, slug: string, effortName: string | null): EffortMatch {
+/** `usual` is the level the user set for the model, or null. */
+function chooseEffort(
+  provider: Provider,
+  slug: string,
+  effortName: string | null,
+  usual: string | null,
+): EffortMatch {
   const setting = provider.models.find((model) => model.slug === slug)?.effort ?? null;
   const levels = setting?.levels ?? [];
+  const usualLevel = levels.find(({ value }) => value === usual);
+  if (effortName === null && setting !== null && usualLevel !== undefined) {
+    const { value, label } = usualLevel;
+    return { kind: "found", effort: { id: setting.id, value }, label };
+  }
   if (effortName === null) {
     const level = levels.find(({ value }) => value === setting?.defaultLevel);
     return { kind: "found", effort: null, label: level?.label ?? null };

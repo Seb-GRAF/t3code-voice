@@ -941,6 +941,73 @@ describe("when a phone lost its call and is back", () => {
   });
 });
 
+describe("with the completed tasks off", () => {
+  const CHOICE = { announceFinished: false, newThreadModel: null };
+
+  async function openQuiet() {
+    const run = setup({
+      followed: [
+        followedTask("t1", { spokenName: "tests Reviews" }),
+        followedTask("t2", { spokenName: "page totem" }),
+      ],
+      threads: [RUNNING, thread("t2", { status: "running", latestRunId: "run-2" })],
+    });
+    const opened = await run.sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(opened.status, "opened");
+    const choose = (announceFinished: boolean) =>
+      run.sessions.setPreferences("d1", opened.sessionId, { ...CHOICE, announceFinished });
+    choose(false);
+    run.update("t1", { status: "completed" });
+    await run.wait(5_000);
+    return { ...run, session: run.engine.last, choose };
+  }
+
+  test("only what waits for the user and the failures are spoken", async () => {
+    const { session, update, wait } = await openQuiet();
+    assert.deepEqual(session.spoken, []);
+
+    update("t2", { status: "failed" });
+    await wait(0);
+
+    assert.equal(session.spoken.length, 1);
+    assert.match(session.spoken[0] ?? "", /page totem/);
+  });
+
+  test("the news kept back is spoken once they are on again", async () => {
+    const { session, choose } = await openQuiet();
+
+    choose(true);
+
+    assert.deepEqual(session.spoken, [FINISHED]);
+  });
+
+  test("the news kept back stays so in the session that replaces a lost one", async () => {
+    const { sessions, engine, wait } = await openQuiet();
+
+    const again = await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(again.status, "opened");
+    sessions.setPreferences("d1", again.sessionId, CHOICE);
+    await wait(0);
+    sessions.handleReconnected("d1", again.sessionId, 20);
+
+    assert.deepEqual(engine.last.spoken, [
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
+    ]);
+  });
+
+  test("the news kept back is pushed when the session ends", async () => {
+    const { session, sessions, push, wait } = await openQuiet();
+
+    await sessions.closeAll();
+    await wait(0);
+
+    assert.deepEqual(session.spoken, []);
+    assert.deepEqual(push.sent, [
+      { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "completed" },
+    ]);
+  });
+});
+
 describe("when no voice session can speak", () => {
   test("with no session open, the announcement is pushed at once and recorded", async () => {
     const { update, wait, push, registry } = setup();

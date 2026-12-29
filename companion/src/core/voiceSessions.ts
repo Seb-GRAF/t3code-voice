@@ -4,6 +4,8 @@
 
 import type {
   ActivityItem,
+  CallPreferences,
+  ModelChoice,
   OpenSessionRequest,
   OpenSessionResult,
   SessionEvent,
@@ -94,6 +96,8 @@ interface ActiveSession {
   lastAction?: { undo: Undo; until: number };
   /** The question the user must answer "oui" to, before a risky action runs. */
   confirmations: Confirmations;
+  /** The user's model for the tasks they start, or null for the project's own. */
+  newThreadModel: ModelChoice | null;
 }
 
 /** How often open sessions are checked for a revoked device, when no tool is called. */
@@ -182,7 +186,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
-    const missed = this.options.announcements.toldSince(lostAt, session.timeZone);
+    const missed = this.options.announcements.toldSince(session.id, lostAt);
     this.say(session, [RECONNECTED, ...missed].join(" "));
     return true;
   }
@@ -195,6 +199,14 @@ export class VoiceSessionManager implements VoiceSessions {
     session.confirmations.heard(text);
     this.markActivity(session);
     this.options.announcements.heardSpeech(session.id);
+    return true;
+  }
+
+  setPreferences(deviceId: string, sessionId: string, preferences: CallPreferences): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    session.newThreadModel = preferences.newThreadModel;
+    this.options.announcements.announceFinished(session.id, preferences.announceFinished);
     return true;
   }
 
@@ -327,6 +339,7 @@ export class VoiceSessionManager implements VoiceSessions {
       idleWarnedAt: null,
       budgetWarned: false,
       stopping: false,
+      newThreadModel: null,
     };
     session = opened;
     this.byDevice.set(deviceId, opened);
@@ -613,7 +626,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const { tasks } = this.options;
     switch (name) {
       case "start_task":
-        return this.act(session, name, args, () => tasks.startTask(args));
+        return this.act(session, name, args, () => tasks.startTask(args, session.newThreadModel));
       case "interrupt_task":
         return this.act(session, name, args, async () => tasks.interruptTask(args));
       case "send_message":

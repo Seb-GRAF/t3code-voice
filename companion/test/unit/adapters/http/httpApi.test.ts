@@ -38,6 +38,8 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/requests/r1/respond"],
   ["GET", "/activity"],
   ["POST", "/sessions/s1/text"],
+  ["PUT", "/sessions/s1/preferences"],
+  ["GET", "/quota"],
   ["GET", "/events"],
   ["GET", "/models"],
   ["GET", "/threads"],
@@ -103,6 +105,7 @@ async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> 
       log: () => {},
     }),
     threads: appThreads().app,
+    planQuota: async () => null,
     isRevoked: async () => false,
     savePushAddress: async () => {},
     ...options,
@@ -231,6 +234,23 @@ describe("PUT /devices/me/push", () => {
         topic: "com.example.t3voice",
       },
     );
+  });
+});
+
+describe("GET /quota", () => {
+  test("gives what is left of the plan, or 503 when it cannot be read", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const left = { fiveHourPercentLeft: null, weekPercentLeft: 63, callsStopUnder: 20 };
+    let quota: typeof left | null = left;
+    const url = await startApi({ auth, planQuota: async () => quota });
+    const read = () => fetch(`${url}/quota`, { headers: { authorization: "Bearer phone-1" } });
+
+    assert.deepEqual(await (await read()).json(), left);
+    quota = null;
+    const unreadable = await read();
+    assert.equal(unreadable.status, 503);
+    assert.deepEqual(await unreadable.json(), { error: "quota_unavailable" });
   });
 });
 
@@ -952,6 +972,29 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });
+  });
+
+  test("preferences reach the device's own session: 204, else 404 or 400", async () => {
+    const { auth, voiceSessions } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
+      sessionId: string;
+    };
+    const put = async (body: unknown, token = "phone-1") => {
+      const response = await fetch(`${url}/sessions/${sessionId}/preferences`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    };
+    const newThreadModel = { instanceId: "codex", model: "gpt-6.1-terra", effort: null };
+
+    assert.equal(await put({ announceFinished: false, newThreadModel }), 204);
+    assert.equal(await put({ announceFinished: true }), 204);
+    assert.equal(await put({ announceFinished: true }, "phone-2"), 404);
+    assert.equal(await put({ announceFinished: "no" }), 400);
+    assert.equal(await put({ announceFinished: true, newThreadModel: "opus" }), 400);
   });
 
   test("DELETE ends the device's own session and answers 204, then 404", async () => {

@@ -38,6 +38,8 @@ interface QueuedSession extends SpeakingSession {
   pendingToolCalls: number;
   /** A confirmation question is open: an announcement would blur its answer. */
   questionOpen: boolean;
+  /** Off, completed tasks wait in `items` for the end of the session, which pushes them. */
+  announcesFinished: boolean;
   cancelFlush: () => void;
 }
 
@@ -69,6 +71,7 @@ export class AnnouncementQueue {
       lastSpeechAt: Number.NEGATIVE_INFINITY,
       pendingToolCalls: 0,
       questionOpen: false,
+      announcesFinished: true,
       cancelFlush: () => {},
     });
   }
@@ -113,6 +116,14 @@ export class AnnouncementQueue {
     this.flush(session);
   }
 
+  /** Whether the session announces completed tasks. */
+  announceFinished(id: string, on: boolean): void {
+    const session = this.sessions.get(id);
+    if (session === undefined) return;
+    session.announcesFinished = on;
+    this.flush(session);
+  }
+
   /**
    * Whether the session is at a gap: nobody spoke for 2 s, no tool result is awaited and no
    * confirmation question is open.
@@ -147,19 +158,22 @@ export class AnnouncementQueue {
     }
   }
 
-  /** What was told since `time` (clock time) and is still true, as sentences. */
-  toldSince(time: number, timeZone: string): string[] {
+  /** What was told since `time` (clock time) and is still true, as sentences for the session. */
+  toldSince(id: string, time: number): string[] {
+    const session = this.sessions.get(id);
+    if (session === undefined) return [];
     const now = new Date(this.options.clock.now());
     return this.lastTold
-      .filter(({ item, at }) => at >= time && this.stillTrue(item))
-      .map(({ item }) => spokenAnnouncement(item, timeZone, now));
+      .filter(({ item, at }) => at >= time && isWanted(item, session) && this.stillTrue(item))
+      .map(({ item }) => spokenAnnouncement(item, session.timeZone, now));
   }
 
   /** Speaks every waiting announcement now if the session is quiet, or later when it is. */
   private flush(session: QueuedSession) {
     session.cancelFlush();
     session.cancelFlush = () => {};
-    if (session.items.length === 0 || session.pendingToolCalls > 0 || session.questionOpen) {
+    const wanted = session.items.filter((item) => isWanted(item, session));
+    if (wanted.length === 0 || session.pendingToolCalls > 0 || session.questionOpen) {
       return;
     }
     const now = this.options.clock.now();
@@ -169,7 +183,8 @@ export class AnnouncementQueue {
       return;
     }
     // Another session may have spoken one meanwhile: each event is told once.
-    const items = session.items.splice(0).filter((item) => this.stillToTell(item));
+    const items = wanted.filter((item) => this.stillToTell(item));
+    session.items = session.items.filter((item) => !wanted.includes(item));
     if (items.length === 0) return;
     const nowDate = new Date(now);
     session.speak(
@@ -236,4 +251,8 @@ export class AnnouncementQueue {
     this.lastTold.push({ item, at: now });
     this.options.registry.markAnnounced(item.threadId, item.state, item.eventKey);
   }
+}
+
+function isWanted({ state }: Announcement, { announcesFinished }: QueuedSession): boolean {
+  return announcesFinished || state !== "completed";
 }

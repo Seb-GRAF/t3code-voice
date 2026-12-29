@@ -238,6 +238,13 @@ export async function runServe({
       },
       voiceSessions,
       threads,
+      planQuota: async () => {
+        const reading = await codex.quota.read().catch(() => null);
+        if (reading === null) return null;
+        const { fiveHourPercentLeft, weekPercentLeft } = reading;
+        const callsStopUnder = engine === null ? minPlanQuotaPercent : null;
+        return { fiveHourPercentLeft, weekPercentLeft, callsStopUnder };
+      },
       isRevoked,
       savePushAddress: async (deviceId, address) => {
         await store.updateDevices((paired) =>

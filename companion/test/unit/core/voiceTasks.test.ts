@@ -8,6 +8,7 @@ import { ShellState } from "../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
+import type { ModelChoice } from "../../../src/ports/apiServer.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
 import type { Project, RequestQuestion, Thread } from "../../../src/ports/t3Backend.ts";
 import { followedTask, project, provider, providerModel, thread } from "../builders.ts";
@@ -108,6 +109,9 @@ async function setup({
     engine.last.emit({ type: "speech", speaker: "user", text });
     await settle();
   }
+  /** The user sets the model of their new threads in the app. */
+  const setUsualModel = (newThreadModel: ModelChoice | null) =>
+    sessions.setPreferences("d1", opened.sessionId, { announceFinished: true, newThreadModel });
   /** The user types `text` in the app. */
   const type = (text: string) => sessions.handleText("d1", opened.sessionId, text);
   /**
@@ -139,6 +143,7 @@ async function setup({
     logs,
     call,
     say,
+    setUsualModel,
     type,
     confirm,
     sessions,
@@ -255,6 +260,42 @@ describe("start_task", () => {
       providerInstanceId: "codex",
       model: "gpt-5.6-codex",
     });
+  });
+
+  test("the user's usual model and effort come before the project's, unless they name others", async () => {
+    const { backend, call, setUsualModel } = await setup({
+      projects: [
+        project("p1", "joombo", {
+          defaultModel: {
+            providerInstanceId: "claudeAgent",
+            model: "claude-sonnet-5-5",
+            options: [],
+          },
+        }),
+      ],
+    });
+    const task = { project: "joombo", prompt: "Corriger le build" };
+    setUsualModel({ instanceId: "codex", model: "gpt-5.6-codex", effort: "high" });
+
+    const usual = await call("start_task", task);
+    await call("start_task", { ...task, effort: "low" });
+    await call("start_task", { ...task, model: "opus" });
+    // T3 dropped it since.
+    setUsualModel({ instanceId: "codex", model: "gpt-5.2-codex", effort: "high" });
+    await call("start_task", task);
+
+    assert.equal((usual as { effort: string }).effort, "High");
+    assert.deepEqual(
+      backend.commands.map(
+        (command) => command.type === "launch" && [command.model.model, command.effort?.value],
+      ),
+      [
+        ["gpt-5.6-codex", "high"],
+        ["gpt-5.6-codex", "low"],
+        ["claude-opus-5-5", undefined],
+        ["claude-sonnet-5-5", undefined],
+      ],
+    );
   });
 
   test("a model named alone picks its agent", async () => {

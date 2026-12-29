@@ -9,7 +9,7 @@ import { scrubSecrets } from "../../core/secrets.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import type { DeviceAuth } from "../../ports/deviceAuth.ts";
 import { readJson, sendJson } from "./json.ts";
-import { answerThreadRoute } from "./threadRoutes.ts";
+import { answerThreadRoute, isModel } from "./threadRoutes.ts";
 
 export interface RateLimit {
   limit: number;
@@ -104,6 +104,11 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         if (activity === null) return sendJson(response, 503, { error: "t3_unavailable" });
         return sendJson(response, 200, activity);
       }
+      case "GET /quota": {
+        const quota = await options.planQuota();
+        if (quota === null) return sendJson(response, 503, { error: "quota_unavailable" });
+        return sendJson(response, 200, quota);
+      }
       case "PUT /devices/me/push":
         return savePushAddress(request, response, authentication.device.id);
     }
@@ -114,6 +119,10 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     const textOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/text$/.exec(path)?.[1];
     if (request.method === "POST" && textOf !== undefined) {
       return sessionText(request, response, authentication.device.id, textOf);
+    }
+    const preferencesOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/preferences$/.exec(path)?.[1];
+    if (request.method === "PUT" && preferencesOf !== undefined) {
+      return sessionPreferences(request, response, authentication.device.id, preferencesOf);
     }
     const sessionId = /^\/sessions\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
     if (request.method === "DELETE" && sessionId !== undefined) {
@@ -192,6 +201,27 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sendJson(response, 400, { error: "invalid_text" });
     }
     if (!options.voiceSessions.handleText(deviceId, sessionId, text)) {
+      return sendJson(response, 404, { error: "not_found" });
+    }
+    response.writeHead(204);
+    return response.end();
+  }
+
+  /** What the user chose in the app's settings. */
+  async function sessionPreferences(
+    request: IncomingMessage,
+    response: ServerResponse,
+    deviceId: string,
+    sessionId: string,
+  ) {
+    const body = await readJson(request);
+    const { announceFinished } = body ?? {};
+    const newThreadModel = body?.newThreadModel ?? null;
+    if (typeof announceFinished !== "boolean" || !isModel(newThreadModel)) {
+      return sendJson(response, 400, { error: "invalid_preferences" });
+    }
+    const preferences = { announceFinished, newThreadModel };
+    if (!options.voiceSessions.setPreferences(deviceId, sessionId, preferences)) {
       return sendJson(response, 404, { error: "not_found" });
     }
     response.writeHead(204);

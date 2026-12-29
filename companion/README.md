@@ -87,6 +87,17 @@ Routes:
   It goes to the Codex thread, since the voice model does not hand typed words over: the answer
   starts after 2 to 9 s. Only Codex sessions take it. It answers `204`, `400` `invalid_text`,
   or `404`.
+- `PUT /sessions/:id/preferences` says what the user chose in the app for this session. Body
+  `{"announceFinished": true, "newThreadModel": null}`. With `announceFinished` false, a
+  completed task is not announced: its news becomes a notification when the session ends.
+  Questions, permission requests, decisions and failures always are. `newThreadModel`, a
+  `{"instanceId", "model", "effort"}`, is the model of the tasks started without naming one,
+  instead of the project's; a model T3 no longer offers is ignored. A session starts with the
+  body above. It answers `204`, `400` `invalid_preferences`, or `404`.
+- `GET /quota` gives what is left of the ChatGPT plan, read when it is asked (about 1 s):
+  `{"fiveHourPercentLeft", "weekPercentLeft", "callsStopUnder"}`, in whole percents, a window
+  the plan does not have being null. `callsStopUnder` is `voice.minPlanQuotaPercent`, or null
+  when calls then open on GPT-Live. `503` `quota_unavailable` when Codex cannot tell it.
 - `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
   from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
   `invalid_push_address`.
@@ -144,10 +155,11 @@ During a session the companion answers the voice model's tools from T3's state:
 - `start_task` starts a T3 thread at once and follows it under a short French spoken name
   (2 to 4 words, unique among followed tasks, never changed). When a name is taken, the
   project's name, then a number, is added to it. It uses the agent and model
-  the user named, else the project's default, else T3's, and T3's default runtime mode.
+  the user named, else the one they set in the app, else the project's default, else T3's, and
+  T3's default runtime mode.
   The reasoning effort the user named (`effort`) must be one T3 lists for the model, else
-  `unknown_effort` starts nothing and lists them; with none named, T3 applies the model's
-  own. The answer names the effort in both cases. `unknown_model` lists every agent's models.
+  `unknown_effort` starts nothing and lists them; with none named, the one set in the app
+  with its model applies, else T3 applies the model's own. The answer names the effort in both cases. `unknown_model` lists every agent's models.
   The agent works in a new worktree when the project is set to `worktree` in T3, when the
   project's folder already has a running agent, or when the user asks for one. The
   worktree starts from the repository's main branch (the one `origin/HEAD` names), fetched

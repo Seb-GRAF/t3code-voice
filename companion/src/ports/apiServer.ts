@@ -12,6 +12,8 @@ export interface ApiServerOptions {
   activity(): Activity | null;
   voiceSessions: VoiceSessions;
   threads: Threads;
+  /** What is left of the ChatGPT plan calls draw from, or null when it cannot be read. */
+  planQuota(): Promise<PlanLeft | null>;
   isRevoked(deviceId: string): Promise<boolean>;
   savePushAddress(deviceId: string, address: PushAddress): Promise<void>;
 }
@@ -19,6 +21,14 @@ export interface ApiServerOptions {
 export interface RunningApiServer {
   url: string;
   close(): Promise<void>;
+}
+
+/** In whole percents. A window the plan does not have is null. */
+export interface PlanLeft {
+  fiveHourPercentLeft: number | null;
+  weekPercentLeft: number | null;
+  /** Under this share, no call opens. Null when calls then use the OpenAI key. */
+  callsStopUnder: number | null;
 }
 
 /** The small task list the app shows. */
@@ -62,6 +72,16 @@ export interface VoiceSessions {
   handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean;
   /** The user types to the assistant. False when the device has no session with this id. */
   handleText(deviceId: string, sessionId: string, text: string): boolean;
+  /** What the user chose in the app. False when the device has no session with this id. */
+  setPreferences(deviceId: string, sessionId: string, preferences: CallPreferences): boolean;
+}
+
+/** The app's settings a session follows. */
+export interface CallPreferences {
+  /** Whether a completed task is announced. What waits for the user and failures always are. */
+  announceFinished: boolean;
+  /** The model of the tasks they start without naming one; null for each project's own. */
+  newThreadModel: ModelChoice | null;
 }
 
 /**
