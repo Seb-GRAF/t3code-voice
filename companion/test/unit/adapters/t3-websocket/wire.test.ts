@@ -104,6 +104,26 @@ describe("toShellEvent", () => {
     assert.equal(event.thread.settled, true);
   });
 
+  test("what wakes the agent does not count as the user's last message", () => {
+    const lastUserMessageAt = (fields: Record<string, unknown>) => {
+      const event = toShellEvent({
+        kind: "thread.updated",
+        sequence: 5,
+        location: "active",
+        thread: wireThread("t1", fields),
+      });
+      return event?.type === "thread.updated" ? event.thread.lastUserMessageAt : undefined;
+    };
+    const latestUserMessageAt = "2026-12-29T13:26:34.000Z";
+    const latestUserAuthoredMessageAt = "2026-12-29T13:04:31.000Z";
+
+    assert.equal(
+      lastUserMessageAt({ latestUserMessageAt, latestUserAuthoredMessageAt }),
+      latestUserAuthoredMessageAt,
+    );
+    assert.equal(lastUserMessageAt({ latestUserMessageAt }), latestUserMessageAt);
+  });
+
   test("an older server without these fields reads as no run, no work left, not dismissed", () => {
     const event = toShellEvent({
       kind: "thread.updated",

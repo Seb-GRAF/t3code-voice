@@ -209,6 +209,13 @@ speaks at the next 2 s gap in the conversation, and each event once, even after 
 reconnect or a restart. With no session open, the news becomes a notification on the
 iPhone (see [Notifications](#notifications)).
 
+An agent often ends its run with questions in plain text, which T3 shows as a finished task.
+The summary of the run lists them. A task that left such decisions waits for the user, also
+while its subagents still work: the companion tells its news with the first question, the
+first words of the next call ask it again, and the voice model asks the others in turn, then
+sends all the answers in one message. The decisions stay open until the user writes in the
+thread, by voice or in T3, or dismisses it there.
+
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:
 the companion checks the device before each tool call and every 30 s, and closes the
 session of a revoked one. When `serve` stops, it closes every session, those still opening
@@ -470,7 +477,7 @@ open, and prints the `chmod` command that fixes it.
 | `devices.json` | Paired iPhones: id, name, SHA-256 of the device token (and of a replacement not used yet), SHA-256 of the pairing code it used, dates, where Apple sends its notifications. Never a token of the companion itself. Only `serve` writes it |
 | `revoked/<device id>.json` | One file per `t3-voice devices revoke`: the date. Only the CLI writes them. A damaged file still revokes its device |
 | `pairing-windows/<SHA-256 of the code>.json` | While `t3-voice pair` runs: the window's expiry. Never the code itself. Only `pair` writes them; each `pair` touches only its own |
-| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task, until the task is unfollowed. The threads the user silenced. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
+| `tasks.sqlite` | The followed tasks: thread id, project id, spoken name, origin (`voice` or `followed`), the last event announced (so none is told twice), and the summary of each finished run of a task with the decisions it left, until the task is unfollowed. The threads the user silenced. The usage of each voice session: engine, billing (`usd` or `plan_quota`), day, start, minutes, estimated cost. Only `serve` opens it |
 | `openai.env` | OpenAI key (secret): a line `OPENAI_API_KEY=sk-...`. Without it, `serve` runs, and voice sessions open on Codex only |
 | `AuthKey_<key id>.p8` | The key that signs notifications (secret), as Apple gives it |
 

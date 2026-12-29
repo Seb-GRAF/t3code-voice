@@ -52,10 +52,20 @@ export interface TaskRegistry {
   isSilenced(threadId: string): boolean;
   /** Records the event just spoken or pushed, so it is never told twice. Nothing when unfollowed. */
   markAnnounced(threadId: string, state: string, eventKey: string): void;
-  /** Keeps the summary of one event of the thread, until the thread is unfollowed. */
-  saveSummary(threadId: string, eventKey: string, summary: TaskSummary): void;
+  /**
+   * Keeps the summary of one event of the thread, until the thread is unfollowed.
+   * `lastUserMessageAt` is the thread's when the event happened.
+   */
+  saveSummary(
+    threadId: string,
+    eventKey: string,
+    summary: TaskSummary,
+    lastUserMessageAt: string | null,
+  ): void;
   /** The summary saved for this event of the thread, or null. */
   summaryOf(threadId: string, eventKey: string): TaskSummary | null;
+  /** The decisions of the last summary made since the user's message of `lastUserMessageAt`. */
+  decisionsSince(threadId: string, lastUserMessageAt: string | null): string[];
   /** Saves the usage of a session, replacing what was saved for it before. */
   saveUsage(record: UsageRecord): void;
   /** The usage records of the day ("2026-10-26"), the oldest first. */

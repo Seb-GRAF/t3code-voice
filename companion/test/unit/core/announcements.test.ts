@@ -140,7 +140,7 @@ describe("a followed task that completes", () => {
 
     assert.deepEqual(session.spoken, [FINISHED]);
     assert.deepEqual(summarizer.requests, [
-      { request: "Corrige les tests", output: "J'ai corrigé les tests." },
+      { request: "Corrige les tests", earlier: "", output: "J'ai corrigé les tests." },
     ]);
   });
 
@@ -199,12 +199,15 @@ describe("a followed task that completes", () => {
   });
 
   test("background work that wakes the agent holds the announcement", async () => {
-    const { open, update, wait } = setup();
+    const { open, update, wait, summarizer } = setup();
     const session = await open();
 
     update("t1", { status: "completed", backgroundTasks: [backgroundTask("subagent")] });
     await wait(10_000);
+    update("t1", { title: "Tests" });
+    await wait(10_000);
     assert.deepEqual(session.spoken, []);
+    assert.equal(summarizer.requests.length, 1);
     update("t1", { backgroundTasks: [] });
     await wait(5_000);
 
@@ -245,6 +248,83 @@ describe("a followed task that completes", () => {
     await wait(5_000);
 
     assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo, c'est plié."]);
+  });
+});
+
+describe("a run that leaves decisions to the user", () => {
+  const ASKS = [
+    "Le footer garde les anciennes couleurs. Tu veux qu'il le refasse ?",
+    "La branche est prête. On merge ?",
+  ];
+
+  test("is announced with what was done and its first question; the voice model has them all", async () => {
+    const { open, update, wait, summarizer } = setup();
+    summarizer.decisions = ASKS;
+    const session = await open();
+
+    update("t1", { status: "completed" });
+    await wait(5_000);
+
+    assert.deepEqual(session.spoken, [
+      `«tests Reviews» sur Joombo te laisse 2 décisions. Résumé de : J'ai corrigé les tests. La première : ${ASKS[0]}`,
+    ]);
+    assert.match(
+      session.taskUpdates.at(-1) ?? "",
+      /«Thread t1» sur Joombo : attend une réponse de l'utilisateur\. Ses questions, dans l'ordre : 1\) Le footer .* 2\) La branche est prête\. On merge \?/,
+    );
+  });
+
+  test("is announced once, even while its background work goes on", async () => {
+    const { open, update, wait, summarizer } = setup();
+    summarizer.decisions = ASKS.slice(1);
+    const session = await open();
+
+    update("t1", { status: "completed", backgroundTasks: [backgroundTask("subagent")] });
+    await wait(5_000);
+    update("t1", { backgroundTasks: [] });
+    await wait(10_000);
+
+    assert.deepEqual(session.spoken, [
+      `«tests Reviews» sur Joombo te laisse une décision. Résumé de : J'ai corrigé les tests. ${ASKS[1]}`,
+    ]);
+  });
+
+  test("is pushed as waiting for the user when no session is open", async () => {
+    const { update, wait, summarizer, push } = setup();
+    summarizer.decisions = ASKS;
+
+    update("t1", { status: "completed" });
+    await wait(5_000);
+
+    assert.equal(push.sent[0]?.state, "waiting_for_input");
+  });
+
+  test("the next run gives the summarizer what the user did not answer yet", async () => {
+    const { update, wait, summarizer, backend } = setup();
+    update("t1", { status: "completed" });
+    await wait(5_000);
+    backend.messages.get("t1")?.push(
+      {
+        role: "system",
+        text: "Delegated task completed",
+        runId: "run-2",
+        createdAt: "2026-10-26T10:06:00Z",
+      },
+      {
+        role: "assistant",
+        text: "Le sous-agent a fini.",
+        runId: "run-2",
+        createdAt: "2026-10-26T10:07:00Z",
+      },
+    );
+    update("t1", { status: "completed", latestRunId: "run-2" });
+    await wait(5_000);
+
+    assert.deepEqual(summarizer.requests.at(-1), {
+      request: "Corrige les tests",
+      earlier: "J'ai corrigé les tests.",
+      output: "Le sous-agent a fini.",
+    });
   });
 });
 
@@ -338,6 +418,7 @@ describe("a followed task that fails or needs the user", () => {
 
     assert.deepEqual(registry.summaryOf("t1", "completed:run-1"), {
       short: "Résumé de : J'ai corrigé les tests.",
+      decisions: [],
     });
   });
 

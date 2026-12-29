@@ -3,8 +3,9 @@
 
 import type { ActivityItem } from "../ports/apiServer.ts";
 import type { AgentRequest } from "../ports/t3Backend.ts";
-import { allActivity, finishedSince24Hours } from "./activity.ts";
-import { waitingSentence } from "./announcementText.ts";
+import { allActivity, type Decisions, finishedSince24Hours, openDecisions } from "./activity.ts";
+import { decisionsSentence, waitingSentence } from "./announcementText.ts";
+import { awarenessOf } from "./awareness.ts";
 import type { ShellState } from "./shellState.ts";
 
 const STATES: Record<ActivityItem["state"], string> = {
@@ -15,44 +16,61 @@ const STATES: Record<ActivityItem["state"], string> = {
   failed: "a échoué",
 };
 
+const ASK_QUESTIONS =
+  "Les questions numérotées sont à poser à l'utilisateur, une par une, avec leur contexte. Quand il répond à l'une, pose toi-même la suivante tout de suite, sans déléguer. Délègue une seule fois, après sa dernière réponse ou s'il veut s'arrêter : fais envoyer à la tâche chaque question avec sa réponse. Passe ensuite à la tâche suivante qui l'attend.";
+
 /** `shell` is null while T3 is away: the state told before must not be used any more. */
-export function tasksState(shell: ShellState | null, now: Date): string {
+export function tasksState(shell: ShellState | null, registry: Decisions, now: Date): string {
   if (shell === null) {
     return "T3 ne répond plus : l'état des tâches est inconnu. Dis-le si on te le demande.";
   }
-  const { running, finished } = allActivity(shell);
+  const { running, finished } = allActivity(shell, registry);
   const tasks = [...running, ...finishedSince24Hours(finished, now)].map(
-    (item) => `- ${nameOf(item)} : ${STATES[item.state]}${backgroundWorkOf(shell, item)}`,
+    (item) =>
+      `- ${nameOf(item)} : ${STATES[item.state]}${backgroundWorkOf(shell, item)}${questionsOf(decisionsOf(shell, registry, item))}`,
   );
+  const asks = running.some((item) => decisionsOf(shell, registry, item).length > 0);
   return [
     "État actuel des tâches T3. Il remplace tout état reçu avant.",
     "Quand l'utilisateur demande ce qui tourne, ce qui est terminé ou ce qui l'attend, réponds toi-même tout de suite à partir de cet état, sans déléguer et sans dire que tu regardes. Délègue pour agir, ou pour le détail d'une tâche.",
+    ...(asks ? [ASK_QUESTIONS] : []),
     ...(tasks.length === 0 ? ["Aucune tâche en cours, ni terminée depuis 24 heures."] : tasks),
   ].join("\n");
 }
 
 /**
  * The first words of a conversation. `since` is when the last one ended (ISO date), or null.
- * `request` is what the only waiting task asks. It comes last, so the user can answer it.
+ * `request` is what the first waiting task asks. It comes last, so the user can answer it.
  */
 export function briefing(
   shell: ShellState,
+  registry: Decisions,
   since: string | null,
   request: AgentRequest | null,
 ): string {
-  const { running, finished } = allActivity(shell);
+  const { running, finished } = allActivity(shell, registry);
   const waiting = running.filter((item) => item.state !== "running");
-  const working = running.length - waiting.length;
+  // A task that waits for decisions can still have background work.
+  const working = shell
+    .topLevelThreads()
+    .filter((thread) => awarenessOf(thread) === "running").length;
   const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
   const sentences = ["Salut !"];
   if (news.length > 0) sentences.push(`Bon, depuis ton dernier appel, ${newsOf(news)}.`);
   sentences.push(workOf(working, news.length === 0 && waiting.length === 0));
   const [first] = waiting;
-  if (waiting.length === 1 && first !== undefined) {
-    sentences.push(waitingSentence(nameOf(first), first.state, request));
-  } else if (waiting.length > 1) {
-    sentences.push(`Et ça coince à ${waiting.length} endroits, on t'attend : ${namesOf(waiting)}.`);
+  if (first === undefined) return sentences.join(" ");
+  if (waiting.length > 1) {
+    sentences.push(
+      `Et ça coince à ${waiting.length} endroits, on t'attend : ${namesOf(waiting)}. On commence.`,
+    );
   }
+  const decisions = decisionsOf(shell, registry, first);
+  sentences.push(
+    decisions.length > 0
+      ? decisionsSentence(nameOf(first), decisions, null)
+      : waitingSentence(nameOf(first), first.state, request),
+  );
   return sentences.join(" ");
 }
 
@@ -80,10 +98,25 @@ function nameOf(item: ActivityItem): string {
   return item.project === null ? `«${item.title}»` : `«${item.title}» sur ${item.project}`;
 }
 
+/** The decisions a waiting item is about: none when it waits for the answer to a T3 request. */
+function decisionsOf(shell: ShellState, registry: Decisions, item: ActivityItem): string[] {
+  const thread = shell.threads.get(item.threadId);
+  if (thread === undefined || item.state !== "waiting_for_input") return [];
+  return thread.pendingRequest === null ? openDecisions(registry, thread) : [];
+}
+
+function questionsOf(decisions: string[]): string {
+  if (decisions.length === 0) return "";
+  const questions = decisions.map((question, index) => `${index + 1}) ${question}`);
+  return `. Ses questions, dans l'ordre : ${questions.join(" ")}`;
+}
+
 function backgroundWorkOf(shell: ShellState, item: ActivityItem): string {
-  if (item.state !== "running") return "";
-  const work = shell.threads
-    .get(item.threadId)
-    ?.backgroundTasks.flatMap(({ description }) => (description === null ? [] : [description]));
-  return work === undefined || work.length === 0 ? "" : `, en arrière-plan : ${work.join(", ")}`;
+  const thread = shell.threads.get(item.threadId);
+  // Also for a task that waits for decisions while its background work goes on.
+  if (thread === undefined || awarenessOf(thread) !== "running") return "";
+  const work = thread.backgroundTasks.flatMap(({ description }) =>
+    description === null ? [] : [description],
+  );
+  return work.length === 0 ? "" : `, en arrière-plan : ${work.join(", ")}`;
 }

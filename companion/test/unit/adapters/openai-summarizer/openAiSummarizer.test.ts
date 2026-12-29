@@ -11,7 +11,10 @@ import {
 
 class FakeResponsesTransport implements ResponsesTransport {
   readonly bodies: WireJson[] = [];
-  answer: { status: number; body: WireJson } = answerWith({ short: "Les tests passent." });
+  answer: { status: number; body: WireJson } = answerWith({
+    short: "Les tests passent.",
+    decisions: ["On merge ?"],
+  });
 
   async createResponse(body: WireJson) {
     this.bodies.push(body);
@@ -42,6 +45,7 @@ function setup() {
 
 const REQUEST = {
   request: "Corrige les tests des Reviews",
+  earlier: "",
   output: "J'ai corrigé `reviews_test.rb`.",
 };
 
@@ -58,7 +62,18 @@ describe("OpenAiSummarizer", () => {
     assert.match(body.input, /Corrige les tests des Reviews/);
     assert.match(body.input, /J'ai corrigé `reviews_test.rb`./);
     assert.equal(body.text.format.type, "json_schema");
-    assert.deepEqual(body.text.format.schema.required, ["short"]);
+    assert.deepEqual(body.text.format.schema.required, ["short", "decisions"]);
+  });
+
+  test("what the agent said before the run is given apart, for the questions still open", async () => {
+    const { transport, summarizer } = setup();
+
+    await summarizer.summarize({ ...REQUEST, earlier: "Je merge la PR ?" });
+
+    assert.match(
+      transport.bodies[0].input,
+      /not answered yet:\n\nJe merge la PR \?\n\nAgent's last messages:\n\nJ'ai corrigé/,
+    );
   });
 
   test("a thread with no request says so instead of an empty one", async () => {
@@ -72,7 +87,10 @@ describe("OpenAiSummarizer", () => {
   test("returns the summary the model wrote", async () => {
     const { summarizer } = setup();
 
-    assert.deepEqual(await summarizer.summarize(REQUEST), { short: "Les tests passent." });
+    assert.deepEqual(await summarizer.summarize(REQUEST), {
+      short: "Les tests passent.",
+      decisions: ["On merge ?"],
+    });
   });
 
   test("an error status fails with its code only, never the message", async () => {
@@ -92,7 +110,8 @@ describe("OpenAiSummarizer", () => {
     const { transport, summarizer } = setup();
     for (const answer of [
       answerWith({ long: "Seulement long." }),
-      answerWith({ short: " " }),
+      answerWith({ short: " ", decisions: [] }),
+      answerWith({ short: "Les tests passent." }),
       { status: 200, body: { output: [] } },
       {
         status: 200,

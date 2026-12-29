@@ -2,6 +2,8 @@
 // in the last 24 hours. The voice tools read the full lists.
 
 import type { Activity, ActivityItem } from "../ports/apiServer.ts";
+import type { Thread } from "../ports/t3Backend.ts";
+import type { TaskRegistry } from "../ports/taskRegistry.ts";
 import { awarenessOf } from "./awareness.ts";
 import type { ShellState } from "./shellState.ts";
 
@@ -9,8 +11,10 @@ import type { ShellState } from "./shellState.ts";
 const MAX_PER_LIST = 10;
 const FINISHED_SINCE_MS = 24 * 3_600_000;
 
-export function activityOf(state: ShellState, now: Date): Activity {
-  const { running, finished } = allActivity(state);
+export type Decisions = Pick<TaskRegistry, "decisionsSince">;
+
+export function activityOf(state: ShellState, registry: Decisions, now: Date): Activity {
+  const { running, finished } = allActivity(state, registry);
   return {
     running: running.slice(0, MAX_PER_LIST),
     finished: finishedSince24Hours(finished, now).slice(0, MAX_PER_LIST),
@@ -23,13 +27,26 @@ export function finishedSince24Hours(items: ActivityItem[], now: Date): Activity
   return items.filter((item) => item.updatedAt >= since);
 }
 
-/** Every top-level thread T3's awareness rule reports, the latest first, with no limit. */
-export function allActivity(state: ShellState): Activity {
+/** What the agent left to the user, until they write in the thread or dismiss it in T3. */
+export function openDecisions(registry: Decisions, thread: Thread): string[] {
+  return thread.settled ? [] : registry.decisionsSince(thread.id, thread.lastUserMessageAt);
+}
+
+/**
+ * Every top-level thread T3's awareness rule reports, the latest first, with no limit. One
+ * whose agent left decisions to the user waits for them, even when its run is over.
+ */
+export function allActivity(state: ShellState, registry: Decisions): Activity {
   const running: ActivityItem[] = [];
   const finished: ActivityItem[] = [];
   for (const thread of state.topLevelThreads()) {
-    const threadState = awarenessOf(thread);
-    if (threadState === null) continue;
+    const awareness = awarenessOf(thread);
+    if (awareness === null) continue;
+    const threadState =
+      (awareness === "completed" || awareness === "running") &&
+      openDecisions(registry, thread).length > 0
+        ? "waiting_for_input"
+        : awareness;
     const item: ActivityItem = {
       threadId: thread.id,
       title: thread.title,

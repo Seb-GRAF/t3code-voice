@@ -824,6 +824,24 @@ describe("commands", () => {
     assert.equal(older.olderCursor, null);
   });
 
+  test("readThread gives what woke the agent as T3's message, not the user's", async () => {
+    const { backend, transport } = await connected();
+    const createdAt = "2026-10-26T10:00:00.000Z";
+    transport.threads.set("t1", {
+      messages: [
+        { id: "m1", role: "user", createdBy: "user", text: "Lance l'étude", createdAt },
+        { id: "m2", role: "user", createdBy: "agent", text: "Delegated task completed", createdAt },
+      ],
+    });
+
+    const page = await backend.readThread("t1");
+
+    assert.deepEqual(
+      page.messages.map((each) => each.role),
+      ["user", "system"],
+    );
+  });
+
   test("readThread leaves out workflow scripts, which are code and not conversation", async () => {
     const { backend, transport } = await connected();
     transport.threads.set("t1", {

@@ -33,6 +33,7 @@ function setup({
   const engine = new FakeVoiceEngine();
   const backend = new FakeT3Backend();
   const clock = new FakeClock(start);
+  const registry = new InMemoryTaskRegistry();
   const logs: string[] = [];
   const revoked = new Set<string>();
   let connectedShell = shell;
@@ -41,7 +42,7 @@ function setup({
     shell: () => connectedShell,
     tasks: new VoiceTasks({
       backend,
-      registry: new InMemoryTaskRegistry(),
+      registry,
       shell: () => connectedShell,
       summaries: unusedSummaries(clock),
       clock,
@@ -49,7 +50,7 @@ function setup({
       log: (line) => logs.push(line),
     }),
     announcements: unusedAnnouncements(),
-    registry: new InMemoryTaskRegistry(),
+    registry,
     limits: DEFAULT_SESSION_LIMITS,
     isRevoked: async (deviceId) => revoked.has(deviceId),
     clock,
@@ -58,6 +59,7 @@ function setup({
   return {
     engine,
     backend,
+    registry,
     clock,
     logs,
     sessions,
@@ -223,13 +225,43 @@ describe("the state of the tasks", () => {
     ]);
   });
 
-  test("with several tasks waiting, the first words only name them", async () => {
+  test("a finished run's decisions wait for the user until they write in the thread", async () => {
+    const done = { ...running, status: "completed", latestRunId: "run-1" };
+    const shell = shellWith(joombo, [done]);
+    const run = setup({ shell });
+    run.registry.saveSummary(
+      "t1",
+      "completed:run-1",
+      { short: "Tout passe.", decisions: ["On merge ?", "On déploie ?"] },
+      done.lastUserMessageAt,
+    );
+    const asked = "«Tests» sur Joombo te laisse 2 décisions. La première : On merge ?";
+    const update = (sequence: number, fields: Partial<Thread>) =>
+      shell.apply({ type: "thread.updated", sequence, thread: { ...done, ...fields } });
+
+    assert.deepEqual(await firstWords(run), [`Salut ! Rien ne tourne. ${asked}`]);
+    // The result of a subagent woke the agent: the user still answered nothing.
+    update(2, { status: "running", latestRunId: "run-2" });
+    assert.deepEqual(await firstWords(run), [`Salut ! Une tâche tourne encore. ${asked}`]);
+    update(3, { status: "running", lastUserMessageAt: "2026-10-26T10:30:00.000Z" });
+    assert.deepEqual(await firstWords(run), ["Salut ! Une tâche tourne encore."]);
+    update(4, { settled: true });
+    assert.deepEqual(await firstWords(run), ["Salut ! Calme plat : rien ne tourne."]);
+  });
+
+  test("with several tasks waiting, the first words name them and ask what the first one needs", async () => {
     const run = setup({
-      shell: shellWith(joombo, [asks("t2", "Base", "user_input"), asks("t3", "Tag", "command")]),
+      shell: shellWith(joombo, [asks("t2", "Tag", "command"), asks("t3", "Base", "user_input")]),
+    });
+    run.backend.requests.set("request of t2", {
+      type: "permission",
+      permission: "command",
+      prompt: "git tag v2",
+      reason: null,
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Rien ne tourne. Et ça coince à 2 endroits, on t'attend : «Base» sur Joombo et «Tag» sur Joombo.",
+      "Salut ! Rien ne tourne. Et ça coince à 2 endroits, on t'attend : «Tag» sur Joombo et «Base» sur Joombo. On commence. «Tag» sur Joombo demande une autorisation de type command : git tag v2.",
     ]);
   });
 

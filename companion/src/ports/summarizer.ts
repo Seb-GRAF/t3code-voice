@@ -6,13 +6,20 @@ import type { ThreadMessage } from "./t3Backend.ts";
 export interface SummaryRequest {
   /** What the user asked the agent for, or null when the thread does not say. */
   request: string | null;
+  /**
+   * What the agent said since the user last wrote, before this run: a question asked there may
+   * still wait for its answer.
+   */
+  earlier: string;
   /** What the agent answered at the end of its run. It may hold code and file paths. */
   output: string;
 }
 
 export interface TaskSummary {
-  /** 2 or 3 spoken French sentences, for the announcement. */
+  /** 1 or 2 spoken French sentences, for the announcement. */
   short: string;
+  /** Each question the agent leaves to the user, in spoken French with its context. */
+  decisions: string[];
 }
 
 /** A thread's conversation, for summarize_thread. */

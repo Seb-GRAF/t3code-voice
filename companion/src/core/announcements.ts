@@ -1,6 +1,7 @@
-// Watches T3's state and announces the news of every task: a run that completed, a run that
-// failed, a question or a permission request that waits for the user. A thread the user did
-// not start by voice is followed at its first news, unless they silenced it.
+// Watches T3's state and announces the news of every task: a run that completed, the decisions
+// it left to the user, a run that failed, a question or a permission request that waits for
+// them. A thread the user did not start by voice is followed at its first news, unless they
+// silenced it.
 //
 // A completion is announced only once it stayed completed for 5 s: a run can end moments before
 // its continuation starts (T3's own relay waits the same). Each event has a key made of T3's
@@ -38,6 +39,8 @@ export class TaskWatcher {
   private readonly settling = new Map<string, { eventKey: string; cancel: () => void }>();
   /** Announcements being prepared (their summary is being made), by thread id. */
   private readonly preparing = new Map<string, string>();
+  /** Ended runs that left no decision while background work goes on: no news yet, by thread id. */
+  private readonly undecided = new Map<string, string>();
   /** The event of each thread when the companion started: old news, by thread id. */
   private oldNews: Map<string, string | null> | null = null;
   /** Set by stop: the registry is about to close, so nothing more is announced. */
@@ -121,16 +124,18 @@ export class TaskWatcher {
       settling.cancel();
       this.settling.delete(task.threadId);
     }
+    const state = awarenessOf(thread);
     if (
       eventKey === null ||
       eventKey === task.lastEventKey ||
+      (state === "running" && this.undecided.get(task.threadId) === eventKey) ||
       this.settling.has(task.threadId) ||
       this.preparing.get(task.threadId) === eventKey ||
       this.options.queue.isPending(task.threadId, eventKey)
     ) {
       return;
     }
-    if (awarenessOf(thread) === "completed") {
+    if (state === "completed" || state === "running") {
       const cancel = this.options.clock.schedule(SETTLE_MS, () => {
         this.settling.delete(task.threadId);
         this.settled(task.threadId, eventKey);
@@ -155,7 +160,8 @@ export class TaskWatcher {
     this.announcementOf(task, thread, eventKey)
       .then((announcement) => {
         if (this.stopped) return;
-        this.options.queue.announce(announcement);
+        if (announcement === null) this.undecided.set(task.threadId, eventKey);
+        else this.options.queue.announce(announcement);
       })
       .catch((error) => {
         this.options.log(
@@ -167,21 +173,27 @@ export class TaskWatcher {
       });
   }
 
+  /** Null when the run left no decision and its background work goes on. */
   private async announcementOf(
     task: FollowedTask,
     thread: Thread,
     eventKey: string,
-  ): Promise<Announcement> {
+  ): Promise<Announcement | null> {
     const state = awarenessOf(thread);
     // eventKeyOf gave a key, so there is something to announce.
-    if (state === null || state === "running") throw new Error("Nothing to announce.");
+    if (state === null) throw new Error("Nothing to announce.");
     // A failure is told at once, by its cause, without waiting for a summary.
     const summary =
-      state === "completed" ? await this.options.summaries.summaryOf(thread, eventKey) : null;
+      state === "completed" || state === "running"
+        ? await this.options.summaries.summaryOf(thread, eventKey)
+        : null;
+    const decisions = summary?.decisions ?? [];
+    if (state === "running" && decisions.length === 0) return null;
     return {
       threadId: task.threadId,
       eventKey,
-      state,
+      state: state === "running" || decisions.length > 0 ? "waiting_for_input" : state,
+      decisions,
       spokenName: task.spokenName,
       project: this.options.shell()?.projects.get(thread.projectId)?.title ?? null,
       summary: summary?.short ?? null,

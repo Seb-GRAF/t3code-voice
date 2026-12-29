@@ -124,13 +124,14 @@ export class TaskSummaries {
     let summary: TaskSummary | null;
     try {
       const { messages } = await this.options.backend.readThread(thread.id);
-      const { request, output } = lastRunOf(messages, thread.latestRunId);
+      const { request, earlier, output } = lastRunOf(messages, thread.latestRunId);
       if (output === "") return null;
       summary = await withTimeout(
         this.options.clock,
         SUMMARY_TIMEOUT_MS,
         summarizer.summarize({
           request,
+          earlier: earlier.slice(-MAX_OUTPUT_CHARS),
           output: output.slice(-MAX_OUTPUT_CHARS),
         }),
       );
@@ -146,33 +147,42 @@ export class TaskSummaries {
     const followed = this.options.registry
       .followedTasks()
       .some((task) => task.threadId === thread.id);
-    if (followed) this.options.registry.saveSummary(thread.id, eventKey, summary);
+    if (followed) {
+      this.options.registry.saveSummary(thread.id, eventKey, summary, thread.lastUserMessageAt);
+    }
     return summary;
   }
 }
 
 /**
- * What the user asked in the run, and what the agent answered in it. Without a run id (an
- * older T3), the run is everything after the last user message.
+ * What the user asked, and what the agent answered in the run. Without a run id (an older T3),
+ * the run is everything after the last user message. `earlier` is what the agent said since
+ * that message in other runs: the result of a subagent starts one without the user.
  */
 function lastRunOf(
   messages: ThreadMessage[],
   runId: string | null,
-): { request: string | null; output: string } {
-  let run: ThreadMessage[];
-  if (runId !== null && messages.some((message) => message.runId === runId)) {
-    run = messages.filter((message) => message.runId === runId);
-  } else {
-    const lastUser = messages.findLastIndex((message) => message.role === "user");
-    run = messages.slice(Math.max(lastUser, 0));
-  }
-  const request = run.find((message) => message.role === "user")?.text ?? null;
-  const output = run
+): { request: string | null; earlier: string; output: string } {
+  const lastUser = messages.findLastIndex((message) => message.role === "user");
+  const sinceUser = messages.slice(Math.max(lastUser, 0));
+  const run =
+    runId !== null && messages.some((message) => message.runId === runId)
+      ? messages.filter((message) => message.runId === runId)
+      : sinceUser;
+  const request = [...run, ...sinceUser].find((message) => message.role === "user")?.text ?? null;
+  return {
+    request,
+    earlier: saidByAgent(sinceUser.filter((message) => !run.includes(message))),
+    output: saidByAgent(run),
+  };
+}
+
+function saidByAgent(messages: ThreadMessage[]): string {
+  return messages
     .filter((message) => message.role === "assistant")
     .map((message) => message.text)
     .join("\n\n")
     .trim();
-  return { request, output };
 }
 
 /**

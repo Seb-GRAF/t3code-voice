@@ -211,7 +211,7 @@ export async function runServe({
       // While T3 is away, its last known state could be stale: say so instead.
       activity: () => {
         const current = shell();
-        return current === null ? null : activityOf(current, new Date(clock.now()));
+        return current === null ? null : activityOf(current, registry, new Date(clock.now()));
       },
       voiceSessions,
       savePushAddress: async (deviceId, address) => {

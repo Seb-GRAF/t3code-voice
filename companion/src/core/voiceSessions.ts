@@ -193,15 +193,18 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   private async sayFirstWords(session: ActiveSession) {
-    const { tasks, clock } = this.options;
-    const request = await withTimeout(clock, READ_REQUEST_MS, tasks.onlyRequest());
+    const { tasks, registry, clock } = this.options;
+    const request = await withTimeout(clock, READ_REQUEST_MS, tasks.firstRequest());
     const shell = this.options.shell();
-    this.say(session, shell === null ? T3_AWAY : briefing(shell, this.lastEndedAt, request));
+    this.say(
+      session,
+      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request),
+    );
   }
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
   tasksChanged(): void {
-    const tasks = tasksState(this.options.shell(), new Date(this.options.clock.now()));
+    const tasks = this.tasksState();
     for (const session of this.byDevice.values()) {
       if (session.toldTasks === tasks) continue;
       session.toldTasks = tasks;
@@ -241,7 +244,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const voiceRequest = {
       sdpOffer: request.sdpOffer,
       instructions: voiceInstructions(this.projectNames()),
-      tasks: tasksState(this.options.shell(), new Date(this.options.clock.now())),
+      tasks: this.tasksState(),
       tools: VOICE_TOOLS,
     };
     // Events can only arrive once an engine answered, so `session` is set by then.
@@ -312,6 +315,8 @@ export class VoiceSessionManager implements VoiceSessions {
     this.options.announcements.openSession(opened.id, {
       // An announcement counts as activity: the silence starts again after it.
       speak: (text) => {
+        // The decisions it asks came with the summary, not with a change of T3's state.
+        this.tasksChanged();
         engineSession.speak(text);
         this.markActivity(opened);
       },
@@ -685,7 +690,7 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private activity(session: ActiveSession, shell: ShellState, args: unknown): unknown {
     const now = new Date(this.options.clock.now());
-    const { running, finished } = allActivity(shell);
+    const { running, finished } = allActivity(shell, this.options.registry);
     const scope = (args as { scope?: unknown } | null)?.scope;
     switch (scope) {
       case "running":
@@ -702,6 +707,11 @@ export class VoiceSessionManager implements VoiceSessions {
       default:
         return { error: "invalid_arguments" };
     }
+  }
+
+  private tasksState(): string {
+    const { shell, registry, clock } = this.options;
+    return tasksState(shell(), registry, new Date(clock.now()));
   }
 
   private projectNames(): string[] {

@@ -107,6 +107,8 @@ export interface Thread {
   isSubagent: boolean;
   archived: boolean;
   updatedAt: string;
+  /** ISO date of the last message the user wrote, or null. What wakes the agent does not count. */
+  lastUserMessageAt: string | null;
 }
 
 /**

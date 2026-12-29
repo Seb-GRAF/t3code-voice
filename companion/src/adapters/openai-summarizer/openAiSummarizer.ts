@@ -37,8 +37,10 @@ const SPOKEN_RULES = [
 const RUN_INSTRUCTIONS = [
   "You summarize what a coding agent did, for a developer who listens on earphones and cannot see a screen.",
   ...SPOKEN_RULES,
-  '"short": 2 or 3 sentences: what was done, and what the agent asks of the user, if anything.',
+  '"short": 1 or 2 sentences: what was done in the last messages.',
   "The developer just heard the name of the task and that it is over: go on from there, never say either again. When something failed or is not done, say it first.",
+  '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 2 short sentences at most. A question in the earlier messages counts until a later message settles it.',
+  'Leave "decisions" empty when the agent asks nothing. An offer to help with anything else, advice, or a remark on what is missing is not a question. Never make one up, and never repeat one in "short".',
 ].join("\n");
 
 const CONVERSATION_INSTRUCTIONS = [
@@ -51,8 +53,11 @@ const CONVERSATION_INSTRUCTIONS = [
 
 const RUN_SCHEMA = {
   type: "object",
-  properties: { short: { type: "string" } },
-  required: ["short"],
+  properties: {
+    short: { type: "string" },
+    decisions: { type: "array", items: { type: "string" } },
+  },
+  required: ["short", "decisions"],
   additionalProperties: false,
 };
 
@@ -62,6 +67,8 @@ const CONVERSATION_SCHEMA = {
   required: ["summary"],
   additionalProperties: false,
 };
+
+const UNEXPECTED_ANSWER = "OpenAI sent an unexpected answer to the summary.";
 
 const SPEAKERS = { user: "User", assistant: "Agent", system: "Server" } as const;
 
@@ -73,42 +80,49 @@ export class OpenAiSummarizer implements Summarizer {
   }
 
   async summarize(request: SummaryRequest): Promise<TaskSummary> {
-    const short = await this.ask(
+    const earlier =
+      request.earlier === ""
+        ? []
+        : ["Agent's earlier messages, not answered yet:", request.earlier];
+    const answer = await this.ask(
       RUN_INSTRUCTIONS,
       [
         `User's request: ${request.request ?? "unknown"}`,
+        ...earlier,
         "Agent's last messages:",
         request.output,
       ].join("\n\n"),
       "task_summary",
       RUN_SCHEMA,
-      "short",
     );
-    return { short };
+    const short = textIn(answer, "short");
+    if (short === null || !Array.isArray(answer.decisions)) throw new Error(UNEXPECTED_ANSWER);
+    return { short, decisions: answer.decisions };
   }
 
-  summarizeConversation(request: ConversationSummaryRequest): Promise<string> {
+  async summarizeConversation(request: ConversationSummaryRequest): Promise<string> {
     const [first, ...latest] = request.messages.map(
       (message) => `${SPEAKERS[message.role]}: ${message.text}`,
     );
     const gap = request.omitted > 0 ? [`(${request.omitted} messages left out)`] : [];
-    return this.ask(
+    const answer = await this.ask(
       CONVERSATION_INSTRUCTIONS,
       [`Status: ${request.status}`, "Conversation:", first ?? "", ...gap, ...latest].join("\n\n"),
       "conversation_summary",
       CONVERSATION_SCHEMA,
-      "summary",
     );
+    const summary = textIn(answer, "summary");
+    if (summary === null) throw new Error(UNEXPECTED_ANSWER);
+    return summary;
   }
 
-  /** The non-empty text the model wrote in `field` of its JSON answer. */
+  /** The JSON the model answered. */
   private async ask(
     instructions: string,
     input: string,
     name: string,
     schema: WireJson,
-    field: string,
-  ): Promise<string> {
+  ): Promise<WireJson> {
     const answer = await this.options.transport.createResponse({
       model: this.options.model,
       instructions,
@@ -124,9 +138,13 @@ export class OpenAiSummarizer implements Summarizer {
         typeof code === "string" && /^[a-z0-9_.-]{1,64}$/i.test(code) ? ` ${code}` : "";
       throw new Error(`OpenAI refused the summary (${answer.status}${detail}).`);
     }
-    const text = fieldOf(outputText(answer.body), field);
-    if (text === null) throw new Error("OpenAI sent an unexpected answer to the summary.");
-    return text;
+    const text = outputText(answer.body);
+    if (text === null) throw new Error(UNEXPECTED_ANSWER);
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(UNEXPECTED_ANSWER);
+    }
   }
 }
 
@@ -139,15 +157,8 @@ function outputText(body: WireJson): string | null {
   return typeof text === "string" ? text : null;
 }
 
-/** The trimmed, non-empty string in `field` of the JSON `text`, or null. */
-function fieldOf(text: string | null, field: string): string | null {
-  if (text === null) return null;
-  let data: WireJson;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const value = data?.[field];
+/** The trimmed, non-empty string in `field` of the model's JSON, or null. */
+function textIn(answer: WireJson, field: string): string | null {
+  const value = answer?.[field];
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }

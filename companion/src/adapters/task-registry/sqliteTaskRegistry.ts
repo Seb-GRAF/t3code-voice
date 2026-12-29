@@ -48,6 +48,8 @@ const MIGRATIONS = [
   `ALTER TABLE usage_records ADD COLUMN billing TEXT NOT NULL DEFAULT 'usd'
      CHECK (billing IN ('usd', 'plan_quota'))`,
   "CREATE TABLE silenced_threads (thread_id TEXT PRIMARY KEY)",
+  `ALTER TABLE task_summaries ADD COLUMN decisions TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE task_summaries ADD COLUMN last_user_message_at TEXT`,
 ];
 
 interface Row {
@@ -151,21 +153,38 @@ export class SqliteTaskRegistry implements TaskRegistry {
       .run(state, eventKey, threadId);
   }
 
-  saveSummary(threadId: string, eventKey: string, summary: TaskSummary): void {
+  saveSummary(
+    threadId: string,
+    eventKey: string,
+    summary: TaskSummary,
+    lastUserMessageAt: string | null,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO task_summaries (thread_id, event_key, short) VALUES (?, ?, ?)
+        `INSERT INTO task_summaries (thread_id, event_key, short, decisions, last_user_message_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, event_key) DO UPDATE
-         SET short = excluded.short`,
+         SET short = excluded.short, decisions = excluded.decisions,
+           last_user_message_at = excluded.last_user_message_at`,
       )
-      .run(threadId, eventKey, summary.short);
+      .run(threadId, eventKey, summary.short, JSON.stringify(summary.decisions), lastUserMessageAt);
   }
 
   summaryOf(threadId: string, eventKey: string): TaskSummary | null {
     const row = this.db
-      .prepare("SELECT short FROM task_summaries WHERE thread_id = ? AND event_key = ?")
-      .get(threadId, eventKey) as { short: string } | undefined;
-    return row === undefined ? null : { short: row.short };
+      .prepare("SELECT short, decisions FROM task_summaries WHERE thread_id = ? AND event_key = ?")
+      .get(threadId, eventKey) as { short: string; decisions: string } | undefined;
+    return row === undefined ? null : { short: row.short, decisions: JSON.parse(row.decisions) };
+  }
+
+  decisionsSince(threadId: string, lastUserMessageAt: string | null): string[] {
+    const row = this.db
+      .prepare(
+        `SELECT decisions FROM task_summaries WHERE thread_id = ? AND last_user_message_at IS ?
+         ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(threadId, lastUserMessageAt) as { decisions: string } | undefined;
+    return row === undefined ? [] : JSON.parse(row.decisions);
   }
 
   saveUsage(record: UsageRecord): void {

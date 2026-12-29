@@ -87,6 +87,8 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     isSubagent: wire.lineage?.relationshipToParent === "subagent",
     archived: location === "archive" || wire.archivedAt != null,
     updatedAt: String(wire.updatedAt ?? ""),
+    // Older servers only have the date that the agent's wake-ups move too.
+    lastUserMessageAt: wire.latestUserAuthoredMessageAt ?? wire.latestUserMessageAt ?? null,
   };
 }
 
@@ -349,7 +351,8 @@ export function toThreadMessages(projection: WireJson): ThreadMessage[] {
     )
     .map((message) => ({
       id: message.id,
-      role: message.role,
+      // T3 writes what wakes the agent, like the result of a subagent, as a user message.
+      role: message.role === "user" && message.createdBy === "agent" ? "system" : message.role,
       text: message.text,
       runId: typeof message.runId === "string" ? message.runId : null,
       createdAt: String(message.createdAt ?? ""),

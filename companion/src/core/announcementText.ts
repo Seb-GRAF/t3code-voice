@@ -14,6 +14,8 @@ export interface Announcement {
   project: string | null;
   /** The short summary of a completed run, or null when there is none. */
   summary: string | null;
+  /** What the agent of a completed run left to the user: `state` is then waiting_for_input. */
+  decisions: string[];
   /** Why a failed run failed, as T3 reports it. */
   error: ThreadError | null;
   /** What the agent asks, or null when nothing waits or T3 only shows it on screen. */
@@ -45,8 +47,28 @@ export function spokenAnnouncement(
     case "failed":
       return `${task} a échoué : ${failureOf(announcement.error, timeZone, now)}`;
     default:
-      return waitingSentence(task, announcement.state, announcement.request);
+      return announcement.decisions.length > 0
+        ? decisionsSentence(task, announcement.decisions, announcement.summary)
+        : waitingSentence(task, announcement.state, announcement.request);
   }
+}
+
+/**
+ * That `task` leaves decisions to the user, what was done, and the first question. The voice
+ * model has them all in the state of the tasks, and asks the next ones in turn.
+ */
+export function decisionsSentence(
+  task: string,
+  decisions: string[],
+  summary: string | null,
+): string {
+  const [first] = decisions;
+  const many = decisions.length > 1;
+  return [
+    `${task} te laisse ${many ? `${decisions.length} décisions` : "une décision"}.`,
+    ...(summary === null ? [] : [summary]),
+    many ? `La première : ${first}` : first,
+  ].join(" ");
 }
 
 /** That `task` waits for the user, and what it asks. */

@@ -186,6 +186,7 @@ describe("stopping after a silence", () => {
       spokenName: "tâche t1",
       project: "Joombo",
       summary: null,
+      decisions: [],
       error: null,
       request: null,
     });
@@ -323,6 +324,7 @@ describe("mute", () => {
       spokenName: "tâche t1",
       project: "Joombo",
       summary: null,
+      decisions: [],
       error: null,
       request: null,
     });

@@ -25,6 +25,7 @@ import type {
   ThreadPage,
 } from "../ports/t3Backend.ts";
 import type { FollowedTask, TaskRegistry } from "../ports/taskRegistry.ts";
+import { allActivity, openDecisions } from "./activity.ts";
 import { awarenessOf, eventKeyOf, readingStatusOf } from "./awareness.ts";
 import { type FolderClaim, FolderClaims } from "./folderClaims.ts";
 import { errorKind } from "./secrets.ts";
@@ -61,6 +62,11 @@ export type ToolOutcome =
     }
   /** Nothing was done: the action needs the user's "oui" first (see confirmations.ts). */
   | { confirm: { readBack: ToolResult; run: () => Promise<ToolOutcome> } };
+
+/** What the agent of a task asks, or the tool's answer when there is no request to read. */
+type WaitingRequest =
+  | { kind: "found"; name: string; threadId: string; requestId: string; request: AgentRequest }
+  | { kind: "other"; result: ToolResult };
 
 const RUNTIME_MODES = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -447,9 +453,18 @@ export class VoiceTasks {
     return { task: waiting.name, ...spokenRequest(waiting.request) };
   }
 
-  /** What the only task that waits asks, for the first words. Null when T3 only shows it on screen. */
-  async onlyRequest(): Promise<AgentRequest | null> {
-    const waiting = await this.waitingRequest("read_request", null);
+  /**
+   * What the first task that waits asks, for the first words. Null when T3 only shows it on
+   * screen, or when the task waits for decisions.
+   */
+  async firstRequest(): Promise<AgentRequest | null> {
+    const shell = this.options.shell();
+    if (shell === null) return null;
+    const { running } = allActivity(shell, this.options.registry);
+    const first = running.find((item) => item.state !== "running");
+    const thread = first && shell.threads.get(first.threadId);
+    if (thread === undefined) return null;
+    const waiting = await this.requestOf("read_request", thread, thread.title);
     return waiting.kind === "found" ? waiting.request : null;
   }
 
@@ -525,21 +540,27 @@ export class VoiceTasks {
   }
 
   /** The request of the task the user named, or of the only task that waits when they named none. */
-  private async waitingRequest(
-    tool: string,
-    args: unknown,
-  ): Promise<
-    | { kind: "found"; name: string; threadId: string; requestId: string; request: AgentRequest }
-    | { kind: "other"; result: ToolResult }
-  > {
+  private async waitingRequest(tool: string, args: unknown): Promise<WaitingRequest> {
+    const { registry } = this.options;
     const shell = this.options.shell();
     if (shell === null) return { kind: "other", result: { error: "t3_unavailable" } };
     const reference = nonEmptyText((args as Record<string, unknown> | null)?.task);
-    const match = reference === null ? onlyWaiting(shell) : this.findTask(shell, reference);
+    const match =
+      reference === null ? onlyWaiting(shell, registry) : this.findTask(shell, reference);
     if (match.kind !== "found") return match;
-    const { thread, name } = match;
+    return this.requestOf(tool, match.thread, match.name);
+  }
+
+  private async requestOf(tool: string, thread: Thread, name: string): Promise<WaitingRequest> {
     const pending = thread.pendingRequest;
-    if (pending === null) return { kind: "other", result: { status: "nothing_waits", task: name } };
+    if (pending === null) {
+      const decisions = openDecisions(this.options.registry, thread);
+      const result =
+        decisions.length === 0
+          ? { status: "nothing_waits", task: name }
+          : { status: "decisions_wait", task: name, decisions };
+      return { kind: "other", result };
+    }
     let request: AgentRequest | null;
     try {
       request = await this.options.backend.readRequest(thread.id, pending.id);
@@ -722,8 +743,13 @@ export class VoiceTasks {
 
 function onlyWaiting(
   shell: ShellState,
+  registry: TaskRegistry,
 ): { kind: "found"; thread: Thread; name: string } | { kind: "other"; result: ToolResult } {
-  const waiting = shell.topLevelThreads().filter((thread) => thread.pendingRequest !== null);
+  const waiting = shell
+    .topLevelThreads()
+    .filter(
+      (thread) => thread.pendingRequest !== null || openDecisions(registry, thread).length > 0,
+    );
   const [only] = waiting;
   if (only === undefined) return { kind: "other", result: { status: "nothing_waits" } };
   if (waiting.length === 1) return { kind: "found", thread: only, name: only.title };

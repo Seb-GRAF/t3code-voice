@@ -105,7 +105,8 @@ export const VOICE_TOOLS: VoiceTool[] = [
       "Send a follow-up message to a task, in the same thread, so the agent keeps " +
       "its context. mode queue (default): after the agent's current turn. mode steer: now, " +
       'into its current turn; only when the user says "tout de suite" or "maintenant". ' +
-      "Read back the task and the message. To answer a question the agent asked, use answer_request.",
+      "Read back the task and the message. To answer a question the agent asked, use answer_request, " +
+      "except for decisions_wait: one message then holds each question and its answer.",
     parameters: {
       type: "object",
       properties: {
@@ -150,7 +151,9 @@ export const VOICE_TOOLS: VoiceTool[] = [
     name: "read_request",
     description:
       "What the agent of a task asks the user now: its questions with their options, or the " +
-      "permission it needs. status nothing_waits: no task waits for the user. error " +
+      "permission it needs. status decisions_wait: its run is over and it left the user the " +
+      "decisions listed; send_message takes all the answers, in one message. status " +
+      "nothing_waits: no task waits for the user. error " +
       "answer_in_t3: a secret or a sign-in, which the user can only give in T3.",
     parameters: {
       type: "object",
@@ -307,6 +310,7 @@ export function voiceInstructions(projectNames: string[]): string {
     "Après start_task ou send_message, relis toujours ce qui a été fait : pour un lancement, l'agent, le modèle, l'effort, le projet, la demande et le nom de la tâche ; pour un message, la tâche et le message.",
     'Si l\'utilisateur dit "non, arrête" ou "annule" juste après cette relecture, appelle cancel_last_action.',
     "Quand une tâche pose une question, lis la question et ses options. Quand l'utilisateur y répond, appelle answer_request avec les libellés exacts des options, puis dis ce qui a été répondu. S'il hésite, n'envoie rien. Pour une autorisation, utilise decide_permission.",
+    "Quand l'utilisateur a répondu aux décisions qu'une tâche lui laisse, appelle tout de suite send_message, une seule fois, avec chaque question et sa réponse. Ne redemande pas son accord : il peut encore annuler.",
     "Le compagnon te donne des textes à dire à voix haute, comme les premiers mots de l'appel et les nouvelles des tâches. Dis-les mot pour mot, sans rien reformuler, ajouter ni enlever : leur ton familier est voulu. Si l'utilisateur veut en savoir plus sur une tâche, appelle summarize_thread.",
     "Pour dire où en est une tâche ou de quoi elle parle, appelle summarize_thread ; pour relire ce qu'ont dit l'agent ou l'utilisateur, appelle get_recent_messages. Ne lis jamais à voix haute du code, un log ou un chemin de fichier complet : dis en quelques mots ce qu'ils font, et donne seulement le nom court d'un fichier.",
     "Quand too_long ou cut vaut true, ou quand la réponse serait longue, résume et propose d'ouvrir T3 pour le détail.",

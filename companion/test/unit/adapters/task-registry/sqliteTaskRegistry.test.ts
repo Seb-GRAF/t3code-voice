@@ -90,16 +90,30 @@ describe("SQLite task registry", () => {
     const first = SqliteTaskRegistry.open(path);
     first.follow(followedTask("t1"));
     assert.equal(first.summaryOf("t1", "completed:run-1"), null);
-    first.saveSummary("t1", "completed:run-1", { short: "Court 1." });
-    first.saveSummary("t1", "completed:run-2", { short: "Court 2." });
+    const one = { short: "Court 1.", decisions: [] };
+    const two = { short: "Court 2.", decisions: ["On merge ?"] };
+    first.saveSummary("t1", "completed:run-1", one, "2026-10-26T10:00:00.000Z");
+    first.saveSummary("t1", "completed:run-2", two, "2026-10-26T10:00:00.000Z");
     first.close();
 
     const second = SqliteTaskRegistry.open(path);
-    assert.deepEqual(second.summaryOf("t1", "completed:run-1"), { short: "Court 1." });
-    assert.deepEqual(second.summaryOf("t1", "completed:run-2"), { short: "Court 2." });
+    assert.deepEqual(second.summaryOf("t1", "completed:run-1"), one);
+    assert.deepEqual(second.summaryOf("t1", "completed:run-2"), two);
     second.unfollow("t1");
     assert.equal(second.summaryOf("t1", "completed:run-2"), null);
     second.close();
+  });
+
+  test("the open decisions are those of the last summary since the user's last message", async () => {
+    const registry = SqliteTaskRegistry.open(join(await privateDir(), "tasks.sqlite"));
+    const asked = { short: "Court.", decisions: ["On merge ?"] };
+    registry.saveSummary("t1", "completed:run-1", asked, null);
+    assert.deepEqual(registry.decisionsSince("t1", null), ["On merge ?"]);
+    assert.deepEqual(registry.decisionsSince("t1", "2026-10-26T10:00:00.000Z"), []);
+
+    registry.saveSummary("t1", "completed:run-2", { short: "Court.", decisions: [] }, null);
+    assert.deepEqual(registry.decisionsSince("t1", null), []);
+    registry.close();
   });
 
   test("a database written before the long summary was dropped keeps its short summaries", async () => {
@@ -123,9 +137,13 @@ describe("SQLite task registry", () => {
 
     const registry = SqliteTaskRegistry.open(path);
     registry.follow(followedTask("t1"));
-    assert.deepEqual(registry.summaryOf("t1", "completed:run-1"), { short: "Court." });
-    registry.saveSummary("t1", "completed:run-2", { short: "Court 2." });
-    assert.deepEqual(registry.summaryOf("t1", "completed:run-2"), { short: "Court 2." });
+    assert.deepEqual(registry.summaryOf("t1", "completed:run-1"), {
+      short: "Court.",
+      decisions: [],
+    });
+    const next = { short: "Court 2.", decisions: ["On merge ?"] };
+    registry.saveSummary("t1", "completed:run-2", next, null);
+    assert.deepEqual(registry.summaryOf("t1", "completed:run-2"), next);
     registry.close();
   });
 
@@ -201,6 +219,8 @@ describe("SQLite task registry", () => {
     // As the registry of #39 left it: four migrations, no "billing" column.
     const db = new DatabaseSync(path);
     db.exec(`DROP TABLE silenced_threads;
+      ALTER TABLE task_summaries DROP COLUMN decisions;
+      ALTER TABLE task_summaries DROP COLUMN last_user_message_at;
       ALTER TABLE usage_records DROP COLUMN billing;
       INSERT INTO usage_records (session_id, engine, day, started_at, minutes, estimated_cost_usd)
       VALUES ('s0', 'gpt-live-1', '2026-10-25', '2026-10-25T10:00:00.000Z', 2, 0.1);
@@ -221,6 +241,8 @@ describe("SQLite task registry", () => {
     const db = new DatabaseSync(path);
     db.exec(`DROP TABLE silenced_threads;
       DROP TABLE usage_records;
+      ALTER TABLE task_summaries DROP COLUMN decisions;
+      ALTER TABLE task_summaries DROP COLUMN last_user_message_at;
       ALTER TABLE task_summaries ADD COLUMN long TEXT NOT NULL DEFAULT '';
       PRAGMA user_version = 2;`);
     db.close();

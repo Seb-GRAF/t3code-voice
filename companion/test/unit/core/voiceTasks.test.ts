@@ -1013,6 +1013,18 @@ describe("the agents' questions and permission requests", () => {
     });
   });
 
+  test("read_request gives the decisions a finished run left, and answer_request does not take them", async () => {
+    const done = thread("t1", { projectId: "p1", title: "Footer", status: "completed" });
+    const { backend, registry, call } = await setup({ threads: [done] });
+    const summary = { short: "Footer refait.", decisions: ["On merge ?"] };
+    registry.saveSummary("t1", "completed:run-1", summary, done.lastUserMessageAt);
+    const waits = { status: "decisions_wait", task: "Footer", decisions: ["On merge ?"] };
+
+    assert.deepEqual(await call("read_request"), waits);
+    assert.deepEqual(await call("answer_request", { answers: [["oui"]] }), waits);
+    assert.deepEqual(backend.commands, []);
+  });
+
   test("read_request lists the tasks when several wait", async () => {
     const other = { ...asking, id: "t2", title: "Nom du module" };
     const { call } = await setup({ threads: [asking, other] });
