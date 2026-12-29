@@ -126,7 +126,7 @@ function setup({
   };
 }
 
-const FINISHED = "«tests Reviews» sur Joombo est terminée : Résumé de : J'ai corrigé les tests.";
+const FINISHED = "«tests Reviews» sur Joombo, c'est plié : Résumé de : J'ai corrigé les tests.";
 
 describe("a followed task that completes", () => {
   test("is announced with its summary once it stayed completed for 5 seconds", async () => {
@@ -184,7 +184,7 @@ describe("a followed task that completes", () => {
     await wait(5_000);
 
     assert.deepEqual(session.spoken, [
-      "«tests Reviews» sur Joombo est terminée : Résumé de : Tout est fait.",
+      "«tests Reviews» sur Joombo, c'est plié : Résumé de : Tout est fait.",
     ]);
   });
 
@@ -219,7 +219,7 @@ describe("a followed task that completes", () => {
     update("t1", { status: "completed" });
     await wait(5_000);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo est terminée."]);
+    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo, c'est plié."]);
   });
 
   test("a summary that takes more than 30 seconds is given up", async () => {
@@ -233,7 +233,7 @@ describe("a followed task that completes", () => {
     assert.deepEqual(session.spoken, []);
     await wait(1);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo est terminée."]);
+    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo, c'est plié."]);
   });
 
   test("a thread T3 cannot read is announced without a summary", async () => {
@@ -244,7 +244,7 @@ describe("a followed task that completes", () => {
     update("t1", { status: "completed" });
     await wait(5_000);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo est terminée."]);
+    assert.deepEqual(session.spoken, ["«tests Reviews» sur Joombo, c'est plié."]);
   });
 });
 
@@ -382,7 +382,7 @@ describe("a followed task that fails or needs the user", () => {
     await wait(3_000);
 
     assert.deepEqual(session.spoken, [
-      "«tests Reviews» sur Joombo attend ta réponse.",
+      "«tests Reviews» sur Joombo coince et compte sur toi.",
       "«tests Reviews» sur Joombo demande une autorisation.",
     ]);
   });
@@ -396,7 +396,7 @@ describe("a followed task that fails or needs the user", () => {
     await wait(5_000);
 
     assert.deepEqual(session.spoken, [
-      "«Page offre totem» sur Joombo est terminée : Résumé de : J'ai corrigé les tests.",
+      "«Page offre totem» sur Joombo, c'est plié : Résumé de : J'ai corrigé les tests.",
     ]);
     assert.equal(registry.followedTasks()[0]?.spokenName, "Page offre totem");
   });
@@ -457,7 +457,7 @@ describe("a followed task that fails or needs the user", () => {
     await wait(3_000);
 
     assert.deepEqual(session.spoken, [
-      "«tests Reviews» sur Joombo attend ta réponse. Quelle base ? Au choix : Postgres ou SQLite.",
+      "«tests Reviews» sur Joombo coince et compte sur toi. Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 
@@ -747,7 +747,7 @@ describe("speaking at the next gap", () => {
     await wait(2_000);
 
     assert.deepEqual(session.spoken, [
-      "«page offre» sur Joombo a échoué : erreur inconnue. «tests Reviews» sur Joombo attend ta réponse.",
+      "«page offre» sur Joombo a échoué : erreur inconnue. «tests Reviews» sur Joombo coince et compte sur toi.",
     ]);
   });
 

@@ -1,5 +1,6 @@
 // What an announcement says, in French, for the voice model to tell the user.
 
+import type { ActivityItem } from "../ports/apiServer.ts";
 import type { PushNotification } from "../ports/pushSender.ts";
 import type { AgentRequest, ThreadError } from "../ports/t3Backend.ts";
 
@@ -39,15 +40,24 @@ export function spokenAnnouncement(
   switch (announcement.state) {
     case "completed":
       return announcement.summary === null
-        ? `${task} est terminée.`
-        : `${task} est terminée : ${announcement.summary}`;
+        ? `${task}, c'est plié.`
+        : `${task}, c'est plié : ${announcement.summary}`;
     case "failed":
       return `${task} a échoué : ${failureOf(announcement.error, timeZone, now)}`;
-    case "waiting_for_input":
-      return `${task} attend ta réponse.${spokenRequest(announcement.request)}`;
-    case "waiting_for_approval":
-      return `${task} demande une autorisation.${spokenRequest(announcement.request)}`;
+    default:
+      return waitingSentence(task, announcement.state, announcement.request);
   }
+}
+
+/** That `task` waits for the user, and what it asks. */
+export function waitingSentence(
+  task: string,
+  state: ActivityItem["state"],
+  request: AgentRequest | null,
+): string {
+  const waits =
+    state === "waiting_for_input" ? "coince et compte sur toi." : "demande une autorisation.";
+  return `${task} ${waits}${spokenRequest(request)}`;
 }
 
 function spokenRequest(request: AgentRequest | null): string {

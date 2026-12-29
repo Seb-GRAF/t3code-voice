@@ -234,7 +234,7 @@ describe("during a Codex voice session", () => {
       {
         threadId: THREAD,
         role: "developer",
-        text: "Dis maintenant à voix haute : Deux tâches tournent.",
+        text: "Dis maintenant à voix haute, mot pour mot : Deux tâches tournent.",
       },
     ]);
   });
@@ -250,7 +250,11 @@ describe("during a Codex voice session", () => {
     });
     rpc.notifyClient("turn/completed", { threadId: THREAD, turn: { id: "turn_1" } });
     assert.deepEqual(rpc.sent("thread/realtime/appendText"), [
-      { threadId: THREAD, role: "developer", text: `Dis maintenant à voix haute : ${long.trim()}` },
+      {
+        threadId: THREAD,
+        role: "developer",
+        text: `Dis maintenant à voix haute, mot pour mot : ${long.trim()}`,
+      },
     ]);
   });
 
@@ -281,7 +285,7 @@ describe("during a Codex voice session", () => {
       {
         threadId: THREAD,
         role: "developer",
-        text: "Dis maintenant à voix haute : La tâche est finie.",
+        text: "Dis maintenant à voix haute, mot pour mot : La tâche est finie.",
       },
     ]);
   });

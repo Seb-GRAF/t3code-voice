@@ -156,7 +156,7 @@ class CodexLiveSession implements VoiceSession {
    * stays silent on 3 in 5, or hands the same request over again.
    */
   speak(text: string): void {
-    this.instruct(`Dis maintenant à voix haute : ${text}`);
+    this.instruct(`Dis maintenant à voix haute, mot pour mot : ${text}`);
   }
 
   updateTasks(tasks: string): void {

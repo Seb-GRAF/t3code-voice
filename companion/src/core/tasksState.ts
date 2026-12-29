@@ -3,6 +3,7 @@
 
 import type { ActivityItem } from "../ports/apiServer.ts";
 import { allActivity, finishedSince24Hours } from "./activity.ts";
+import { waitingSentence } from "./announcementText.ts";
 import type { ShellState } from "./shellState.ts";
 
 const STATES: Record<ActivityItem["state"], string> = {
@@ -36,13 +37,35 @@ export function briefing(shell: ShellState, since: string | null): string {
   const working = running.length - waiting.length;
   const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
   const sentences = ["Salut !"];
-  if (news.length > 0) {
-    const told = news.map((item) => `${nameOf(item)} ${STATES[item.state]}`);
-    sentences.push(`Depuis ton dernier appel : ${told.join(", ")}.`);
+  if (news.length > 0) sentences.push(`Bon, depuis ton dernier appel, ${newsOf(news)}.`);
+  sentences.push(workOf(working, news.length === 0 && waiting.length === 0));
+  const [first] = waiting;
+  if (waiting.length === 1 && first !== undefined) {
+    sentences.push(waitingSentence(nameOf(first), first.state, null));
+  } else if (waiting.length > 1) {
+    sentences.push(`Et ça coince à ${waiting.length} endroits, on t'attend : ${namesOf(waiting)}.`);
   }
-  if (waiting.length > 0) sentences.push(`Attend ta réponse : ${waiting.map(nameOf).join(", ")}.`);
-  sentences.push(working === 0 ? "Rien ne tourne." : `En cours : ${working}.`);
   return sentences.join(" ");
+}
+
+function newsOf(news: ActivityItem[]): string {
+  const completed = news.filter((item) => item.state === "completed");
+  const failed = news.filter((item) => item.state === "failed");
+  return [
+    ...(completed.length === 0 ? [] : [`${namesOf(completed)}, c'est plié`]),
+    ...(failed.length === 0
+      ? []
+      : [`${namesOf(failed)} ${failed.length === 1 ? "a" : "ont"} échoué`]),
+  ].join(". ");
+}
+
+function workOf(working: number, nothingElse: boolean): string {
+  if (working === 0) return nothingElse ? "Calme plat : rien ne tourne." : "Rien ne tourne.";
+  return working === 1 ? "Une tâche tourne encore." : `${working} tâches tournent encore.`;
+}
+
+function namesOf(items: ActivityItem[]): string {
+  return new Intl.ListFormat("fr").format(items.map(nameOf));
 }
 
 function nameOf(item: ActivityItem): string {

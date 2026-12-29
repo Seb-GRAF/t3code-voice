@@ -146,31 +146,58 @@ describe("the state of the tasks", () => {
   const joombo = [project("p1", "Joombo")];
   const running = thread("t1", { projectId: "p1", title: "Tests", status: "running" });
 
-  test("the first words tell what finished since the last call, what waits and what runs", async () => {
-    const shell = shellWith(joombo, [running]);
-    const { engine, clock, sessions } = setup({ shell, start: Date.parse("2026-10-26T10:00:00Z") });
-    const first = await openOne(sessions);
-    sessions.handleEvent("d1", first.sessionId, "connected");
-    assert.deepEqual(engine.last.spoken, ["Salut ! En cours : 1."]);
-    await sessions.close("d1", first.sessionId);
+  const asks = (id: string, title: string, kind: string) =>
+    thread(id, {
+      projectId: "p1",
+      title,
+      status: "running",
+      pendingRequest: { id: `request of ${id}`, kind, userOnly: false },
+    });
+  const firstWords = async ({ engine, sessions }: ReturnType<typeof setup>) => {
+    const { sessionId } = await openOne(sessions);
+    sessions.handleEvent("d1", sessionId, "connected");
+    await settle();
+    return engine.last.spoken;
+  };
 
-    clock.advance(60_000);
-    const updatedAt = new Date(clock.now()).toISOString();
-    const pendingRequest = { id: "r1", kind: "user_input", userOnly: false };
+  test("the first words say how much runs, or that all is calm", async () => {
+    assert.deepEqual(await firstWords(setup({ shell: shellWith(joombo, [running]) })), [
+      "Salut ! Une tâche tourne encore.",
+    ]);
+    assert.deepEqual(await firstWords(setup({ shell: shellWith(joombo) })), [
+      "Salut ! Calme plat : rien ne tourne.",
+    ]);
+  });
+
+  test("the first words tell the news since the last call", async () => {
+    const shell = shellWith(joombo, [running]);
+    const run = setup({ shell, start: Date.parse("2026-10-26T10:00:00Z") });
+    const { sessionId } = await openOne(run.sessions);
+    await run.sessions.close("d1", sessionId);
+    run.clock.advance(60_000);
+    const updatedAt = new Date(run.clock.now()).toISOString();
     shell.apply({
       type: "snapshot",
       sequence: 2,
       projects: joombo,
       threads: [
         { ...running, status: "completed", updatedAt },
-        thread("t2", { projectId: "p1", title: "Base", status: "running", pendingRequest }),
+        thread("t3", { projectId: "p1", title: "CI", status: "failed", updatedAt }),
+        asks("t2", "Base", "user_input"),
       ],
     });
-    const second = await openOne(sessions);
-    sessions.handleEvent("d1", second.sessionId, "connected");
+    assert.deepEqual(await firstWords(run), [
+      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo coince et compte sur toi.",
+    ]);
+  });
 
-    assert.deepEqual(engine.last.spoken, [
-      "Salut ! Depuis ton dernier appel : «Tests» sur Joombo terminée. Attend ta réponse : «Base» sur Joombo. Rien ne tourne.",
+  test("with several tasks waiting, the first words only name them", async () => {
+    const run = setup({
+      shell: shellWith(joombo, [asks("t2", "Base", "user_input"), asks("t3", "Tag", "command")]),
+    });
+
+    assert.deepEqual(await firstWords(run), [
+      "Salut ! Rien ne tourne. Et ça coince à 2 endroits, on t'attend : «Base» sur Joombo et «Tag» sur Joombo.",
     ]);
   });
 

@@ -75,11 +75,17 @@ Routes:
   be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
-  its first words: what finished since the last call, what waits, how much runs), and
+  its first words: what finished since the last call, how much runs, what waits), and
   `{"type": "mute"}` or `{"type": "unmute"}` for the microphone. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
+
+The companion writes what is said when a call opens and for each piece of news, in the tone
+of a senior colleague ("«Checkout» sur Joombo, c'est plié : les tests passent, il ne manque
+que ta review."). The voice model says these texts nearly word for word, while a personality
+in its instructions has almost no effect. Failures, questions and permission requests stay
+plain.
 
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
 time it changes, so it answers "qu'est-ce qui tourne ?" without a tool call.
