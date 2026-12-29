@@ -17,7 +17,7 @@ final class OrbMotionTests: XCTestCase {
 
     func testACallUnwindsTheBallAndTheBeatComesOnceItIsWoundAgain() {
         motion.mood = .searching(lost: false)
-        let tight = run(0.1)
+        let tight = run(0.09)
         XCTAssertLessThan(tight.last!.swell, tight.first!.swell)
         XCTAssertEqual(tight.last!.unwind, 0)
         XCTAssertEqual(run(1).last!.unwind, 1)

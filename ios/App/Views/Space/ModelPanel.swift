@@ -11,7 +11,8 @@ struct ModelPanel: View {
     let onChoose: (ModelChoice) -> Void
     @State private var agentId: String?
     @State private var showsOlder = false
-    @State private var scroll = ScrollPosition(idType: String.self)
+    /// The older model that was chosen before the others came: it stays where it was, above them.
+    @State private var kept: String?
 
     var body: some View {
         let agent = catalog.agents.first { $0.id == agentId ?? choice?.instanceId } ?? catalog.agents.first
@@ -38,28 +39,30 @@ struct ModelPanel: View {
             if let agent {
                 let chosen = choice?.instanceId == agent.id ? choice?.model : nil
                 let older = agent.models.filter(\.older)
+                let first = showsOlder ? kept : chosen
+                let rest = showsOlder ? older.filter { $0.id != first } : []
                 AtMost(height: listHeight) {
                     ScrollView {
                         VStack(spacing: 0) {
-                            ForEach(agent.models.filter { !$0.older } + older.filter { showsOlder || $0.id == chosen }) { model in
+                            ForEach(agent.models.filter { !$0.older } + older.filter { $0.id == first } + rest) { model in
                                 ModelRow(text: model.name, isChosen: model.id == chosen) {
                                     onChoose(catalog.choice(model, of: agent, keepingEffortOf: choice))
                                 }
                                 .transition(.opacity)
                             }
                         }
-                        .scrollTargetLayout()
                     }
-                    .scrollPosition($scroll)
                     .scrollBounceBehavior(.basedOnSize)
+                }
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, showsOlder ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                    }
                 }
                 .id(agent.id)
                 if older.contains(where: { $0.id != chosen }) {
-                    OlderButton(isOpen: showsOlder) {
-                        showsOlder.toggle()
-                        // The chosen model stays in sight.
-                        if let chosen { scroll.scrollTo(id: chosen, anchor: .center) }
-                    }
+                    OlderButton(isOpen: showsOlder) { (showsOlder, kept) = (!showsOlder, chosen) }
                 }
             }
             if let choice, let model = catalog.model(of: choice), choice.instanceId == agent?.id, model.efforts.count > 1 {

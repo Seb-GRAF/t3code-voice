@@ -156,10 +156,15 @@ struct SpaceLayout: Equatable {
     /// From the bottom of the screen to the bar.
     var barBottom: CGFloat { keyboard ? bottom + 10 : max(bottom - 8, 14) }
 
+    func barTop(_ height: CGFloat) -> CGFloat { size.height - barBottom - height }
+
     func orb(dock: CGFloat, inCall: Bool) -> CGRect {
         let full = min(size.width * 0.64, size.height * 0.29)
-        let home = keyboard ? full * 0.56 : full
-        let homeY = keyboard ? top + 44 + home / 2 : size.height * (inCall ? 0.29 : 0.31)
+        // How far the keyboard is up, also while a finger pulls it down.
+        let typing = min(1, max(0, (bottom - 40) / 240))
+        let home = full * (1 - 0.44 * typing)
+        let restY = size.height * (inCall ? 0.29 : 0.31)
+        let homeY = restY + (top + 44 + home / 2 - restY) * typing
         let diameter = home + (50 - home) * dock
         let x = size.width / 2 + (size.width / 2 - Self.edge - Self.bar / 2) * dock
         let y = homeY + (size.height - barBottom - Self.bar / 2 - homeY) * dock

@@ -9,6 +9,7 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
     let orb: CGRect
     /// The finger is on the orb to talk: a thumb that drifts must not close the microphone.
     let isHeld: Bool
+    let writing: Bool
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -66,6 +67,8 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, let drag, !drag.isHeld else { return false }
             let point = pan.location(in: view), velocity = pan.velocity(in: view), moved = pan.translation(in: view)
             let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
+            // Down closes the keyboard first.
+            if drag.writing, velocity.y > abs(velocity.x) { return false }
             move = drag.space.move(from: start, velocity: velocity, orb: drag.orb)
             guard move != nil else { return false }
             if move == .back, scrollsSideways(view.hitTest(start, with: nil)) { return false }

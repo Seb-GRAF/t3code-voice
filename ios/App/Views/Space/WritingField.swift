@@ -19,7 +19,7 @@ struct WritingField: View {
                 .focused($writing)
                 .foregroundStyle(Color.ink)
                 .tint(Color.yours)
-                .submitLabel(field == .search ? .search : .send)
+                .submitLabel(field == .search ? .search : .return)
                 .padding(.leading, 18)
                 .padding(.trailing, isRoomy ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
                 .padding(.top, 15)
@@ -34,13 +34,15 @@ struct WritingField: View {
             }
             .padding(6)
         }
+        .contentShape(.rect)
+        .onTapGesture { writing = true }
         .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
         .onChange(of: text.wrappedValue) { _, new in
-            // The return key sends, except where a text can have several lines.
-            guard field == .assistant || field == .search, new.contains("\n") else { return }
+            // The return key makes a new line in a message, and ends a search.
+            guard field == .search, new.contains("\n") else { return }
             text.wrappedValue = new.replacing("\n", with: "")
-            if field == .assistant { send() } else { writing = false }
+            writing = false
         }
     }
 

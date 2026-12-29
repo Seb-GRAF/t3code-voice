@@ -41,6 +41,7 @@ struct RootView: View {
         let orb = layout.orb(dock: space.dock, inCall: inCall)
         return ZStack {
             HomeView(layout: layout, orb: layout.orb(dock: 0, inCall: inCall), writing: writing)
+                .animation(Space.spring, value: layout.keyboard)
                 .opacity(1 - space.rise * 1.8)
                 .scaleEffect(1 - space.rise * 0.05)
                 .accessibilityHidden(space.rise > 0.5)
@@ -70,9 +71,16 @@ struct RootView: View {
             CallOrb(orb: orb, isHidden: inGallery && !inCall)
             ProblemNote(layout: layout).zIndex(2)
         }
+        .background { if writing { KeyboardPull() } }
         .contentShape(.rect)
-        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld))
+        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld, writing: writing))
+        // On a new thread, the same tap also chooses the project.
+        .gesture(TapAway(area: writing ? layout.top + 52...layout.barTop(space.barHeight) : nil, isAlone: space.newThread == nil) {
+            writing = false
+        })
         .onChange(of: space.rise) { if writing { writing = false } }
+        // There is no place for both.
+        .onChange(of: writing) { if writing { space.choosesModel = false } }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5)
         .sensoryFeedback(trigger: session.state) { old, new in
             switch (old, new) {
