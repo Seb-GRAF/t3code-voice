@@ -240,6 +240,10 @@ class LiveSession implements VoiceSession {
     this.send({ type: "session.commentary.append", delegation_id: null, content: text });
   }
 
+  userTyped(): void {
+    throw new Error("Typed text only works on Codex.");
+  }
+
   /** Nothing to replace: this engine is not given the state, and asks the tools for it. */
   updateTasks(): void {}
 

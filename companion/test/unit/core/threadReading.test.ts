@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { TaskSummaries } from "../../../src/core/taskSummaries.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
@@ -61,12 +62,21 @@ async function setup({ threads = [RUNNING] as Thread[] } = {}) {
   const summarizer = new FakeSummarizer();
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
-  const summaries = new TaskSummaries({ backend, summarizer, registry, clock, log });
+  const summaries = new TaskSummaries({
+    backend,
+    summarizer,
+    registry,
+    onSaved: () => {},
+    clock,
+    log,
+  });
   const tasks = new VoiceTasks({
     backend,
     registry,
     shell,
     summaries,
+    launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    focus: () => {},
     clock,
     newId: () => "id",
     log,

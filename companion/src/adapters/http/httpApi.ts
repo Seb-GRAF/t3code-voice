@@ -8,6 +8,8 @@ import { type RateDecision, RateLimiter } from "../../core/rateLimiter.ts";
 import { scrubSecrets } from "../../core/secrets.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import type { DeviceAuth } from "../../ports/deviceAuth.ts";
+import { readJson, sendJson } from "./json.ts";
+import { answerThreadRoute } from "./threadRoutes.ts";
 
 export interface RateLimit {
   limit: number;
@@ -25,8 +27,9 @@ export interface HttpApiOptions extends ApiServerOptions {
 }
 
 const DEFAULT_LIMITS = {
-  perIp: { limit: 120, windowMs: 60_000 },
-  perDevice: { limit: 60, windowMs: 60_000 },
+  perIp: { limit: 1_200, windowMs: 60_000 },
+  // Scrolling through a thread loads its pictures one by one.
+  perDevice: { limit: 600, windowMs: 60_000 },
 };
 
 export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiServer> {
@@ -108,6 +111,10 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     if (request.method === "POST" && eventsOf !== undefined) {
       return sessionEvent(request, response, authentication.device.id, eventsOf);
     }
+    const textOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/text$/.exec(path)?.[1];
+    if (request.method === "POST" && textOf !== undefined) {
+      return sessionText(request, response, authentication.device.id, textOf);
+    }
     const sessionId = /^\/sessions\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
     if (request.method === "DELETE" && sessionId !== undefined) {
       const closed = await options.voiceSessions.close(authentication.device.id, sessionId);
@@ -115,6 +122,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       response.writeHead(204);
       return response.end();
     }
+    const isRevoked = () => options.isRevoked(authentication.device.id);
+    if (await answerThreadRoute(request, response, options.threads, isRevoked)) return;
     return sendJson(response, 404, { error: "not_found" });
   }
 
@@ -171,6 +180,24 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     return response.end();
   }
 
+  /** What the user types to the assistant. */
+  async function sessionText(
+    request: IncomingMessage,
+    response: ServerResponse,
+    deviceId: string,
+    sessionId: string,
+  ) {
+    const text = (await readJson(request, MAX_OFFER_BYTES))?.text;
+    if (typeof text !== "string" || text.trim() === "") {
+      return sendJson(response, 400, { error: "invalid_text" });
+    }
+    if (!options.voiceSessions.handleText(deviceId, sessionId, text)) {
+      return sendJson(response, 404, { error: "not_found" });
+    }
+    response.writeHead(204);
+    return response.end();
+  }
+
   async function savePushAddress(
     request: IncomingMessage,
     response: ServerResponse,
@@ -205,26 +232,8 @@ function unauthorized(response: ServerResponse) {
   response.end();
 }
 
-const MAX_BODY_BYTES = 4096;
 /** A WebRTC offer with its ICE candidates takes a few kilobytes. */
 const MAX_OFFER_BYTES = 64 * 1024;
-
-/** The JSON body, or null when it is missing, too big or not JSON. */
-// biome-ignore lint/suspicious/noExplicitAny: the caller checks the fields it needs.
-async function readJson(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<any | null> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > maxBytes) return null;
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    return null;
-  }
-}
 
 function deviceName(value: unknown): string {
   // Printed by `t3-voice devices list`: no control characters, which could rewrite the terminal.
@@ -282,9 +291,4 @@ function isLoopback(address: string): boolean {
 function bearerToken(request: IncomingMessage): string | null {
   const match = /^Bearer ([^\s]+)$/.exec(request.headers.authorization ?? "");
   return match?.[1] ?? null;
-}
-
-function sendJson(response: ServerResponse, status: number, body: unknown) {
-  response.writeHead(status, { "content-type": "application/json" });
-  response.end(JSON.stringify(body));
 }

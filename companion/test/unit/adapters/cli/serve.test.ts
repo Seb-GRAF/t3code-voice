@@ -97,13 +97,20 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     },
     pushSender: () => push,
     openTaskRegistry: () => registry,
+    imageFiles: { read: async () => null },
     out: (line) => lines.push(line),
     clock,
   });
   const listenOptions = () =>
     started.map(
-      ({ activity: _activity, voiceSessions: _voiceSessions, savePushAddress: _save, ...rest }) =>
-        rest,
+      ({
+        activity: _activity,
+        voiceSessions: _voiceSessions,
+        threads: _threads,
+        isRevoked: _isRevoked,
+        savePushAddress: _save,
+        ...rest
+      }) => rest,
     );
   const activity = () => started[0]?.activity();
   return {

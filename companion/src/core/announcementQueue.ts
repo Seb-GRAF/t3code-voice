@@ -2,6 +2,7 @@
 // yet, in order, and speaks them at the next gap in the conversation. With no session open,
 // or when a session ends before it could speak them, they are pushed instead.
 
+import type { FocusReason } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type { PushSender } from "../ports/pushSender.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
@@ -15,6 +16,8 @@ export interface AnnouncementQueueOptions {
   /** The current T3 state, or null while the companion is not connected to T3. */
   shell(): ShellState | null;
   push: PushSender;
+  /** Shows the thread of a spoken announcement on the phone's screen. */
+  focus(threadId: string, reason: FocusReason): void;
   clock: Clock;
   /** Operational lines only: never a spoken name, a summary or a title. */
   log(line: string): void;
@@ -174,6 +177,8 @@ export class AnnouncementQueue {
     );
     session.lastSpeechAt = now;
     for (const item of items) this.recordTold(item);
+    // The last one said is the one the user can answer.
+    this.options.focus((items.at(-1) as Announcement).threadId, "announced");
   }
 
   private pushNow(item: Announcement) {

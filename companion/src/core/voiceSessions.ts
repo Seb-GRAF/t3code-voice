@@ -187,6 +187,17 @@ export class VoiceSessionManager implements VoiceSessions {
     return true;
   }
 
+  /** Typed words count like spoken ones: they can answer a confirmation. */
+  handleText(deviceId: string, sessionId: string, text: string): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    session.engineSession.userTyped(text);
+    session.confirmations.heard(text);
+    this.markActivity(session);
+    this.options.announcements.heardSpeech(session.id);
+    return true;
+  }
+
   private sessionOf(deviceId: string, sessionId: string): ActiveSession | null {
     const session = this.byDevice.get(deviceId);
     return session?.id === sessionId ? session : null;

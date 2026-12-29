@@ -1,0 +1,368 @@
+// Seam 1: the app's thread screens through the core, on a fake T3.
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { AppThreads } from "../../../src/core/appThreads.ts";
+import { ShellState } from "../../../src/core/shellState.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
+import type { OpenThreadEvent, ThreadListEvent } from "../../../src/ports/apiServer.ts";
+import type { Project, Thread, ThreadMessage } from "../../../src/ports/t3Backend.ts";
+import { followedTask, project, provider, providerModel, thread } from "../builders.ts";
+import { FakeClock, FakeT3Backend, InMemoryTaskRegistry, settle } from "../fakePorts.ts";
+
+const EFFORT = {
+  id: "effort",
+  levels: [
+    { value: "low", label: "Low" },
+    { value: "xhigh", label: "Extra High" },
+  ],
+  defaultLevel: "low",
+};
+
+function setup(threads: Thread[], projects: Project[] = [project("p1", "Joombo")]) {
+  const shell = new ShellState();
+  shell.apply({ type: "snapshot", sequence: 1, projects, threads });
+  const backend = new FakeT3Backend();
+  backend.config = {
+    providers: [
+      provider("claudeAgent", {
+        displayName: "Claude",
+        models: [
+          providerModel("claude-opus-5-6", "Claude Opus 5.6", EFFORT),
+          providerModel("claude-haiku-5-5", "Claude Haiku 5.5"),
+        ],
+      }),
+      provider("codex", { enabled: false, models: [providerModel("gpt-6", "GPT-6")] }),
+    ],
+    defaultRuntimeMode: "full-access",
+    defaultModel: null,
+  };
+  const registry = new InMemoryTaskRegistry();
+  const read: Array<[path: string, folder: string]> = [];
+  let ids = 0;
+  const newId = () => `id-${++ids}`;
+  const app = new AppThreads({
+    backend,
+    registry,
+    shell: () => shell,
+    launcher: new ThreadLauncher({ backend, clock: new FakeClock(), newId }),
+    imageFiles: {
+      read: async (path, folder) => {
+        read.push([path, folder]);
+        return { contentType: "image/png", bytes: new Uint8Array([1]) };
+      },
+    },
+    newId,
+  });
+  const update = (id: string, fields: Partial<Thread>) => {
+    shell.apply({
+      type: "thread.updated",
+      sequence: 2,
+      thread: { ...(shell.threads.get(id) as Thread), ...fields },
+    });
+    app.threadChanged(id);
+  };
+  return { app, shell, backend, registry, read, update };
+}
+
+function watchList(app: AppThreads) {
+  const events: ThreadListEvent[] = [];
+  app.watch({ send: (event) => events.push(event), end: () => {} });
+  return events;
+}
+
+async function openThread(app: AppThreads, id: string) {
+  const events: OpenThreadEvent[] = [];
+  const state = { ended: false };
+  const close = await app.open(id, {
+    send: (event) => events.push(event),
+    end: () => {
+      state.ended = true;
+    },
+  });
+  return { events, state, close };
+}
+
+function message(id: string, fields: Partial<ThreadMessage> = {}): ThreadMessage {
+  return {
+    id,
+    role: "assistant",
+    text: `Message ${id}`,
+    runId: null,
+    createdAt: "2026-10-26T10:00:00.000Z",
+    streaming: false,
+    images: [],
+    ...fields,
+  };
+}
+
+describe("the list of threads", () => {
+  test("pages through the threads, also when several have the same date", () => {
+    const threads = Array.from({ length: 130 }, (_, index) => thread(`t${index}`));
+    const { app } = setup([
+      ...threads,
+      thread("archived", { archived: true }),
+      thread("subagent", { isSubagent: true }),
+    ]);
+
+    const first = app.list("", null);
+    const second = app.list("", first.older);
+    const third = app.list("", second.older);
+
+    const ids = [first, second, third].flatMap((page) => page.threads.map(({ id }) => id));
+    assert.deepEqual([...ids].sort(), threads.map(({ id }) => id).sort());
+    assert.equal(third.older, null);
+  });
+
+  test("searches titles and projects, without case or accents", () => {
+    const { app } = setup(
+      [
+        thread("t1", { title: "Réparer l'aperçu" }),
+        thread("t2", { title: "Tests", projectId: "p2" }),
+      ],
+      [project("p1", "Joombo"), project("p2", "Aperçus")],
+    );
+
+    assert.deepEqual(
+      app
+        .list("apercu", null)
+        .threads.map(({ id }) => id)
+        .sort(),
+      ["t1", "t2"],
+    );
+    assert.deepEqual(
+      app.list("joom", null).threads.map(({ id }) => id),
+      ["t1"],
+    );
+  });
+
+  test("a finished thread that left decisions waits for the user", () => {
+    const { app, registry } = setup([
+      thread("t1", {
+        status: "completed",
+        latestRunId: "r1",
+        modelOptions: [{ id: "effort", value: "xhigh" }],
+      }),
+    ]);
+    registry.follow(followedTask("t1"));
+    registry.saveSummary(
+      "t1",
+      "completed:r1",
+      { short: "Fini.", decisions: ["On publie ?"] },
+      "2026-10-26T09:00:00.000Z",
+    );
+
+    const [item] = app.list("", null).threads;
+
+    assert.equal(item?.state, "waiting_for_input");
+    assert.deepEqual(item?.decisions, ["On publie ?"]);
+    assert.equal(item?.model.effort, "xhigh");
+  });
+
+  test("sends what changed of a thread, not the date a running one moves all the time", () => {
+    const { app, update } = setup([thread("t1", { status: "running" })]);
+    const events = watchList(app);
+
+    update("t1", { updatedAt: "2026-10-26T10:00:01.000Z" });
+    update("t1", { updatedAt: "2026-10-26T10:00:02.000Z" });
+    update("t1", { status: "completed", latestRunId: "r1" });
+    update("t1", { archived: true });
+
+    assert.deepEqual(
+      events.map(({ event, data }) => [event, "state" in data ? data.state : data]),
+      [
+        ["thread", "running"],
+        ["thread", "completed"],
+        ["removed", { id: "t1" }],
+      ],
+    );
+  });
+});
+
+describe("an open thread", () => {
+  test("starts with the latest messages, then sends what the agent writes and does", async () => {
+    const { app, backend, update } = setup([thread("t1", { status: "running" })]);
+    const { events } = await openThread(app, "t1");
+    const t3 = backend.followers.get("t1");
+
+    t3?.onEvent({
+      type: "snapshot",
+      messages: [
+        ...Array.from({ length: 41 }, (_, index) => message(`m${index}`)),
+        message("wake-up", { role: "system" }),
+      ],
+      steps: [
+        { id: "s1", kind: "command_execution", running: false },
+        { id: "s2", kind: "file_change", running: true },
+      ],
+    });
+    t3?.onEvent({ type: "step", step: { id: "s3", kind: "command_execution", running: true } });
+    t3?.onEvent({ type: "step", step: { id: "s3", kind: "command_execution", running: false } });
+    t3?.onEvent({ type: "message", message: message("m41", { streaming: true }) });
+    update("t1", { status: "completed", latestRunId: "r1" });
+
+    const [snapshot, ...rest] = events;
+    assert.ok(snapshot?.event === "snapshot");
+    assert.deepEqual(
+      snapshot.data.messages.map(({ id }) => id),
+      Array.from({ length: 40 }, (_, index) => `m${index + 1}`),
+    );
+    assert.equal(snapshot.data.older, "m1");
+    assert.equal(snapshot.data.doing, "Modifie un fichier");
+    assert.deepEqual(
+      rest.map(({ event, data }) => [
+        event,
+        "doing" in data ? data.doing : "state" in data ? data.state : null,
+      ]),
+      [
+        ["doing", "Lance une commande"],
+        ["doing", "Modifie un fichier"],
+        ["message", null],
+        ["thread", "completed"],
+        ["doing", null],
+      ],
+    );
+  });
+
+  test("shows the question that comes, and takes it away once answered", async () => {
+    const { app, backend, update } = setup([thread("t1", { status: "running" })]);
+    const question = {
+      id: "q1",
+      text: "Quelle couleur ?",
+      options: [{ label: "Bleu", value: "blue" }],
+      multiSelect: false,
+      allowsFreeAnswer: true,
+    };
+    backend.requests.set("r1", { type: "questions", questions: [question] });
+    const { events } = await openThread(app, "t1");
+    backend.followers.get("t1")?.onEvent({ type: "snapshot", messages: [], steps: [] });
+
+    update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
+    update("t1", { updatedAt: "2026-10-26T10:00:01.000Z" });
+    await settle();
+    await app.answer("t1", "r1", { q1: ["blue"] });
+    update("t1", { pendingRequest: null });
+    await settle();
+
+    assert.deepEqual(
+      events.filter(({ event }) => event === "request").map(({ data }) => data),
+      [{ request: { id: "r1", type: "questions", questions: [question] } }, { request: null }],
+    );
+    assert.deepEqual(backend.commands, [
+      { type: "respond", threadId: "t1", requestId: "r1", response: { answers: { q1: "blue" } } },
+    ]);
+    await assert.rejects(app.decide("t1", "r1", "accept"), { code: "no_longer_waits" });
+  });
+
+  test("a secret can only be answered in T3", async () => {
+    const { app, backend } = setup([
+      thread("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: true } }),
+    ]);
+    const { events, state } = await openThread(app, "t1");
+    const t3 = backend.followers.get("t1");
+
+    t3?.onEvent({ type: "snapshot", messages: [], steps: [] });
+    t3?.onEnd();
+
+    assert.ok(events[0]?.event === "snapshot");
+    assert.deepEqual(events[0].data.request, { id: "r1", type: "answer_in_t3" });
+    assert.equal(state.ended, true);
+  });
+});
+
+describe("the pictures of a thread", () => {
+  test("only those its messages show can be loaded", async () => {
+    const { app, backend, read } = setup([thread("t1", { worktreePath: "/work/tree" })]);
+    await openThread(app, "t1");
+    backend.followers.get("t1")?.onEvent({
+      type: "snapshot",
+      messages: [
+        message("m1", {
+          text: 'Voilà ![avant](/tmp/avant.png) et ![après](<shots/a b.png>) ![](/tmp/c d.png "Titre")',
+        }),
+      ],
+      steps: [],
+    });
+
+    for (const source of ["/tmp/avant.png", "shots/a b.png", "/tmp/c d.png"]) {
+      await app.image("t1", source);
+    }
+
+    assert.deepEqual(read, [
+      ["/tmp/avant.png", "/work/tree"],
+      ["shots/a b.png", "/work/tree"],
+      ["/tmp/c d.png", "/work/tree"],
+    ]);
+    await assert.rejects(app.image("t1", "/etc/passwd.png"), { code: "not_found" });
+  });
+});
+
+describe("the model the user picks", () => {
+  const opus = { instanceId: "claudeAgent", model: "claude-opus-5-6" };
+
+  test("a new effort keeps the other options of the thread's model", async () => {
+    const { app, backend } = setup([
+      thread("t1", {
+        model: "claude-opus-5-6",
+        modelOptions: [
+          { id: "contextWindow", value: "1m" },
+          { id: "effort", value: "low" },
+        ],
+      }),
+    ]);
+    const send = (model: Parameters<AppThreads["send"]>[1]["model"]) =>
+      app.send("t1", { text: "Continue", mode: "queue", model });
+
+    await send({ ...opus, effort: "xhigh" });
+    await send({ instanceId: "claudeAgent", model: "claude-haiku-5-5", effort: null });
+    await send(null);
+
+    assert.deepEqual(
+      backend.commands.map((command) => command.type === "send" && command.model),
+      [
+        {
+          providerInstanceId: "claudeAgent",
+          model: "claude-opus-5-6",
+          options: [
+            { id: "contextWindow", value: "1m" },
+            { id: "effort", value: "xhigh" },
+          ],
+        },
+        { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5", options: [] },
+        null,
+      ],
+    );
+  });
+
+  test("one T3 does not offer sends nothing", async () => {
+    const { app, backend } = setup([thread("t1")]);
+    const send = (model: { instanceId: string; model: string; effort: string | null }) =>
+      app.send("t1", { text: "Continue", mode: "queue", model });
+
+    await assert.rejects(send({ instanceId: "codex", model: "gpt-6", effort: null }), {
+      code: "unknown_model",
+    });
+    await assert.rejects(send({ ...opus, effort: "ultra" }), { code: "unknown_effort" });
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("a new thread runs on the project's model and effort when the user picks none", async () => {
+    const defaultModel = {
+      providerInstanceId: "claudeAgent",
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "xhigh" }],
+    };
+    const { app, backend } = setup([], [project("p1", "Joombo", { defaultModel })]);
+
+    await app.start("p1", "Corrige les tests", null);
+
+    const [launch] = backend.commands;
+    assert.ok(launch?.type === "launch");
+    assert.deepEqual(launch.model, {
+      providerInstanceId: "claudeAgent",
+      model: "claude-opus-5-6",
+    });
+    assert.deepEqual(launch.effort, { id: "effort", value: "xhigh" });
+    assert.deepEqual(launch.workspace, { type: "project_folder" });
+  });
+});

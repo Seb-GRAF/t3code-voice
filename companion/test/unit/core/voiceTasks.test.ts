@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ANSWER_QUIET_MS, TRANSCRIPT_WAIT_MS } from "../../../src/core/confirmations.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
@@ -52,7 +53,7 @@ async function setup({
   backend.config = {
     providers: [CLAUDE, CODEX],
     defaultRuntimeMode: "auto-accept-edits",
-    defaultModel: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" },
+    defaultModel: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: [] },
   };
   const shell = new ShellState();
   shell.apply({ type: "snapshot", sequence: 1, projects, threads });
@@ -62,13 +63,16 @@ async function setup({
   const clock = new FakeClock();
   const logs: string[] = [];
   let ids = 0;
+  const newId = () => `id-${++ids}`;
   const tasks = new VoiceTasks({
     backend,
     registry,
     shell: () => (connected ? shell : null),
     summaries: unusedSummaries(clock, registry),
+    launcher: new ThreadLauncher({ backend, clock, newId }),
+    focus: () => {},
     clock,
-    newId: () => `id-${++ids}`,
+    newId,
     log: (line) => logs.push(line),
   });
   const sessions = new VoiceSessionManager({
@@ -82,7 +86,8 @@ async function setup({
     clock,
     log: (line) => logs.push(line),
   });
-  await sessions.open("d1", { sdpOffer: "v=0", timeZone: null });
+  const opened = await sessions.open("d1", { sdpOffer: "v=0", timeZone: null });
+  assert.equal(opened.status, "opened");
   let calls = 0;
   /**
    * Calls a tool as the voice model would, and returns what the core answered. A question
@@ -103,6 +108,8 @@ async function setup({
     engine.last.emit({ type: "speech", speaker: "user", text });
     await settle();
   }
+  /** The user types `text` in the app. */
+  const type = (text: string) => sessions.handleText("d1", opened.sessionId, text);
   /**
    * Calls the tool again with the confirmation the core gave, as the voice model does after
    * the user's answer, and waits as long as the core waits for the end of the answer.
@@ -132,6 +139,7 @@ async function setup({
     logs,
     call,
     say,
+    type,
     confirm,
     sessions,
     disconnectT3: () => {
@@ -236,7 +244,7 @@ describe("start_task", () => {
     const { backend, call } = await setup({
       projects: [
         project("p1", "joombo", {
-          defaultModel: { providerInstanceId: "codex", model: "gpt-5.6-codex" },
+          defaultModel: { providerInstanceId: "codex", model: "gpt-5.6-codex", options: [] },
         }),
       ],
     });
@@ -736,6 +744,7 @@ describe("send_message", () => {
         messageId: "id-2",
         text: "Ajoute un test pour le cas vide",
         mode: "queue",
+        model: null,
       },
     ]);
     assert.deepEqual(result, {
@@ -1167,6 +1176,16 @@ describe("interrupt_task: only after the task is named and a clear « oui »", (
     assert.deepEqual(result, { status: "interrupted", task: "tests Reviews" });
     assert.deepEqual(backend.commands, [{ type: "stop", commandId: "id-1", threadId: "t1" }]);
     assert.equal(registry.followedTasks().length, 1);
+  });
+
+  test("a « oui » the user types counts like a spoken one", async () => {
+    const { backend, call, type, confirm } = await withRunningTask();
+    const question = await call("interrupt_task", { task: "tests reviews" });
+
+    type("Oui");
+    await confirm("interrupt_task", question, { task: "tests reviews" });
+
+    assert.deepEqual(backend.commands, [{ type: "stop", commandId: "id-1", threadId: "t1" }]);
   });
 
   test("other clear answers count as yes", async () => {

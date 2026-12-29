@@ -4,7 +4,7 @@ import { DEFAULT_T3_PIN } from "../../../../src/adapters/t3-websocket/compatibil
 import { T3HttpError } from "../../../../src/adapters/t3-websocket/http.ts";
 import { RpcError } from "../../../../src/adapters/t3-websocket/rpcConnection.ts";
 import { WebSocketT3Backend } from "../../../../src/adapters/t3-websocket/webSocketBackend.ts";
-import type { ShellEvent } from "../../../../src/ports/t3Backend.ts";
+import type { ShellEvent, ThreadEvent } from "../../../../src/ports/t3Backend.ts";
 import { T3IncompatibleError } from "../../../../src/ports/t3Backend.ts";
 import { FakeTransport, settle, shellSnapshot, wireProject, wireThread } from "./fakes.ts";
 
@@ -160,7 +160,7 @@ describe("getConfig", () => {
         },
       ],
       defaultRuntimeMode: "approval-required",
-      defaultModel: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" },
+      defaultModel: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5", options: [] },
     });
   });
 });
@@ -600,7 +600,7 @@ describe("commands", () => {
 
   test("sendMessage: queue lets T3 run it after the current turn, steer delivers it now", async () => {
     const { backend, connection } = await connected();
-    const base = { threadId: "t1", text: "Ajoute un test" };
+    const base = { threadId: "t1", text: "Ajoute un test", model: null };
 
     await backend.sendMessage({ ...base, commandId: "c1", messageId: "m1", mode: "queue" });
     await backend.sendMessage({ ...base, commandId: "c2", messageId: "m2", mode: "steer" });
@@ -634,6 +634,30 @@ describe("commands", () => {
         },
       },
     ]);
+  });
+
+  test("sendMessage: the model the user picked goes with the message", async () => {
+    const { backend, connection } = await connected();
+
+    await backend.sendMessage({
+      commandId: "c1",
+      threadId: "t1",
+      messageId: "m1",
+      text: "Continue",
+      mode: "queue",
+      model: {
+        providerInstanceId: "claudeAgent",
+        model: "claude-opus-5-6",
+        options: [{ id: "effort", value: "xhigh" }],
+      },
+    });
+
+    const payload = connection.requests[0]?.payload as { modelSelection: unknown };
+    assert.deepEqual(payload.modelSelection, {
+      instanceId: "claudeAgent",
+      model: "claude-opus-5-6",
+      options: [{ id: "effort", value: "xhigh" }],
+    });
   });
 
   test("cancelQueuedMessage finds the queued run of the message and cancels it", async () => {
@@ -782,6 +806,8 @@ describe("commands", () => {
           text: "Corrige les tests des Reviews",
           runId: "run-1",
           createdAt: "2026-10-26T10:00:00.000Z",
+          streaming: false,
+          images: [],
         },
         {
           id: "m2",
@@ -789,6 +815,8 @@ describe("commands", () => {
           text: "J'ai corrigé les tests.",
           runId: "run-1",
           createdAt: "2026-10-26T10:05:00.000Z",
+          streaming: false,
+          images: [],
         },
       ],
       olderCursor: null,
@@ -929,5 +957,115 @@ describe("commands", () => {
         payload: { type: "thread.archive", commandId: "c2", threadId: "t1" },
       },
     ]);
+  });
+});
+
+describe("followThread", () => {
+  test("gives the messages and steps of the thread, then what changes, until it is closed", async () => {
+    const transport = new FakeTransport();
+    const backend = makeBackend(transport);
+    const events: ThreadEvent[] = [];
+    let ended = 0;
+    const wireMessage = (id: string, fields = {}) => ({
+      id,
+      role: "assistant",
+      text: `Message ${id}`,
+      runId: "r1",
+      createdAt: "2026-10-26T10:00:00.000Z",
+      streaming: false,
+      attachments: [],
+      ...fields,
+    });
+
+    const close = await backend.followThread("t1", {
+      onEvent: (event) => events.push(event),
+      onEnd: () => ended++,
+    });
+    const stream = transport.lastConnection().lastStream();
+    stream.push(
+      {
+        kind: "snapshot",
+        snapshotSequence: 4,
+        projection: {
+          messages: [
+            wireMessage("m1", {
+              role: "user",
+              attachments: [
+                { type: "image", id: "a1", name: "Écran.png", mimeType: "image/png" },
+                { type: "file", id: "a2", name: "notes.pdf", mimeType: "application/pdf" },
+              ],
+            }),
+          ],
+          turnItems: [{ id: "i1", type: "command_execution", status: "running" }],
+        },
+      },
+      { kind: "event", sequence: 5, event: { type: "run.updated", payload: { id: "r1" } } },
+      {
+        kind: "event",
+        sequence: 6,
+        event: { type: "message.updated", payload: wireMessage("m2", { streaming: true }) },
+      },
+      {
+        kind: "event",
+        sequence: 7,
+        event: {
+          type: "turn-item.updated",
+          payload: { id: "i1", type: "command_execution", status: "completed" },
+        },
+      },
+    );
+    stream.fail(new RpcError("gone"));
+    close();
+
+    assert.deepEqual(stream.payload, { threadId: "t1", acceptBoundedSnapshot: true });
+    const message = { runId: "r1", createdAt: "2026-10-26T10:00:00.000Z" };
+    assert.deepEqual(events, [
+      {
+        type: "snapshot",
+        messages: [
+          {
+            ...message,
+            id: "m1",
+            role: "user",
+            text: "Message m1",
+            streaming: false,
+            images: [{ id: "a1", name: "Écran.png" }],
+          },
+        ],
+        steps: [{ id: "i1", kind: "command_execution", running: true }],
+      },
+      {
+        type: "message",
+        message: {
+          ...message,
+          id: "m2",
+          role: "assistant",
+          text: "Message m2",
+          streaming: true,
+          images: [],
+        },
+      },
+      { type: "step", step: { id: "i1", kind: "command_execution", running: false } },
+    ]);
+    assert.equal(ended, 1);
+  });
+});
+
+describe("readAttachedImage", () => {
+  test("loads the picture from the address T3 signs, and knows when there is none", async () => {
+    const transport = new FakeTransport();
+    const image = { contentType: "image/png", bytes: new Uint8Array([1, 2]) };
+    transport.assets.set("/api/assets/signed/a.png", image);
+    transport.prepare = (connection) => {
+      connection.answer = (_tag, payload) => {
+        const { resource } = payload as { resource: { attachmentId: string } };
+        if (resource.attachmentId !== "a1") throw new RpcError("not found");
+        return { relativeUrl: "/api/assets/signed/a.png", expiresAt: 0 };
+      };
+    };
+    const backend = makeBackend(transport);
+
+    assert.deepEqual(await backend.readAttachedImage("a1"), image);
+    assert.equal(await backend.readAttachedImage("a2"), null);
   });
 });

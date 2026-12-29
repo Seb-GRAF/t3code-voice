@@ -211,7 +211,11 @@ describe("toProject", () => {
     });
 
     assert.equal(project.newThreadWorkspace, "new_worktree");
-    assert.deepEqual(project.defaultModel, { providerInstanceId: "codex", model: "gpt-5.6-codex" });
+    assert.deepEqual(project.defaultModel, {
+      providerInstanceId: "codex",
+      model: "gpt-5.6-codex",
+      options: [],
+    });
   });
 
   test("an unknown setting or a missing model reads as null", () => {

@@ -8,6 +8,7 @@ import { AnnouncementQueue } from "../../../src/core/announcementQueue.ts";
 import { TaskWatcher } from "../../../src/core/announcements.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { TaskSummaries } from "../../../src/core/taskSummaries.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
@@ -52,8 +53,15 @@ function setup({
   state.apply({ type: "snapshot", sequence: 1, projects: [project("p1", "Joombo")], threads });
   let connected = true;
   const shell = () => (connected ? state : null);
-  const queue = new AnnouncementQueue({ registry, shell, push, clock, log });
-  const summaries = new TaskSummaries({ backend, summarizer, registry, clock, log });
+  const queue = new AnnouncementQueue({ registry, shell, push, focus: () => {}, clock, log });
+  const summaries = new TaskSummaries({
+    backend,
+    summarizer,
+    registry,
+    onSaved: () => {},
+    clock,
+    log,
+  });
   const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log });
   const engine = new FakeVoiceEngine();
   const tasks = new VoiceTasks({
@@ -61,6 +69,8 @@ function setup({
     registry,
     shell,
     summaries,
+    launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    focus: () => {},
     clock,
     newId: () => "id",
     log,
@@ -857,6 +867,7 @@ describe("speaking at the next gap", () => {
       registry: new InMemoryTaskRegistry(),
       shell: () => null,
       push: new FakePushSender(),
+      focus: () => {},
       clock,
       log: () => {},
     });

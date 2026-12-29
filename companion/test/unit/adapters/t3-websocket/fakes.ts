@@ -7,6 +7,7 @@ import {
   type StreamHandlers,
 } from "../../../../src/adapters/t3-websocket/rpcConnection.ts";
 import type { T3Transport } from "../../../../src/adapters/t3-websocket/webSocketBackend.ts";
+import type { ImageFile } from "../../../../src/ports/t3Backend.ts";
 
 export const COMPATIBLE_DESCRIPTOR: EnvironmentDescriptor = {
   serverVersion: "0.1.0",
@@ -127,6 +128,13 @@ export class FakeTransport implements T3Transport {
   async fetchWholeThreadProjection(threadId: string): Promise<unknown> {
     this.threadReads.push(threadId);
     return this.threads.get(threadId) ?? {};
+  }
+
+  /** What asset URLs serve. */
+  readonly assets = new Map<string, ImageFile>();
+
+  async fetchAsset(relativeUrl: string): Promise<ImageFile> {
+    return this.assets.get(relativeUrl) as ImageFile;
   }
 
   lastConnection(): FakeConnection {

@@ -13,12 +13,23 @@ export interface Project {
    */
   newThreadWorkspace: LaunchWorkspace["type"] | null;
   /** The agent and model T3 picks for the project's new threads, or null for T3's default. */
-  defaultModel: ModelSelection | null;
+  defaultModel: ModelSettings | null;
 }
 
 export interface ModelSelection {
   providerInstanceId: string;
   model: string;
+}
+
+/** A model with the options its runs use. */
+export interface ModelSettings extends ModelSelection {
+  options: ModelOption[];
+}
+
+/** The reasoning effort, the context window, ... `id` is the agent's own ("effort", "reasoningEffort"). */
+export interface ModelOption {
+  id: string;
+  value: string | boolean;
 }
 
 /** Raw run status reported by T3 for a thread ("idle", "running", "failed", ...). */
@@ -100,6 +111,7 @@ export interface Thread {
   settled: boolean;
   providerInstanceId: string;
   model: string;
+  modelOptions: ModelOption[];
   branch: string | null;
   worktreePath: string | null;
   pendingRequest: PendingRequest | null;
@@ -123,6 +135,41 @@ export interface ThreadMessage {
   runId: string | null;
   /** ISO date. */
   createdAt: string;
+  /** The agent is still writing it. */
+  streaming: boolean;
+  /** Pictures that came with it. */
+  images: AttachedImage[];
+}
+
+export interface AttachedImage {
+  id: string;
+  name: string;
+}
+
+/** Something an agent does besides writing: a command, a search, a subagent... */
+export interface ThreadStep {
+  id: string;
+  /** "command_execution", "file_change", ... */
+  kind: string;
+  running: boolean;
+}
+
+/** One change of a followed thread. A message or a step replaces the one with the same id. */
+export type ThreadEvent =
+  | { type: "snapshot"; messages: ThreadMessage[]; steps: ThreadStep[] }
+  | { type: "message"; message: ThreadMessage }
+  | { type: "step"; step: ThreadStep };
+
+export interface ThreadSubscriber {
+  onEvent(event: ThreadEvent): void;
+  /** T3 ended the stream, or the connection dropped: nothing more comes. */
+  onEnd(): void;
+}
+
+/** The bytes of a picture. */
+export interface ImageFile {
+  contentType: string;
+  bytes: Uint8Array;
 }
 
 /** Some messages of a thread, oldest first. */
@@ -169,7 +216,7 @@ export interface Provider {
 export interface T3Config {
   providers: Provider[];
   defaultRuntimeMode: string;
-  defaultModel: ModelSelection | null;
+  defaultModel: ModelSettings | null;
 }
 
 /** What T3 reports about the folder of a project. */
@@ -209,6 +256,8 @@ export interface SendMessageRequest {
   text: string;
   /** "queue": after the agent's current turn, or now when it has none. "steer": now, into the current turn. */
   mode: "queue" | "steer";
+  /** The thread runs on this model from this message on; null keeps its own. */
+  model: ModelSettings | null;
 }
 
 /** One change on the shell stream. `sequence` is T3's cursor; use it only to resume. */
@@ -258,6 +307,13 @@ export interface T3Backend {
    * cursor reads nothing. Only `orchestration:read` is needed.
    */
   readThread(threadId: string, options?: ReadThreadOptions): Promise<ThreadPage>;
+  /**
+   * Streams a snapshot of the thread, then what changes, until the returned function is
+   * called. It does not reconnect by itself.
+   */
+  followThread(threadId: string, subscriber: ThreadSubscriber): Promise<() => void>;
+  /** A picture attached to a message, or null when T3 does not have it. */
+  readAttachedImage(id: string): Promise<ImageFile | null>;
   /** What the thread's pending request asks, or null when T3 no longer has it. */
   readRequest(threadId: string, requestId: string): Promise<AgentRequest | null>;
   /** Throws when the request no longer waits. */
@@ -277,6 +333,8 @@ export interface T3Backend {
   /** Stops the thread's agent, whatever it is doing; nothing when no agent works on it. */
   stopThread(commandId: string, threadId: string): Promise<void>;
   archiveThread(commandId: string, threadId: string): Promise<void>;
+  /** Marks the thread's result as dismissed by the user. */
+  settleThread(commandId: string, threadId: string): Promise<void>;
   close(): void;
 }
 

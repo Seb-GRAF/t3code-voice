@@ -55,6 +55,7 @@ export function thread(id: string, fields: Partial<Thread> = {}): Thread {
     settled: false,
     providerInstanceId: "claudeAgent",
     model: "claude-opus-5-5",
+    modelOptions: [],
     branch: null,
     worktreePath: null,
     pendingRequest: null,

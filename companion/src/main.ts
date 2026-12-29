@@ -15,6 +15,7 @@ import { OpaqueTokenAuth } from "./adapters/device-auth/opaqueTokenAuth.ts";
 import { GptLiveEngine } from "./adapters/gpt-live/gptLiveEngine.ts";
 import { openAiTransport } from "./adapters/gpt-live/openAiTransport.ts";
 import { startHttpApi } from "./adapters/http/httpApi.ts";
+import { diskImageFiles } from "./adapters/image-files/diskImageFiles.ts";
 import { LogPushSender } from "./adapters/log-push/logPushSender.ts";
 import { OpenAiSummarizer } from "./adapters/openai-summarizer/openAiSummarizer.ts";
 import { openAiResponsesTransport } from "./adapters/openai-summarizer/openAiTransport.ts";
@@ -74,4 +75,5 @@ process.exitCode = await runCli(process.argv.slice(2), {
           clock: systemClock,
         }),
   openTaskRegistry: () => SqliteTaskRegistry.open(join(configDir, TASK_REGISTRY_FILE)),
+  imageFiles: diskImageFiles,
 });

@@ -4,6 +4,7 @@
 import { scrubSecrets } from "../../core/secrets.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import { type ConfigStore, DEFAULT_T3_URL } from "../../ports/configStore.ts";
+import type { ImageFiles } from "../../ports/imageFiles.ts";
 import type { PushSender } from "../../ports/pushSender.ts";
 import type { Summarizer } from "../../ports/summarizer.ts";
 import { type T3Connector, T3IncompatibleError } from "../../ports/t3Backend.ts";
@@ -33,6 +34,7 @@ export interface CliDependencies {
   pushSender(settings: PushSenderSettings): PushSender;
   /** main.ts plugs the SQLite registry in here. */
   openTaskRegistry(): TaskRegistry;
+  imageFiles: ImageFiles;
 }
 
 const EXIT_ERROR = 1;
@@ -78,6 +80,7 @@ async function dispatch(
     summarizer,
     pushSender,
     openTaskRegistry,
+    imageFiles,
   }: CliDependencies,
 ): Promise<number> {
   const [command, ...args] = argv;
@@ -108,6 +111,7 @@ async function dispatch(
         summarizer,
         pushSender,
         openTaskRegistry,
+        imageFiles,
         waitForStop,
         out,
       });

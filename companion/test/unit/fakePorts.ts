@@ -2,6 +2,7 @@
 
 import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
 import { TaskSummaries } from "../../src/core/taskSummaries.ts";
+import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
 import type { Clock } from "../../src/ports/clock.ts";
 import type {
@@ -25,6 +26,7 @@ import type {
 } from "../../src/ports/summarizer.ts";
 import {
   type AgentRequest,
+  type ImageFile,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -42,6 +44,7 @@ import {
   type Thread,
   type ThreadMessage,
   type ThreadPage,
+  type ThreadSubscriber,
 } from "../../src/ports/t3Backend.ts";
 import type { FollowedTask, TaskRegistry, UsageRecord } from "../../src/ports/taskRegistry.ts";
 import {
@@ -117,7 +120,12 @@ export type T3Command =
   | { type: "respond"; threadId: string; requestId: string; response: RequestResponse }
   | { type: "cancel_queued"; commandId: string; threadId: string; messageId: string }
   | { type: "stop"; commandId: string; threadId: string }
-  | { type: "archive"; commandId: string; threadId: string };
+  | { type: "archive"; commandId: string; threadId: string }
+  | { type: "settle"; commandId: string; threadId: string };
+
+/** What a test must say of a message; the fake fills in the rest. */
+type FakeMessage = Pick<ThreadMessage, "role" | "text" | "runId" | "createdAt"> &
+  Partial<ThreadMessage>;
 
 export class FakeT3Backend implements T3Backend {
   projects: Project[] = [];
@@ -148,7 +156,7 @@ export class FakeT3Backend implements T3Backend {
     return this.repositories.get(path) ?? { isGitRepository: true, defaultBranch: "main" };
   }
   /** Messages of each thread, by thread id. A message with no id gets "m<its index>". */
-  readonly messages = new Map<string, Array<Omit<ThreadMessage, "id"> & { id?: string }>>();
+  readonly messages = new Map<string, FakeMessage[]>();
   /** While set, readThread waits for it, like a T3 slow to answer. */
   readGate: Promise<void> | null = null;
   async readThread(threadId: string, options: ReadThreadOptions = {}): Promise<ThreadPage> {
@@ -158,8 +166,10 @@ export class FakeT3Backend implements T3Backend {
       throw new Error("T3 did not answer.");
     }
     const all = (this.messages.get(threadId) ?? []).map((message, index) => ({
+      id: `m${index}`,
+      streaming: false,
+      images: [],
       ...message,
-      id: message.id ?? `m${index}`,
     }));
     const end =
       options.before == null ? all.length : all.findIndex((each) => each.id === options.before);
@@ -167,6 +177,19 @@ export class FakeT3Backend implements T3Backend {
     const start = options.limit === undefined ? 0 : Math.max(end - options.limit, 0);
     const messages = all.slice(start, end);
     return { messages, olderCursor: start > 0 ? (messages[0]?.id ?? null) : null };
+  }
+  /** The last subscriber of each thread, to push its events. */
+  readonly followers = new Map<string, ThreadSubscriber>();
+  async followThread(threadId: string, subscriber: ThreadSubscriber) {
+    this.followers.set(threadId, subscriber);
+    return () => {
+      this.followers.delete(threadId);
+    };
+  }
+  /** Attached pictures, by id. */
+  readonly attachedImages = new Map<string, ImageFile>();
+  async readAttachedImage(id: string) {
+    return this.attachedImages.get(id) ?? null;
   }
   /** What pending requests ask, by request id. */
   readonly requests = new Map<string, AgentRequest>();
@@ -199,6 +222,9 @@ export class FakeT3Backend implements T3Backend {
   }
   async archiveThread(commandId: string, threadId: string) {
     this.record({ type: "archive", commandId, threadId });
+  }
+  async settleThread(commandId: string, threadId: string) {
+    this.record({ type: "settle", commandId, threadId });
   }
   private record(command: T3Command) {
     if (this.failNextCommand === true || this.failNextCommand === command.type) {
@@ -305,6 +331,8 @@ export interface FakeVoiceSession extends VoiceSession {
   readonly toolResults: Array<{ callId: string; result: unknown }>;
   /** What the core asked the engine to say, in order. */
   readonly spoken: string[];
+  /** What the user typed, in order. */
+  readonly typed: string[];
   /** The states of the tasks the core sent after the opening, in order. */
   readonly taskUpdates: string[];
   closed: boolean;
@@ -345,11 +373,15 @@ export class FakeVoiceEngine implements VoiceEngine {
       sdpAnswer: `answer to ${request.sdpOffer}`,
       toolResults: [],
       spoken: [],
+      typed: [],
       taskUpdates: [],
       closed: false,
       emit: onEvent,
       speak: (text) => {
         session.spoken.push(text);
+      },
+      userTyped: (text) => {
+        session.typed.push(text);
       },
       updateTasks: (tasks) => {
         session.taskUpdates.push(tasks);
@@ -566,6 +598,7 @@ export function unusedSummaries(
     backend: new FakeT3Backend(),
     summarizer: null,
     registry,
+    onSaved: () => {},
     clock,
     log: () => {},
   });
@@ -577,6 +610,7 @@ export function unusedAnnouncements(clock: Clock = new FakeClock()): Announcemen
     registry: new InMemoryTaskRegistry(),
     shell: () => null,
     push: new FakePushSender(),
+    focus: () => {},
     clock,
     log: () => {},
   });
@@ -584,11 +618,14 @@ export function unusedAnnouncements(clock: Clock = new FakeClock()): Announcemen
 
 /** Task tools on a fake T3 with no project, for tests that do not use them. */
 export function unusedVoiceTasks(clock: Clock = new FakeClock()): VoiceTasks {
+  const backend = new FakeT3Backend();
   return new VoiceTasks({
-    backend: new FakeT3Backend(),
+    backend,
     registry: new InMemoryTaskRegistry(),
     shell: () => null,
     summaries: unusedSummaries(clock),
+    launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    focus: () => {},
     clock,
     newId: () => "id",
     log: () => {},

@@ -3,13 +3,14 @@
 // T3 adds fields often and marks many as optional ("absent from older servers"), so every
 // reader below tolerates missing fields and ignores unknown ones.
 
+import { EFFORT_OPTIONS } from "../../core/appThreads.ts";
 import { LIVE_RUN_STATUSES } from "../../core/awareness.ts";
 import type {
   AgentRequest,
   BackgroundTask,
   EffortSetting,
   LaunchThreadRequest,
-  ModelSelection,
+  ModelSettings,
   Project,
   RepositoryInfo,
   RequestResponse,
@@ -17,7 +18,9 @@ import type {
   ShellEvent,
   T3Config,
   Thread,
+  ThreadEvent,
   ThreadMessage,
+  ThreadStep,
 } from "../../ports/t3Backend.ts";
 
 /** T3's `defaultThreadEnvMode` values, in the companion's words. */
@@ -39,15 +42,15 @@ export function toProject(wire: WireJson): Project {
     title: String(wire.title ?? ""),
     workspaceRoot: String(wire.workspaceRoot ?? ""),
     newThreadWorkspace: THREAD_ENV_MODES[wire.defaultThreadEnvMode] ?? null,
-    defaultModel: toModelSelection(wire.defaultModelSelection),
+    defaultModel: toModelSettings(wire.defaultModelSelection),
   };
 }
 
-function toModelSelection(wire: WireJson): ModelSelection | null {
+function toModelSettings(wire: WireJson): ModelSettings | null {
   // Older servers name the instance `provider`.
   const instanceId = wire?.instanceId ?? wire?.provider;
   if (typeof instanceId !== "string" || typeof wire?.model !== "string") return null;
-  return { providerInstanceId: instanceId, model: wire.model };
+  return { providerInstanceId: instanceId, model: wire.model, options: wire.options ?? [] };
 }
 
 export function toThread(wire: WireJson, location: "active" | "archive" = "active"): Thread {
@@ -70,6 +73,7 @@ export function toThread(wire: WireJson, location: "active" | "archive" = "activ
     settled: wire.settledOverride === "settled",
     providerInstanceId: String(wire.providerInstanceId ?? wire.modelSelection?.instanceId ?? ""),
     model: String(wire.modelSelection?.model ?? ""),
+    modelOptions: wire.modelSelection?.options ?? [],
     branch: wire.branch ?? null,
     worktreePath: wire.worktreePath ?? null,
     pendingRequest: pending
@@ -123,14 +127,13 @@ export function toConfig(wire: WireJson): T3Config {
       })),
     })),
     defaultRuntimeMode: String(settings.defaultRuntimeMode ?? "full-access"),
-    defaultModel: toModelSelection(settings.defaultModelSelection),
+    defaultModel: toModelSettings(settings.defaultModelSelection),
   };
 }
 
 function toEffortSetting(options: WireJson[]): EffortSetting | null {
   const effort = options.find(
-    (option) =>
-      option.id === "reasoningEffort" || option.id === "effort" || option.role === "reasoning",
+    (option) => EFFORT_OPTIONS.has(option.id) || option.role === "reasoning",
   );
   if (effort === undefined) return null;
   // T3 clients write these levels ("ultrathink") in the prompt: a launch does not take them.
@@ -253,6 +256,15 @@ export function toMessageDispatch(request: SendMessageRequest): WireJson {
     // "steer" asks it to deliver the message into the active run instead.
     dispatchMode: { type: "start_immediately" },
     ...(request.mode === "steer" ? { deliveryIntent: "steer" } : {}),
+    ...(request.model === null
+      ? {}
+      : {
+          modelSelection: {
+            instanceId: request.model.providerInstanceId,
+            model: request.model.model,
+            options: request.model.options,
+          },
+        }),
   };
 }
 
@@ -356,8 +368,38 @@ export function toThreadMessages(projection: WireJson): ThreadMessage[] {
       text: message.text,
       runId: typeof message.runId === "string" ? message.runId : null,
       createdAt: String(message.createdAt ?? ""),
+      streaming: message.streaming === true,
+      images: (message.attachments ?? [])
+        .filter((attachment: WireJson) => attachment.type === "image")
+        .map((image: WireJson) => ({ id: image.id, name: image.name })),
     }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Returns null for what the companion does not use: runs, checkpoints, unknown kinds... */
+export function toThreadEvent(item: WireJson): ThreadEvent | null {
+  if (item?.kind === "snapshot") {
+    const steps: WireJson[] = item.projection.turnItems;
+    return {
+      type: "snapshot",
+      messages: toThreadMessages(item.projection),
+      steps: steps.map(toThreadStep),
+    };
+  }
+  switch (item?.event?.type) {
+    case "message.updated": {
+      const [message] = toThreadMessages({ messages: [item.event.payload] });
+      return message === undefined ? null : { type: "message", message };
+    }
+    case "turn-item.updated":
+      return { type: "step", step: toThreadStep(item.event.payload) };
+    default:
+      return null;
+  }
+}
+
+function toThreadStep(wire: WireJson): ThreadStep {
+  return { id: wire.id, kind: wire.type, running: wire.status === "running" };
 }
 
 function isWorkflowScript(message: WireJson): boolean {

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ShellState } from "../../../src/core/shellState.ts";
+import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
@@ -45,6 +46,8 @@ function setup({
       registry,
       shell: () => connectedShell,
       summaries: unusedSummaries(clock),
+      launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+      focus: () => {},
       clock,
       newId: () => "id",
       log: (line) => logs.push(line),
