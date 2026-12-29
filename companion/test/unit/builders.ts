@@ -38,8 +38,9 @@ export function providerModel(
   slug: string,
   name: string,
   effort: EffortSetting | null = null,
+  legacy = false,
 ): ProviderModel {
-  return { slug, name, effort };
+  return { slug, name, effort, legacy };
 }
 
 export function thread(id: string, fields: Partial<Thread> = {}): Thread {

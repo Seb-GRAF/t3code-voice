@@ -124,6 +124,7 @@ export function toConfig(wire: WireJson): T3Config {
         slug: String(model.slug),
         name: String(model.name ?? model.slug),
         effort: toEffortSetting(model.capabilities?.optionDescriptors ?? []),
+        legacy: model.isLegacy === true,
       })),
     })),
     defaultRuntimeMode: String(settings.defaultRuntimeMode ?? "full-access"),

@@ -334,6 +334,27 @@ describe("the model the user picks", () => {
     );
   });
 
+  test("only the newest of each family is not older, whatever T3 still lists beside it", async () => {
+    const { app, backend } = setup([]);
+    backend.config.providers = [
+      provider("claudeAgent", {
+        models: [
+          providerModel("opus-5-6", "Claude Opus 5.6"),
+          providerModel("sonnet-5-6", "Claude Sonnet 5.6"),
+          providerModel("opus-5-5", "Claude Opus 5.5"),
+          providerModel("instant-1", "Claude Instant 1", null, true),
+        ],
+      }),
+    ];
+
+    const [agent] = (await app.models()).agents;
+
+    assert.deepEqual(
+      agent?.models.filter(({ older }) => !older).map(({ model }) => model),
+      ["opus-5-6", "sonnet-5-6"],
+    );
+  });
+
   test("one T3 does not offer sends nothing", async () => {
     const { app, backend } = setup([thread("t1")]);
     const send = (model: { instanceId: string; model: string; effort: string | null }) =>

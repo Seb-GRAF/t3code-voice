@@ -111,7 +111,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   Only png, jpeg, gif, webp and heic files whose path is a Markdown image in a message the
   app received are served: T3 would want the `filesystem:read` scope for the same, which
   opens every file. `?attachment=<id>` gives a picture attached to a message.
-- `GET /models` lists the agents, their models and efforts, and the projects.
+- `GET /models` lists the agents, their models and efforts, and the projects. A model is
+  `older` when T3 calls it legacy, or lists a newer version of it.
 - `POST /threads` starts a thread. Body `{"projectId", "text", "model"}`, where `model` is
   `{"instanceId", "model", "effort"}`, or null for the project's own. It answers `201`
   `{"threadId"}`. When another agent works in the project folder, the thread gets its own

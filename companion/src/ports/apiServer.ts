@@ -226,6 +226,8 @@ export interface ModelList {
     models: Array<{
       model: string;
       name: string;
+      /** A newer version of it exists: the app shows it on demand. */
+      older: boolean;
       efforts: Array<{ value: string; label: string }>;
       defaultEffort: string | null;
     }>;

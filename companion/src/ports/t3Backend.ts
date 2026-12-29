@@ -191,6 +191,8 @@ export interface ProviderModel {
   name: string;
   /** Null when the model has no reasoning effort to choose. */
   effort: EffortSetting | null;
+  /** T3 lists it apart, with the older models. */
+  legacy: boolean;
 }
 
 /** A model's reasoning effort in T3. Each agent has its own id for it ("reasoningEffort", "effort"). */

@@ -344,9 +344,12 @@ export class AppThreads implements Threads {
           instanceId,
           driver,
           name: displayName,
-          models: models.map(({ slug, name, effort }) => ({
+          models: models.map(({ slug, name, effort, legacy }, index) => ({
             model: slug,
             name,
+            older:
+              legacy ||
+              models.slice(0, index).some((newer) => familyOf(newer.name) === familyOf(name)),
             efforts: effort?.levels ?? [],
             defaultEffort: effort?.defaultLevel ?? null,
           })),
@@ -446,6 +449,11 @@ function effortOf(options: ModelOption[]): string | null {
 function doingOf(thread: Thread, steps: Map<string, string>): string | null {
   if (awarenessOf(thread) !== "running") return null;
   return DOING[[...steps.values()].at(-1) ?? ""] ?? "Travaille";
+}
+
+/** "Claude Opus 5.6" and "Claude Opus 5.5" are one family. T3 lists the newest one first. */
+function familyOf(modelName: string): string {
+  return modelName.replace(/[\d.]+/g, "");
 }
 
 /** The model the user picked, in T3's words. */
