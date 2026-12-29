@@ -1,24 +1,46 @@
 import SwiftUI
 
-/// One message: the user's in their colour, the agent's as a page.
-struct MessageView: View {
+/// One line of a conversation: a message of the user, or one block of the agent's page, so that a
+/// long answer is only built as far as it shows.
+struct MessageRow: Identifiable {
     let message: ThreadMessage
+    /// Which block of the agent's message.
+    let index: Int
+
+    var id: String { "\(message.id) \(index)" }
+}
+
+extension ThreadMessage {
+    var rows: [MessageRow] {
+        role == .user ? [MessageRow(message: self, index: 0)] : text.blocks.indices.map { MessageRow(message: self, index: $0) }
+    }
+}
+
+struct MessageRowView: View {
+    let row: MessageRow
     let threadId: String
     let onPicture: (Picture, CGRect) -> Void
 
     var body: some View {
+        let message = row.message
         switch message.role {
         case .user:
             VStack(alignment: .trailing, spacing: 10) {
                 ForEach(message.pictures(in: threadId)) { picture in
                     PictureView(picture: picture, maxHeight: 240, onOpen: onPicture)
                 }
-                if !message.text.isEmpty { UserBubble(text: message.text) }
+                if !message.text.source.isEmpty { UserBubble(text: message.text.source) }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 48)
         case .assistant:
-            AssistantText(message: message, threadId: threadId, onPicture: onPicture)
+            MarkdownView(
+                blocks: [message.text.blocks[row.index]],
+                writing: message.streaming && row.index == message.text.blocks.count - 1,
+                threadId: threadId,
+                onPicture: onPicture
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -60,30 +82,5 @@ struct OutgoingView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 48)
         .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-}
-
-/// The agent's Markdown. While it writes, the text changes up to 20 times a second: it is read
-/// away from the main thread, and a change that comes meanwhile replaces the one before.
-private struct AssistantText: View {
-    let message: ThreadMessage
-    let threadId: String
-    let onPicture: (Picture, CGRect) -> Void
-    @State private var markdown: Markdown?
-
-    var body: some View {
-        // `Markdown(…)` here is for the first frame only: a finished message has its height at once.
-        MarkdownView(
-            blocks: (markdown ?? Markdown(message.text)).blocks,
-            writing: message.streaming,
-            threadId: threadId,
-            onPicture: onPicture
-        )
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: message.text) {
-            let text = message.text
-            let read = await Task.detached { Markdown(text) }.value
-            if !Task.isCancelled { markdown = read }
-        }
     }
 }

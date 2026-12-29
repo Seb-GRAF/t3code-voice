@@ -11,15 +11,7 @@ struct Knot: View {
         let loop = KnotLoop(id: id)
         Group {
             if state == .running, !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
-                    let time = timeline.date.timeIntervalSinceReferenceDate
-                    let start = (time * 0.35).truncatingRemainder(dividingBy: 1)
-                    ZStack {
-                        loop.stroke(Color.theirs.opacity(0.28), style: Self.line)
-                        loop.trim(from: start, to: min(1, start + 0.3)).stroke(Color.theirs, style: Self.line)
-                        loop.trim(from: 0, to: max(0, start - 0.7)).stroke(Color.theirs, style: Self.line)
-                    }
-                }
+                loop.stroke(Color.theirs.opacity(0.28), style: Self.line).overlay { RunningLight(loop: loop) }
             } else {
                 loop
                     .trim(from: 0, to: state == .failed ? 0.72 : 1)
@@ -29,7 +21,7 @@ struct Knot: View {
         .accessibilityHidden(true)
     }
 
-    private static let line = StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
+    fileprivate static let line = StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
 
     private var color: Color {
         switch state {
@@ -37,6 +29,51 @@ struct Knot: View {
         case .running: .theirs
         case .failed: .broken
         case .completed, .idle: .inkSoft
+        }
+    }
+}
+
+/// The light that goes round the loop. Core Animation moves it, because SwiftUI would lay the whole
+/// screen out again at each frame.
+private struct RunningLight: UIViewRepresentable {
+    let loop: KnotLoop
+
+    func makeUIView(context: Context) -> LightView { LightView() }
+
+    func updateUIView(_ view: LightView, context: Context) {
+        view.loop = loop
+        view.setNeedsLayout()
+    }
+
+    final class LightView: UIView {
+        override class var layerClass: AnyClass { CAShapeLayer.self }
+        var loop: KnotLoop?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let loop else { return }
+            let light = layer as! CAShapeLayer
+            // Twice the loop, so that the light goes past its start.
+            let path = loop.path(in: bounds).cgPath.mutableCopy()!
+            path.addPath(path.copy()!)
+            light.path = path
+            light.fillColor = nil
+            light.strokeColor = UIColor(Color.theirs).resolvedColor(with: traitCollection).cgColor
+            light.lineWidth = Knot.line.lineWidth
+            light.lineCap = .round
+            light.lineJoin = .round
+            guard light.animation(forKey: "light") == nil else { return }
+            let start = CABasicAnimation(keyPath: "strokeStart"), end = CABasicAnimation(keyPath: "strokeEnd")
+            (start.fromValue, start.toValue) = (0, 0.5)
+            (end.fromValue, end.toValue) = (0.15, 0.65)
+            let turn = CAAnimationGroup()
+            turn.animations = [start, end]
+            turn.duration = 2.9
+            turn.repeatCount = .infinity
+            turn.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+            // It goes on after the app comes back.
+            turn.isRemovedOnCompletion = false
+            light.add(turn, forKey: "light")
         }
     }
 }

@@ -47,7 +47,7 @@ final class ThreadStoreTests: XCTestCase {
     }
 
     private func message(_ id: String, _ text: String = "Bonjour", streaming: Bool = false) -> ThreadMessage {
-        ThreadMessage(id: id, role: .assistant, text: text, createdAt: Date(), streaming: streaming, attachments: [])
+        ThreadMessage(id: id, role: .assistant, text: Markdown(text), createdAt: Date(), streaming: streaming, attachments: [])
     }
 
     private func snapshot(
@@ -175,7 +175,7 @@ final class ThreadStoreTests: XCTestCase {
         thread.apply(.message(message("m2", "Je", streaming: true)))
         thread.apply(.message(message("m2", "Je regarde", streaming: true)))
 
-        XCTAssertEqual(thread.messages.map(\.text), ["Bonjour", "Je regarde"])
+        XCTAssertEqual(thread.messages.map(\.text.source), ["Bonjour", "Je regarde"])
     }
 
     func testAfterACutTheOlderMessagesAlreadyLoadedStay() async {

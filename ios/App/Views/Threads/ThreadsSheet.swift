@@ -11,14 +11,16 @@ struct ThreadsSheet: View {
                 .offset(x: -space.depth * layout.size.width * 0.28)
                 .overlay { Color.black.opacity(0.25 * space.depth).allowsHitTesting(false) }
                 .accessibilityHidden(space.depth > 0.5)
-            if let thread = space.thread {
-                ThreadView(thread: thread, layout: layout)
-                    .background(Color.ground)
-                    .modifier(SlideIn(animatableData: space.depth, distance: CGSize(width: layout.size.width, height: 0)) {
-                        space.shownDepth = $0
-                    })
-                    .accessibilityAction(.escape) { space.closeThread() }
+            ZStack {
+                if let thread = space.thread { ThreadView(thread: thread, layout: layout).transition(.identity) }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.ground)
+            .modifier(SlideIn(animatableData: space.depth, distance: CGSize(width: layout.size.width, height: 0)) {
+                space.shownDepth = $0
+            })
+            .accessibilityHidden(space.depth < 0.5)
+            .accessibilityAction(.escape) { space.closeThread() }
         }
         .background(Color.ground)
         .clipShape(.rect(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous))

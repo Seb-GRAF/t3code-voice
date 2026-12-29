@@ -11,7 +11,10 @@ final class Space {
     var rise: CGFloat = 0
     /// 0 with the list of threads, 1 with one thread over it.
     var depth: CGFloat = 0
+    /// It stays there once closed, so that it opens again as it was.
     private(set) var thread: OpenThread?
+    /// The thread is over the list, or on its way.
+    private(set) var showsThread = false
     /// The thread being written, when there is one.
     var newThread: NewThread?
     var choosesModel = false
@@ -54,13 +57,12 @@ final class Space {
     func open(_ thread: OpenThread) {
         // From the orb, the thread itself rises, not the list first.
         if rise < 0.5 { depth = 1 }
-        self.thread = thread
-        withAnimation(Self.spring) { (rise, depth) = (1, 1) }
+        withAnimation(Self.spring) { (self.thread, showsThread, rise, depth) = (thread, true, 1, 1) }
     }
 
     func closeThread() {
         withAnimation(Self.spring) { depth = 0 } completion: {
-            if self.depth == 0 { self.thread = nil }
+            if self.depth == 0 { self.showsThread = false }
         }
     }
 
@@ -109,7 +111,7 @@ final class Space {
         case .back:
             let target: CGFloat = depth + velocity * 0.2 > 0.5 ? 1 : 0
             withAnimation(Self.spring(from: depth, to: target, velocity: velocity)) { depth = target } completion: {
-                if self.depth == 0 { self.thread = nil }
+                if self.depth == 0 { self.showsThread = false }
             }
         }
     }

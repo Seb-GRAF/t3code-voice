@@ -1,68 +1,19 @@
 import SwiftUI
 
-/// One thread as a conversation.
+/// One thread as a conversation, under its name.
 struct ThreadView: View {
-    @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let thread: OpenThread
     let layout: SpaceLayout
-    @State private var position = ScrollPosition(edge: .bottom)
-    @State private var isAtEnd = true
-    /// Until the user scrolls away, what arrives stays in view.
-    @State private var followsEnd = true
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                if thread.older != nil {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .onAppear { Task { await thread.loadOlder() } }
-                }
-                ForEach(thread.messages) { message in
-                    MessageView(message: message, threadId: thread.id, onPicture: show)
-                }
-                ForEach(thread.outgoing) { OutgoingView(message: $0) }
-                if case let .lost(message) = thread.status {
-                    Label(message, systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
-                }
-                if thread.isRunning { DoingView(id: thread.id, doing: thread.doing) }
-                if let error = thread.item?.error, thread.item?.state == .failed { FailureView(error: error) }
-                RequestView(thread: thread)
+        ConversationView(thread: thread, layout: layout)
+            .id(thread.id)
+            .transition(.identity)
+            .overlay(alignment: .top) { header }
+            .task(id: space.showsThread ? thread.id : nil) {
+                if space.showsThread { await thread.follow() }
             }
-            .padding(.horizontal, 22)
-            // Not a margin: when the bar grows, the end of the thread stays above it.
-            .padding(.bottom, layout.barBottom + space.barHeight + 22)
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(followsEnd ? .bottom : .top, for: .sizeChanges)
-        .contentMargins(.top, layout.top + 74, for: .scrollContent)
-        .contentMargins(.bottom, layout.barBottom + space.barHeight, for: .scrollIndicators)
-        .scrollDismissesKeyboard(.interactively)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
-        } action: { _, atEnd in
-            isAtEnd = atEnd
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
-            // The anchor does not follow a conversation that just became longer than the screen.
-            if followsEnd { position.scrollTo(edge: .bottom) }
-        }
-        .overlay(alignment: .top) { header }
-        .overlay(alignment: .bottomTrailing) { toBottom }
-        .overlay {
-            if thread.status == .loading { ProgressView() }
-        }
-        .onScrollPhaseChange { old, new in
-            if new == .interacting { followsEnd = false } else if new == .idle, old != .animating { followsEnd = isAtEnd }
-        }
-        .onChange(of: thread.outgoing.count) { old, new in
-            guard new > old else { return }
-            followsEnd = true
-            withAnimation(Space.spring) { position.scrollTo(edge: .bottom) }
-        }
-        .task(id: thread.id) { await thread.follow() }
     }
 
     private var header: some View {
@@ -101,9 +52,124 @@ struct ThreadView: View {
         }
     }
 
+    /// A long title takes the line of the project.
+    private var title: some View {
+        let title = Text(thread.item?.title ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+        return ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: 1) {
+                title
+                Text(thread.item?.project?.title ?? "").font(.caption).foregroundStyle(Color.inkSoft)
+            }
+            .lineLimit(1)
+            title.lineLimit(2).lineSpacing(-1)
+        }
+    }
+}
+
+private struct ConversationView: View {
+    @Environment(Space.self) private var space
+    let thread: OpenThread
+    let layout: SpaceLayout
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var isAtEnd = true
+    /// Until the user scrolls away, what arrives stays in view.
+    @State private var followsEnd = true
+    @State private var isStill = true
+    /// How many of the last rows are there. They come one per frame, so that no frame of the slide
+    /// is late, and show once they fill the screen.
+    @State private var count = 0
+    @State private var isReady = false
+    /// What the header takes under the clock.
+    private static let top: CGFloat = 74
+
+    var body: some View {
+        ZStack {
+            if count > 0 { conversation.opacity(isReady ? 1 : 0) }
+            if thread.status == .loading { LateSpinner() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.2), value: isReady)
+        .task(id: thread.status == .loading) {
+            guard thread.status != .loading else { return }
+            let rows = thread.messages.suffix(12).flatMap(\.rows).count
+            while count < min(rows, 12) {
+                count += 1
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            isReady = true
+            try? await Task.sleep(for: .seconds(0.4))
+            count = .max
+        }
+    }
+
+    private var conversation: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if thread.older != nil, count == .max {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        // Only while nothing moves: the scroll view ignores a new position until then.
+                        .task(id: isStill) { if isStill { await thread.loadOlder() } }
+                }
+                ForEach(thread.messages.flatMap(\.rows).suffix(count)) { row in
+                    MessageRowView(row: row, threadId: thread.id, onPicture: show).padding(.top, row.index == 0 ? 26 : 14)
+                }
+                VStack(alignment: .leading, spacing: 26) {
+                    ForEach(thread.outgoing) { OutgoingView(message: $0) }
+                    if case let .lost(message) = thread.status {
+                        Label(message, systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
+                    }
+                    if thread.isRunning { DoingView(id: thread.id, doing: thread.doing) }
+                    if let error = thread.item?.error, thread.item?.state == .failed { FailureView(error: error) }
+                    RequestView(thread: thread)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 26)
+            }
+            .padding(.horizontal, 22)
+            // Not a margin: when the bar grows, the end of the thread stays above it.
+            .padding(.bottom, layout.barBottom + space.barHeight + 22)
+            // The anchor does not follow a conversation that becomes longer than the screen.
+            .frame(minHeight: layout.size.height - layout.top - Self.top, alignment: .top)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(followsEnd ? .bottom : .top, for: .sizeChanges)
+        .contentMargins(.top, layout.top + Self.top, for: .scrollContent)
+        .contentMargins(.bottom, layout.barBottom + space.barHeight, for: .scrollIndicators)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.visibleRect.maxY >= geometry.contentSize.height - 60
+        } action: { _, atEnd in
+            isAtEnd = atEnd
+        }
+        .onScrollGeometryChange(for: Above.self) { [first = thread.messages.first?.id] geometry in
+            Above(first: first, height: geometry.contentSize.height, offset: geometry.contentOffset.y + geometry.contentInsets.top)
+        } action: { old, new in
+            // Older messages came above what the user reads, which must stay where it is.
+            if new.first != old.first, !followsEnd { position.scrollTo(y: new.offset + new.height - old.height) }
+        }
+        .overlay(alignment: .bottomTrailing) { toBottom }
+        .onScrollPhaseChange { old, new in
+            isStill = new == .idle
+            if new == .interacting { followsEnd = false } else if new == .idle, old != .animating { followsEnd = isAtEnd }
+        }
+        .onChange(of: thread.outgoing.count) { old, new in
+            guard new > old else { return }
+            followsEnd = true
+            withAnimation(Space.spring) { position.scrollTo(edge: .bottom) }
+        }
+    }
+
+    private struct Above: Equatable {
+        let first: String?
+        let height: CGFloat
+        let offset: CGFloat
+    }
+
     @ViewBuilder
     private var toBottom: some View {
-        if !isAtEnd, thread.status != .loading {
+        if !isAtEnd, count == .max {
             Button("Aller à la fin", systemImage: "arrow.down") {
                 followsEnd = true
                 withAnimation(Space.spring) { position.scrollTo(edge: .bottom) }
@@ -119,22 +185,21 @@ struct ThreadView: View {
         }
     }
 
-    /// A long title takes the line of the project.
-    private var title: some View {
-        let title = Text(thread.item?.title ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
-        return ViewThatFits(in: .horizontal) {
-            VStack(alignment: .leading, spacing: 1) {
-                title
-                Text(thread.item?.project?.title ?? "").font(.caption).foregroundStyle(Color.inkSoft)
-            }
-            .lineLimit(1)
-            title.lineLimit(2).lineSpacing(-1)
-        }
-    }
-
     private func show(_ picture: Picture, from frame: CGRect) {
         withAnimation(Space.spring) {
             space.gallery = Gallery(pictures: thread.pictures, current: picture.source, origin: frame)
+        }
+    }
+}
+
+/// Shows only when the answer takes long: otherwise it would flash.
+private struct LateSpinner: View {
+    @State private var isLate = false
+
+    var body: some View {
+        ProgressView().opacity(isLate ? 1 : 0).task {
+            try? await Task.sleep(for: .seconds(0.5))
+            isLate = true
         }
     }
 }
