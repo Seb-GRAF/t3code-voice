@@ -10,6 +10,7 @@ import {
   type NewMessage,
   type OpenThreadEvent,
   type PendingAgentRequest,
+  type Subagent,
   type ThreadItem,
   type ThreadList,
   type ThreadListEvent,
@@ -32,7 +33,7 @@ import type {
   ThreadMessage,
 } from "../ports/t3Backend.ts";
 import { activityStateOf, type Decisions, openDecisions } from "./activity.ts";
-import { awarenessOf } from "./awareness.ts";
+import { readingStatusOf } from "./awareness.ts";
 import type { ShellState } from "./shellState.ts";
 import { keyOf } from "./spokenNames.ts";
 import type { ThreadLauncher } from "./threadLauncher.ts";
@@ -69,6 +70,12 @@ const MESSAGES_PER_PAGE = 40;
 
 /** The options that hold a model's reasoning effort, for one agent or the other. */
 export const EFFORT_OPTIONS = new Set(["reasoningEffort", "effort"]);
+
+const AT_WORK = new Set<ThreadItem["state"]>([
+  "running",
+  "waiting_for_input",
+  "waiting_for_approval",
+]);
 
 /** What an agent does, by the kind of its current step. */
 const DOING: Record<string, string> = {
@@ -136,8 +143,14 @@ export class AppThreads implements Threads {
   /** Call it after each change of the thread, or of the decisions it left to the user. */
   threadChanged(threadId: string): void {
     const shell = this.options.shell();
-    const thread = shell?.threads.get(threadId);
-    if (shell === null || thread?.isSubagent) return;
+    if (shell === null) return;
+    for (const open of this.opened) if (open.threadId === threadId) this.refresh(open);
+    const thread = shell.threads.get(threadId);
+    if (thread !== undefined && thread.parentThreadId !== null) {
+      // It shows in the thread it works for.
+      this.threadChanged(thread.parentThreadId);
+      return;
+    }
     const item = thread === undefined || thread.archived ? null : this.itemOf(shell, thread);
     const text = item === null ? null : withoutDate(item);
     for (const { watcher, told } of this.lists) {
@@ -149,7 +162,6 @@ export class AppThreads implements Threads {
           : { event: "thread", data: item },
       );
     }
-    for (const open of this.opened) if (open.threadId === threadId) this.refresh(open);
   }
 
   /** T3 started its state over: what changed meanwhile is unknown. */
@@ -394,22 +406,40 @@ export class AppThreads implements Threads {
   private itemOf(shell: ShellState, thread: Thread): ThreadItem {
     const { registry } = this.options;
     const project = shell.projects.get(thread.projectId);
-    const state = activityStateOf(registry, thread) ?? "idle";
+    const state = stateOf(registry, thread);
     return {
       id: thread.id,
       title: thread.title,
       project: project === undefined ? null : { id: project.id, title: project.title },
       state,
       updatedAt: thread.updatedAt,
-      model: {
-        instanceId: thread.providerInstanceId,
-        model: thread.model,
-        effort: effortOf(thread.modelOptions),
-      },
+      model: modelOf(thread),
       branch: thread.branch,
       decisions: openDecisions(registry, thread),
       error: state === "failed" ? (thread.lastError?.message ?? null) : null,
+      agents: this.subagentsAtWork(shell, thread.id),
     };
+  }
+
+  private subagentsAtWork(shell: ShellState, threadId: string): Subagent[] {
+    const atWork = shell
+      .subagentsOf(threadId)
+      .map((thread) => ({ thread, state: stateOf(this.options.registry, thread) }))
+      .filter(({ state }) => AT_WORK.has(state))
+      .sort((a, b) => (a.thread.runStartedAt ?? "").localeCompare(b.thread.runStartedAt ?? ""));
+    const ids = new Set(atWork.map(({ thread }) => thread.id));
+    return atWork.map(({ thread, state }) => {
+      const parentId = thread.parentThreadId as string;
+      return {
+        id: thread.id,
+        // The subagent that started it may have finished before it.
+        parentId: ids.has(parentId) ? parentId : threadId,
+        title: thread.title,
+        state,
+        model: modelOf(thread),
+        startedAt: thread.runStartedAt,
+      };
+    });
   }
 
   /** The messages as the app shows them, without T3's own. */
@@ -445,9 +475,20 @@ function effortOf(options: ModelOption[]): string | null {
   return effort === undefined ? null : String(effort.value);
 }
 
+function modelOf({ providerInstanceId, model, modelOptions }: Thread): ModelChoice {
+  return { instanceId: providerInstanceId, model, effort: effortOf(modelOptions) };
+}
+
+/** Subagents are not in the task list, so their state is only what T3 says of their run. */
+function stateOf(registry: Decisions, thread: Thread): ThreadItem["state"] {
+  if (thread.parentThreadId === null) return activityStateOf(registry, thread) ?? "idle";
+  const status = readingStatusOf(thread);
+  return status === "queued" ? "idle" : status;
+}
+
 /** `steps`: the kinds of the steps under way, the last started last. */
 function doingOf(thread: Thread, steps: Map<string, string>): string | null {
-  if (awarenessOf(thread) !== "running") return null;
+  if (readingStatusOf(thread) !== "running") return null;
   return DOING[[...steps.values()].at(-1) ?? ""] ?? "Travaille";
 }
 

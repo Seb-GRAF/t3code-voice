@@ -22,7 +22,7 @@ export const LIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "w
  * Upstream's "starting" is "running" here.
  */
 export function awarenessOf(thread: Thread): Awareness | null {
-  if (thread.isSubagent) return null;
+  if (thread.parentThreadId !== null) return null;
   const state = stateOf(thread);
   if (state === "completed" && thread.latestRunSilent) return null;
   const finished = state === "completed" || state === "failed";

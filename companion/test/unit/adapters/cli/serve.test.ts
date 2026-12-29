@@ -251,7 +251,7 @@ describe("runServe", () => {
         }),
         thread("sub", {
           status: "completed",
-          isSubagent: true,
+          parentThreadId: "t1",
           updatedAt: "2026-10-26T11:00:00.000Z",
         }),
       ];

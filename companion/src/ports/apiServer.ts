@@ -155,6 +155,19 @@ export interface ThreadItem {
   decisions: string[];
   /** Why the last run failed, or null. */
   error: string | null;
+  /** The subagents at work for it, at any depth, the first started first. */
+  agents: Subagent[];
+}
+
+export interface Subagent {
+  /** A thread id: the app opens a subagent like a thread. */
+  id: string;
+  /** Another subagent of the list, or the thread itself. */
+  parentId: string;
+  title: string;
+  state: ThreadItem["state"];
+  model: ModelChoice;
+  startedAt: string | null;
 }
 
 /** `effort` is one of the model's levels, or null for its default. */

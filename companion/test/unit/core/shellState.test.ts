@@ -35,7 +35,7 @@ describe("ShellState", () => {
           updatedAt: "2026-10-26T10:03:00.000Z",
           pendingRequest: { id: "r1", kind: "user_input", userOnly: false },
         }),
-        thread("subagent", { status: "running", isSubagent: true }),
+        thread("subagent", { status: "running", parentThreadId: "t1" }),
         thread("archived", { status: "running", archived: true }),
       ],
     });

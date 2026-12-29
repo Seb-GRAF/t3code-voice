@@ -104,6 +104,8 @@ export interface Thread {
   activeRunStatus: string | null;
   /** The thread's last run, or null before its first one. Each run has its own id. */
   latestRunId: string | null;
+  /** ISO date. When the run under way started, or else the last one. */
+  runStartedAt: string | null;
   /** The user stopped the last run, or it was a scheduled check with nothing to say. */
   latestRunSilent: boolean;
   backgroundTasks: BackgroundTask[];
@@ -116,7 +118,8 @@ export interface Thread {
   worktreePath: string | null;
   pendingRequest: PendingRequest | null;
   lastError: ThreadError | null;
-  isSubagent: boolean;
+  /** The thread that started this one as a subagent, or null when it is not a subagent. */
+  parentThreadId: string | null;
   archived: boolean;
   updatedAt: string;
   /** ISO date of the last message the user wrote, or null. What wakes the agent does not count. */

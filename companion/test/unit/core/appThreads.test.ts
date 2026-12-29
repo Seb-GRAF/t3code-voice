@@ -102,7 +102,7 @@ describe("the list of threads", () => {
     const { app } = setup([
       ...threads,
       thread("archived", { archived: true }),
-      thread("subagent", { isSubagent: true }),
+      thread("subagent", { parentThreadId: "t1" }),
     ]);
 
     const first = app.list("", null);
@@ -175,6 +175,66 @@ describe("the list of threads", () => {
         ["thread", "completed"],
         ["removed", { id: "t1" }],
       ],
+    );
+  });
+});
+
+describe("the subagents of a thread", () => {
+  const atWork = { status: "running", activeRunStatus: "running" };
+
+  test("shows those at work, also under one that finished, until they finish", () => {
+    const { app, update } = setup([
+      thread("t1"),
+      thread("done", { status: "completed", parentThreadId: "t1" }),
+      thread("late", { ...atWork, runStartedAt: "2026-10-26T10:05:00.000Z", parentThreadId: "t1" }),
+      thread("early", {
+        ...atWork,
+        runStartedAt: "2026-10-26T10:01:00.000Z",
+        parentThreadId: "done",
+      }),
+      thread("asks", {
+        pendingRequest: { id: "r1", kind: "user_input", userOnly: false },
+        runStartedAt: "2026-10-26T10:06:00.000Z",
+        parentThreadId: "late",
+      }),
+      thread("t2"),
+      thread("other", { ...atWork, parentThreadId: "t2" }),
+    ]);
+    const events = watchList(app);
+
+    update("late", { title: "Relire le code" });
+    update("early", { status: "completed", activeRunStatus: null });
+
+    const shown = events.map(({ event, data }) => {
+      assert.ok(event === "thread");
+      return [data.id, ...data.agents.map((each) => `${each.parentId} > ${each.id} ${each.state}`)];
+    });
+    assert.deepEqual(shown, [
+      ["t1", "t1 > early running", "t1 > late running", "late > asks waiting_for_input"],
+      ["t1", "t1 > late running", "late > asks waiting_for_input"],
+    ]);
+  });
+
+  test("one opens like a thread, and says what it does", async () => {
+    const { app, backend, update } = setup([
+      thread("t1"),
+      thread("sub", { ...atWork, parentThreadId: "t1" }),
+    ]);
+    const { events } = await openThread(app, "sub");
+
+    backend.followers.get("sub")?.onEvent({
+      type: "snapshot",
+      messages: [message("m1")],
+      steps: [{ id: "s1", kind: "command_execution", running: true }],
+    });
+    update("sub", { status: "completed", activeRunStatus: null });
+
+    assert.deepEqual(
+      events.map(({ event, data }) => {
+        if (event === "snapshot") return [data.thread.state, data.doing];
+        return event === "thread" ? data.state : event === "doing" ? data.doing : event;
+      }),
+      [["running", "Lance une commande"], "completed", null],
     );
   });
 });
