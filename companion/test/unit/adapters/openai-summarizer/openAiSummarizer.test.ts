@@ -14,6 +14,7 @@ class FakeResponsesTransport implements ResponsesTransport {
   answer: { status: number; body: WireJson } = answerWith({
     short: "Les tests passent.",
     decisions: ["On merge ?"],
+    settled: [],
   });
 
   async createResponse(body: WireJson) {
@@ -45,7 +46,7 @@ function setup() {
 
 const REQUEST = {
   request: "Corrige les tests des Reviews",
-  earlier: "",
+  openDecisions: [],
   output: "J'ai corrigé `reviews_test.rb`.",
 };
 
@@ -62,18 +63,20 @@ describe("OpenAiSummarizer", () => {
     assert.match(body.input, /Corrige les tests des Reviews/);
     assert.match(body.input, /J'ai corrigé `reviews_test.rb`./);
     assert.equal(body.text.format.type, "json_schema");
-    assert.deepEqual(body.text.format.schema.required, ["short", "decisions"]);
+    assert.deepEqual(body.text.format.schema.required, ["short", "decisions", "settled"]);
   });
 
-  test("what the agent said before the run is given apart, for the questions still open", async () => {
+  test("the open questions the run did not settle are kept word for word, before its own", async () => {
     const { transport, summarizer } = setup();
+    transport.answer = answerWith({ short: "Fait.", decisions: ["On déploie ?"], settled: [1] });
 
-    await summarizer.summarize({ ...REQUEST, earlier: "Je merge la PR ?" });
+    const summary = await summarizer.summarize({
+      ...REQUEST,
+      openDecisions: ["Quelle base ?", "On merge ?"],
+    });
 
-    assert.match(
-      transport.bodies[0].input,
-      /not answered yet:\n\nJe merge la PR \?\n\nAgent's last messages:\n\nJ'ai corrigé/,
-    );
+    assert.match(transport.bodies[0].input, /1\. Quelle base \?\n\n2\. On merge \?/);
+    assert.deepEqual(summary.decisions, ["On merge ?", "On déploie ?"]);
   });
 
   test("a thread with no request says so instead of an empty one", async () => {
@@ -110,7 +113,7 @@ describe("OpenAiSummarizer", () => {
     const { transport, summarizer } = setup();
     for (const answer of [
       answerWith({ long: "Seulement long." }),
-      answerWith({ short: " ", decisions: [] }),
+      answerWith({ short: " ", decisions: [], settled: [] }),
       answerWith({ short: "Les tests passent." }),
       { status: 200, body: { output: [] } },
       {

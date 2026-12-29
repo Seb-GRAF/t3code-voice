@@ -10,6 +10,7 @@
 import type { Clock } from "../ports/clock.ts";
 import type { AgentRequest, T3Backend, Thread } from "../ports/t3Backend.ts";
 import type { FollowedTask, TaskRegistry } from "../ports/taskRegistry.ts";
+import { openDecisions } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import type { Announcement } from "./announcementText.ts";
 import { awarenessOf, eventKeyOf } from "./awareness.ts";
@@ -39,7 +40,7 @@ export class TaskWatcher {
   private readonly settling = new Map<string, { eventKey: string; cancel: () => void }>();
   /** Announcements being prepared (their summary is being made), by thread id. */
   private readonly preparing = new Map<string, string>();
-  /** Ended runs that left no decision while background work goes on: no news yet, by thread id. */
+  /** Ended runs with no new decision while background work goes on: no news yet, by thread id. */
   private readonly undecided = new Map<string, string>();
   /** The event of each thread when the companion started: old news, by thread id. */
   private oldNews: Map<string, string | null> | null = null;
@@ -173,7 +174,7 @@ export class TaskWatcher {
       });
   }
 
-  /** Null when the run left no decision and its background work goes on. */
+  /** Null when the run left no new decision and its background work goes on. */
   private async announcementOf(
     task: FollowedTask,
     thread: Thread,
@@ -182,12 +183,14 @@ export class TaskWatcher {
     const state = awarenessOf(thread);
     // eventKeyOf gave a key, so there is something to announce.
     if (state === null) throw new Error("Nothing to announce.");
+    const toldDecisions = openDecisions(this.options.registry, thread);
     // A failure is told at once, by its cause, without waiting for a summary.
     const summary =
       state === "completed" || state === "running"
         ? await this.options.summaries.summaryOf(thread, eventKey)
         : null;
-    const decisions = summary?.decisions ?? [];
+    const decisions =
+      summary?.decisions.filter((decision) => !toldDecisions.includes(decision)) ?? [];
     if (state === "running" && decisions.length === 0) return null;
     return {
       threadId: task.threadId,

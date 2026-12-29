@@ -140,7 +140,7 @@ describe("a followed task that completes", () => {
 
     assert.deepEqual(session.spoken, [FINISHED]);
     assert.deepEqual(summarizer.requests, [
-      { request: "Corrige les tests", earlier: "", output: "J'ai corrigé les tests." },
+      { request: "Corrige les tests", openDecisions: [], output: "J'ai corrigé les tests." },
     ]);
   });
 
@@ -299,10 +299,13 @@ describe("a run that leaves decisions to the user", () => {
     assert.equal(push.sent[0]?.state, "waiting_for_input");
   });
 
-  test("the next run gives the summarizer what the user did not answer yet", async () => {
-    const { update, wait, summarizer, backend } = setup();
+  test("a run the user did not start keeps them open, without asking them again", async () => {
+    const { open, update, wait, summarizer, backend } = setup();
+    const session = await open();
+    summarizer.decisions = ASKS;
     update("t1", { status: "completed" });
     await wait(5_000);
+    summarizer.decisions = [];
     backend.messages.get("t1")?.push(
       {
         role: "system",
@@ -322,9 +325,14 @@ describe("a run that leaves decisions to the user", () => {
 
     assert.deepEqual(summarizer.requests.at(-1), {
       request: "Corrige les tests",
-      earlier: "J'ai corrigé les tests.",
+      openDecisions: ASKS,
       output: "Le sous-agent a fini.",
     });
+    assert.equal(
+      session.spoken.at(-1),
+      "«tests Reviews» sur Joombo, c'est plié : Résumé de : Le sous-agent a fini.",
+    );
+    assert.match(session.taskUpdates.at(-1) ?? "", /Ses questions, dans l'ordre : 1\) Le footer/);
   });
 });
 

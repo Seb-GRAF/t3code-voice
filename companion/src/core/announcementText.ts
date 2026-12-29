@@ -14,7 +14,7 @@ export interface Announcement {
   project: string | null;
   /** The short summary of a completed run, or null when there is none. */
   summary: string | null;
-  /** What the agent of a completed run left to the user: `state` is then waiting_for_input. */
+  /** What a completed run newly left to the user: `state` is then waiting_for_input. */
   decisions: string[];
   /** Why a failed run failed, as T3 reports it. */
   error: ThreadError | null;

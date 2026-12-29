@@ -461,7 +461,7 @@ export class InMemoryTaskRegistry implements TaskRegistry {
 /** Answers with a summary built from the request, or fails or waits when told to. */
 export class FakeSummarizer implements Summarizer {
   readonly requests: SummaryRequest[] = [];
-  /** What the agent of the summarized runs leaves to the user. */
+  /** What the agent of the next summarized runs asks the user. */
   decisions: string[] = [];
   /** Makes the next summarize() fail, like OpenAI down. */
   failNext = false;
@@ -479,7 +479,10 @@ export class FakeSummarizer implements Summarizer {
       this.failNext = false;
       throw new Error("OpenAI did not answer.");
     }
-    return { short: `Résumé de : ${request.output}`, decisions: this.decisions };
+    return {
+      short: `Résumé de : ${request.output}`,
+      decisions: [...request.openDecisions, ...this.decisions],
+    };
   }
 
   readonly conversations: ConversationSummaryRequest[] = [];

@@ -39,8 +39,9 @@ const RUN_INSTRUCTIONS = [
   ...SPOKEN_RULES,
   '"short": 1 or 2 sentences: what was done in the last messages.',
   "The developer just heard the name of the task and that it is over: go on from there, never say either again. When something failed or is not done, say it first.",
-  '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 2 short sentences at most. A question in the earlier messages counts until a later message settles it.',
-  'Leave "decisions" empty when the agent asks nothing. An offer to help with anything else, advice, or a remark on what is missing is not a question. Never make one up, and never repeat one in "short".',
+  '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 2 short sentences at most.',
+  'Leave "decisions" empty when the agent asks nothing. An offer to help with anything else, advice, or a remark on what is missing is not a question. Never make one up, never repeat one in "short", and leave out the open questions of earlier runs.',
+  '"settled": the numbers of the open questions that the last messages settle or make pointless. A question they do not mention is still open.',
 ].join("\n");
 
 const CONVERSATION_INSTRUCTIONS = [
@@ -56,8 +57,9 @@ const RUN_SCHEMA = {
   properties: {
     short: { type: "string" },
     decisions: { type: "array", items: { type: "string" } },
+    settled: { type: "array", items: { type: "integer" } },
   },
-  required: ["short", "decisions"],
+  required: ["short", "decisions", "settled"],
   additionalProperties: false,
 };
 
@@ -80,15 +82,13 @@ export class OpenAiSummarizer implements Summarizer {
   }
 
   async summarize(request: SummaryRequest): Promise<TaskSummary> {
-    const earlier =
-      request.earlier === ""
-        ? []
-        : ["Agent's earlier messages, not answered yet:", request.earlier];
+    const open = request.openDecisions;
+    const asked = open.map((question, index) => `${index + 1}. ${question}`);
     const answer = await this.ask(
       RUN_INSTRUCTIONS,
       [
         `User's request: ${request.request ?? "unknown"}`,
-        ...earlier,
+        ...(open.length === 0 ? [] : ["Open questions of earlier runs:", ...asked]),
         "Agent's last messages:",
         request.output,
       ].join("\n\n"),
@@ -96,8 +96,11 @@ export class OpenAiSummarizer implements Summarizer {
       RUN_SCHEMA,
     );
     const short = textIn(answer, "short");
-    if (short === null || !Array.isArray(answer.decisions)) throw new Error(UNEXPECTED_ANSWER);
-    return { short, decisions: answer.decisions };
+    if (short === null || !Array.isArray(answer.decisions) || !Array.isArray(answer.settled)) {
+      throw new Error(UNEXPECTED_ANSWER);
+    }
+    const left = open.filter((_, index) => !answer.settled.includes(index + 1));
+    return { short, decisions: [...left, ...answer.decisions] };
   }
 
   async summarizeConversation(request: ConversationSummaryRequest): Promise<string> {

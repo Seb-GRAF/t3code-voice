@@ -7,6 +7,7 @@ import type { Clock } from "../ports/clock.ts";
 import type { ConversationSummaryRequest, Summarizer, TaskSummary } from "../ports/summarizer.ts";
 import type { T3Backend, Thread, ThreadMessage } from "../ports/t3Backend.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
+import { openDecisions } from "./activity.ts";
 import type { ReadingStatus } from "./awareness.ts";
 import { withTimeout } from "./clock.ts";
 import { errorKind } from "./secrets.ts";
@@ -124,14 +125,14 @@ export class TaskSummaries {
     let summary: TaskSummary | null;
     try {
       const { messages } = await this.options.backend.readThread(thread.id);
-      const { request, earlier, output } = lastRunOf(messages, thread.latestRunId);
+      const { request, output } = lastRunOf(messages, thread.latestRunId);
       if (output === "") return null;
       summary = await withTimeout(
         this.options.clock,
         SUMMARY_TIMEOUT_MS,
         summarizer.summarize({
           request,
-          earlier: earlier.slice(-MAX_OUTPUT_CHARS),
+          openDecisions: openDecisions(this.options.registry, thread),
           output: output.slice(-MAX_OUTPUT_CHARS),
         }),
       );
@@ -156,13 +157,13 @@ export class TaskSummaries {
 
 /**
  * What the user asked, and what the agent answered in the run. Without a run id (an older T3),
- * the run is everything after the last user message. `earlier` is what the agent said since
- * that message in other runs: the result of a subagent starts one without the user.
+ * the run is everything after the last user message. The result of a subagent starts a run
+ * without the user: it still works on their last message.
  */
 function lastRunOf(
   messages: ThreadMessage[],
   runId: string | null,
-): { request: string | null; earlier: string; output: string } {
+): { request: string | null; output: string } {
   const lastUser = messages.findLastIndex((message) => message.role === "user");
   const sinceUser = messages.slice(Math.max(lastUser, 0));
   const run =
@@ -170,19 +171,12 @@ function lastRunOf(
       ? messages.filter((message) => message.runId === runId)
       : sinceUser;
   const request = [...run, ...sinceUser].find((message) => message.role === "user")?.text ?? null;
-  return {
-    request,
-    earlier: saidByAgent(sinceUser.filter((message) => !run.includes(message))),
-    output: saidByAgent(run),
-  };
-}
-
-function saidByAgent(messages: ThreadMessage[]): string {
-  return messages
+  const output = run
     .filter((message) => message.role === "assistant")
     .map((message) => message.text)
     .join("\n\n")
     .trim();
+  return { request, output };
 }
 
 /**
