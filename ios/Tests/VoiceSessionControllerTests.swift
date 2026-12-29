@@ -350,6 +350,72 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertFalse(feedback.actingSoundPlays)
     }
 
+    // MARK: Typing to the assistant
+
+    func testTypingDuringACallSendsTheTextAndShowsItInTheCaptions() async throws {
+        await startLiveSession()
+        transport.responses = [response(204)]
+
+        let sent = await controller.say("Où en est le menu ?")
+
+        XCTAssertTrue(sent)
+        let request = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(request.url, URL(string: "https://voice.example.com/sessions/s1/text"))
+        XCTAssertEqual(transport.jsonBody(of: request), ["text": "Où en est le menu ?"])
+        XCTAssertEqual(controller.captions.turns.map(\.text), ["Où en est le menu ?"])
+        // The voice engine says nothing while the assistant looks for its answer.
+        XCTAssertTrue(controller.answerDue)
+        XCTAssertFalse(feedback.actingSoundPlays)
+        await call.emit(.assistantSpeaks)
+        XCTAssertFalse(controller.answerDue)
+    }
+
+    func testTypingWithoutACallStartsOneAndSendsTheTextOnceItIsLive() async {
+        transport.responses = [opened, response(204), response(204)]
+
+        let accepted = await controller.say("Où en est le menu ?")
+
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(transport.requests.count, 1)
+
+        await call.emit(.sessionStarted)
+
+        // The text comes after "connected", which starts the assistant's first words.
+        XCTAssertEqual(transport.requests.compactMap { transport.jsonBody(of: $0)?["type"] }, ["connected"])
+        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["text": "Où en est le menu ?"])
+        XCTAssertNil(controller.takeWaitingText())
+    }
+
+    func testATextThatStartsNoCallGoesBackToTheField() async {
+        authenticator.allows = false
+
+        let accepted = await controller.say("Où en est le menu ?")
+
+        XCTAssertFalse(accepted)
+        XCTAssertNil(controller.takeWaitingText())
+    }
+
+    func testATextWhoseCallEndsBeforeItIsLiveIsNotLost() async {
+        transport.responses = [opened, response(204)]
+        _ = await controller.say("Où en est le menu ?")
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.takeWaitingText(), "Où en est le menu ?")
+        XCTAssertNil(controller.takeWaitingText())
+    }
+
+    func testTheCaptionsGoAwayWithTheCall() async {
+        await startLiveSession()
+        await call.emit(.transcript(.started(turn: "a", .assistant, "Salut")))
+        XCTAssertEqual(controller.captions.turns.count, 1)
+
+        await controller.end()
+
+        XCTAssertTrue(controller.captions.turns.isEmpty)
+    }
+
     // MARK: Ending
 
     func testTheEndButtonClosesTheMicrophoneAndTheSessionOnTheCompanion() async throws {

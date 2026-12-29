@@ -1,0 +1,233 @@
+import SwiftUI
+
+/// The one text field of the app.
+struct WritingField: View {
+    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
+    @FocusState.Binding var writing: Bool
+    /// The message goes into the agent's current turn, instead of after it.
+    @State private var steers = false
+    @State private var chipWidth: CGFloat = 0
+
+    var body: some View {
+        let field = space.field
+        let hasChip = field == .thread || field == .newThread
+        ZStack(alignment: .bottom) {
+            TextField(placeholder, text: text, axis: .vertical)
+                .lineLimit(1...7)
+                .focused($writing)
+                .foregroundStyle(Color.ink)
+                .tint(Color.yours)
+                .submitLabel(field == .search ? .search : .send)
+                .padding(.leading, 18)
+                .padding(.trailing, isRoomy ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
+                .padding(.top, 15)
+                .padding(.bottom, isRoomy ? 56 : 15)
+                .frame(minHeight: SpaceLayout.bar)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                if hasChip {
+                    chips.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
+                }
+                if let button { button.transition(.scale(scale: 0.4).combined(with: .opacity)) }
+            }
+            .padding(6)
+        }
+        .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
+        .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
+        .onChange(of: text.wrappedValue) { _, new in
+            // The return key sends, except where a text can have several lines.
+            guard field == .assistant || field == .search, new.contains("\n") else { return }
+            text.wrappedValue = new.replacing("\n", with: "")
+            if field == .assistant { send() } else { writing = false }
+        }
+    }
+
+    /// Text on its own lines, and the choices under it.
+    private var isRoomy: Bool {
+        space.field == .newThread || space.field == .thread && (writing || !text.wrappedValue.isEmpty)
+    }
+
+    private var text: Binding<String> {
+        @Bindable var space = space
+        switch space.field {
+        case .assistant: return $space.callText
+        case .search: return $space.search
+        case .newThread: return Binding { space.newThread?.text ?? "" } set: { space.newThread?.text = $0 }
+        case .thread:
+            guard let thread = space.thread else { return .constant("") }
+            return Binding { thread.draft } set: { thread.draft = $0 }
+        }
+    }
+
+    private var placeholder: String {
+        switch space.field {
+        case .assistant: "Écris à T3"
+        case .search: "Chercher un thread"
+        case .newThread: "Que faut-il faire ?"
+        case .thread: takesAnswer ? "Ta réponse" : "Message"
+        }
+    }
+
+    /// The text answers the question on screen.
+    private var takesAnswer: Bool {
+        guard let thread = space.thread else { return false }
+        return thread.answers?.next?.allowsFreeAnswer == true || thread.request == nil && thread.decisions?.next != nil
+    }
+
+    // MARK: Under the text
+
+    @ViewBuilder
+    private var chips: some View {
+        HStack(spacing: 6) {
+            if space.field == .thread, space.thread?.isRunning == true, !text.wrappedValue.isEmpty {
+                Button(steers ? "Tout de suite" : "Après ce tour") { steers.toggle() }
+                    .buttonStyle(ChipStyle())
+                    .accessibilityHint("Change quand l'agent reçoit le message")
+            }
+            if let choice = space.model(in: store.catalog) {
+                ModelChip(choice: choice, catalog: store.catalog, isShort: !isRoomy, isOpen: space.choosesModel) {
+                    space.choosesModel.toggle()
+                    writing = !space.choosesModel && space.newThread != nil
+                }
+            }
+        }
+    }
+
+    private var button: FieldButton? {
+        if space.field == .search {
+            return space.search.isEmpty ? nil : FieldButton(title: "Effacer", symbol: "xmark", strong: false) { space.search = "" }
+        }
+        if !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return FieldButton(title: "Envoyer", symbol: "arrow.up", strong: true, action: send)
+        }
+        if space.field == .thread, let thread = space.thread, thread.isRunning {
+            return FieldButton(title: "Arrêter l'agent", symbol: "stop.fill", strong: false) {
+                Task { await store.stop(thread.id) }
+            }
+        }
+        return nil
+    }
+
+    private func send() {
+        let words = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        switch space.field {
+        case .search: break
+        case .assistant:
+            space.callText = ""
+            writing = false
+            space.flight = OrbFlight(place: SIMD2(0, -2.2), leaves: false, isUser: true)
+            Task { if await !session.say(words) { space.callText = words } }
+        case .newThread:
+            guard let draft = space.newThread else { return }
+            writing = false
+            Task {
+                if let id = await store.start(in: draft.project, text: words, model: draft.model) {
+                    space.closeWriting()
+                    space.open(store.open(id))
+                }
+            }
+        case .thread:
+            guard let thread = space.thread else { return }
+            writing = false
+            space.flight = OrbFlight(place: SIMD2(-0.7, 2), leaves: true, isUser: true)
+            Task { await send(words, to: thread) }
+        }
+    }
+
+    private func send(_ words: String, to thread: OpenThread) async {
+        if takesAnswer {
+            thread.draft = ""
+            if let question = thread.answers?.next {
+                await thread.answer(question, with: [words])
+            } else {
+                await thread.answerDecision(words)
+            }
+        } else {
+            await thread.send(mode: thread.isRunning && steers ? .steer : .queue)
+            steers = false
+        }
+    }
+}
+
+private struct FieldButton: View {
+    let title: String
+    let symbol: String
+    let strong: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, systemImage: symbol, action: action)
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.bold))
+            .foregroundStyle(strong ? Color.ground : Color.ink)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 40, height: 40)
+            .background(strong ? Color.yours : Color.ink.opacity(0.08), in: .circle)
+            .contentShape(.circle.inset(by: -4))
+    }
+}
+
+/// The model that will answer, and how hard it will think.
+private struct ModelChip: View {
+    let choice: ModelChoice
+    let catalog: ModelCatalog?
+    /// Only the effort dial, next to a text on one line.
+    let isShort: Bool
+    let isOpen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let model = catalog?.model(of: choice), effort = catalog?.effort(of: choice)
+        let name = model?.name ?? choice.model
+        let efforts = model?.efforts ?? [], level = efforts.count > 1 ? efforts.firstIndex { $0 == effort } : nil
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if !isShort || level == nil { Text(name) }
+                // The bead of the effort dial, as small as it gets.
+                if let level {
+                    Capsule()
+                        .frame(width: 22, height: 2)
+                        .opacity(0.4)
+                        .overlay(alignment: .leading) {
+                            Circle()
+                                .frame(width: 7, height: 7)
+                                .offset(x: 15 * CGFloat(level) / CGFloat(efforts.count - 1))
+                        }
+                }
+            }
+        }
+        .buttonStyle(ChipStyle(isOpen: isOpen))
+        .accessibilityLabel("Modèle : \([name, effort?.label].compactMap { $0 }.joined(separator: ", "))")
+    }
+}
+
+private struct ChipStyle: ButtonStyle {
+    var isOpen = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isOpen ? Color.yours : Color.inkSoft)
+            .lineLimit(1)
+            .padding(.horizontal, 13)
+            .frame(height: 40)
+            .background(Color.ink.opacity(0.05), in: .capsule)
+            .contentShape(.capsule.inset(by: -4))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+extension Space {
+    /// The model of what the text field writes to.
+    func model(in catalog: ModelCatalog?) -> ModelChoice? {
+        if let draft = newThread { return draft.model ?? draft.project.defaultModel ?? catalog?.defaultModel }
+        return thread?.model
+    }
+
+    func choose(_ model: ModelChoice) {
+        if newThread != nil { newThread?.model = model } else { thread?.nextModel = model }
+    }
+}

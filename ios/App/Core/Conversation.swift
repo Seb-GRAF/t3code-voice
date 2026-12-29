@@ -1,0 +1,168 @@
+import Foundation
+
+/// One message of a thread. Its text grows while the agent writes it.
+struct ThreadMessage: Decodable, Equatable, Identifiable {
+    enum Role: String, Decodable { case user, assistant }
+
+    struct Attachment: Decodable, Hashable, Identifiable {
+        let id: String
+        let name: String
+    }
+
+    let id: String
+    let role: Role
+    /// Markdown, as the agent wrote it.
+    var text: String
+    var createdAt: Date
+    var streaming: Bool
+    /// Pictures the user attached.
+    var attachments: [Attachment]
+}
+
+/// What an agent asks before it goes on.
+enum AgentRequest: Decodable, Equatable, Identifiable {
+    struct Question: Decodable, Equatable, Identifiable {
+        struct Option: Decodable, Hashable {
+            let label: String
+            let value: String
+        }
+
+        let id: String
+        let text: String
+        let options: [Option]
+        let multiSelect: Bool
+        let allowsFreeAnswer: Bool
+    }
+
+    struct Permission: Decodable, Equatable {
+        let id: String
+        /// What the agent wants to do: a command, a file...
+        let permission: String
+        let prompt: String?
+        let reason: String?
+    }
+
+    case questions(id: String, [Question])
+    case permission(Permission)
+    /// A secret or a sign-in: only T3 can answer it.
+    case answerInT3(id: String)
+
+    var id: String {
+        switch self {
+        case let .questions(id, _), let .answerInT3(id): id
+        case let .permission(permission): permission.id
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, type, questions }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(String.self, forKey: .id)
+        switch try container.decode(String.self, forKey: .type) {
+        case "questions": self = .questions(id: id, try container.decode([Question].self, forKey: .questions))
+        case "permission": self = .permission(try Permission(from: decoder))
+        default: self = .answerInT3(id: id)
+        }
+    }
+}
+
+struct MessagePage: Decodable {
+    let messages: [ThreadMessage]
+    let older: String?
+}
+
+/// What `GET /threads/:id/events` sends.
+enum ThreadEvent: Equatable {
+    struct Snapshot: Decodable, Equatable {
+        let thread: ThreadItem
+        let messages: [ThreadMessage]
+        let older: String?
+        let request: AgentRequest?
+        let doing: String?
+    }
+
+    case snapshot(Snapshot)
+    case message(ThreadMessage)
+    case thread(ThreadItem)
+    case request(AgentRequest?)
+    case doing(String?)
+}
+
+/// What `GET /events` sends.
+enum ListEvent: Equatable {
+    case thread(ThreadItem)
+    case removed(id: String)
+    case focus(ThreadFocus)
+}
+
+/// When the agent gets a message written during its turn.
+enum SendMode: String, Encodable {
+    /// After the turn.
+    case queue
+    /// Into the turn.
+    case steer
+}
+
+/// The user's answers to an agent's questions, one question at a time.
+struct QuestionAnswers: Equatable {
+    let questions: [AgentRequest.Question]
+    private(set) var values: [String: [String]] = [:]
+
+    init(_ questions: [AgentRequest.Question]) {
+        self.questions = questions
+    }
+
+    /// The question to show: the first one without an answer.
+    var next: AgentRequest.Question? {
+        questions.first { values[$0.id] == nil }
+    }
+
+    mutating func answer(_ question: AgentRequest.Question, with values: [String]) {
+        self.values[question.id] = values
+    }
+
+    /// Goes back to the question before the one on screen.
+    mutating func undo() {
+        guard let last = questions.last(where: { values[$0.id] != nil }) else { return }
+        values[last.id] = nil
+    }
+}
+
+/// The user's answers to the questions a finished run left open. They go to the agent as one
+/// message, because the first message starts its next run.
+struct DecisionAnswers: Equatable {
+    private(set) var decisions: [String]
+    private(set) var answers: [String] = []
+    /// With several decisions, the agent must read which one each answer is for.
+    private let quotes: Bool
+
+    init(_ decisions: [String]) {
+        self.decisions = decisions
+        quotes = decisions.count > 1
+    }
+
+    /// The decision to show, or nil once each one has its answer.
+    var next: String? {
+        answers.count < decisions.count ? decisions[answers.count] : nil
+    }
+
+    mutating func answer(_ text: String) {
+        answers.append(text)
+    }
+
+    mutating func undo() {
+        answers.removeLast()
+    }
+
+    /// Leaves the decision on screen for later: the agent hears nothing about it.
+    mutating func putOff() {
+        decisions.remove(at: answers.count)
+    }
+
+    /// What the agent reads.
+    var message: String {
+        guard quotes else { return answers[0] }
+        return zip(decisions, answers).map { "> \($0)\n\n\($1)" }.joined(separator: "\n\n")
+    }
+}

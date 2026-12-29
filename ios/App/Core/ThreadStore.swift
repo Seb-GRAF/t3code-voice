@@ -1,0 +1,172 @@
+import Foundation
+import Observation
+
+/// Whether a screen follows the companion's changes.
+enum FollowStatus: Equatable {
+    case loading
+    case live
+    /// Why it does not follow them now. It tries again by itself.
+    case lost(String)
+}
+
+/// The threads of T3 kept up to date, and the models and projects to start one with.
+@MainActor
+@Observable
+final class ThreadStore {
+    /// Newest first, as the companion sends them.
+    private(set) var threads: [ThreadItem] = []
+    private(set) var status = FollowStatus.loading
+    private(set) var catalog: ModelCatalog?
+    /// During a call, the thread the assistant just acted on or talks about.
+    private(set) var focus: ThreadFocus?
+    /// The last thread whose agent finished, or stopped to ask something.
+    private(set) var news: ThreadItem?
+    /// What the search finds in all the threads. Nil when nothing is searched.
+    private(set) var found: [ThreadItem]?
+    /// What the last action could not do, to say once.
+    var problem: String?
+
+    private var older: String?
+    private var loadsOlder = false
+    /// Kept for as long as the app runs: a thread opens at once the second time, with the text
+    /// the user was writing.
+    private var opened: [String: OpenThread] = [:]
+
+    private let client: CompanionClient
+    private let authenticator: Authenticator
+    /// The companion refused this iPhone: only pairing again helps.
+    private let onUnauthorized: @MainActor () async -> Void
+    private let sleep: (TimeInterval) async -> Void
+
+    init(
+        client: CompanionClient,
+        authenticator: Authenticator,
+        onUnauthorized: @escaping @MainActor () async -> Void,
+        sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.client = client
+        self.authenticator = authenticator
+        self.onUnauthorized = onUnauthorized
+        self.sleep = sleep
+    }
+
+    var focusedThread: ThreadItem? {
+        threads.first { $0.id == focus?.threadId }
+    }
+
+    func thread(_ id: String) -> ThreadItem? {
+        threads.first { $0.id == id }
+    }
+
+    /// Follows the threads until the task is cancelled, when the app leaves the screen.
+    func follow() async {
+        var delay = 1.0
+        while !Task.isCancelled {
+            do {
+                // First, so that no change is missed while the list loads.
+                let events = try await client.listEvents()
+                let page = try await client.threads()
+                (threads, older) = (page.threads, page.older)
+                (status, delay) = (.live, 1)
+                catalog = try await client.models()
+                for try await event in events { apply(event) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if await isRefused(error) { return }
+                status = .lost(companionMessage(for: error))
+            }
+            await sleep(delay)
+            delay = min(delay * 2, 15)
+        }
+    }
+
+    /// Another companion can be paired next: nothing of this one stays.
+    func forget() {
+        (threads, older, status, catalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
+        opened = [:]
+    }
+
+    func apply(_ event: ListEvent) {
+        switch event {
+        case let .thread(thread):
+            if self.thread(thread.id)?.state == .running, thread.state != .running { news = thread }
+            threads.removeAll { $0.id == thread.id }
+            threads.insert(thread, at: threads.firstIndex { $0.updatedAt < thread.updatedAt } ?? threads.endIndex)
+        case let .removed(id):
+            threads.removeAll { $0.id == id }
+        case let .focus(focus):
+            self.focus = focus
+        }
+    }
+
+    /// The call is over: the assistant talks about nothing any more.
+    func clearFocus() {
+        focus = nil
+    }
+
+    func loadOlder() async {
+        guard let older, !loadsOlder else { return }
+        loadsOlder = true
+        defer { loadsOlder = false }
+        guard let page = try? await client.threads(before: older) else { return }
+        let known = Set(threads.map(\.id))
+        threads += page.threads.filter { !known.contains($0.id) }
+        self.older = page.older
+    }
+
+    /// Shows at once what the loaded threads hold, then what the companion finds in all of them.
+    func search(_ text: String) async {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else {
+            found = nil
+            return
+        }
+        found = threads.filter {
+            $0.title.localizedStandardContains(words) || $0.project?.title.localizedStandardContains(words) == true
+        }
+        // The user is still typing: the next key cancels this search.
+        await sleep(0.25)
+        guard !Task.isCancelled, let page = try? await client.threads(search: words), !Task.isCancelled else { return }
+        found = page.threads
+    }
+
+    func open(_ id: String) -> OpenThread {
+        if let thread = opened[id] { return thread }
+        let thread = OpenThread(id: id, item: thread(id), client: client, authenticator: authenticator, store: self)
+        opened[id] = thread
+        return thread
+    }
+
+    /// The id of the new thread, or nil when it could not start.
+    func start(in project: ModelCatalog.Project, text: String, model: ModelChoice?) async -> String? {
+        var id: String?
+        await attempt { id = try await client.startThread(projectId: project.id, text: text, model: model) }
+        return id
+    }
+
+    func settle(_ id: String) async {
+        await attempt { try await client.settle(id) }
+    }
+
+    func stop(_ id: String) async {
+        await attempt { try await client.stop(id) }
+    }
+
+    /// True when it worked. Otherwise `problem` says why.
+    @discardableResult
+    func attempt(_ action: () async throws -> Void) async -> Bool {
+        do {
+            try await action()
+            return true
+        } catch {
+            if await !isRefused(error) { problem = companionMessage(for: error) }
+            return false
+        }
+    }
+
+    func isRefused(_ error: Error) async -> Bool {
+        guard let error = error as? CompanionError, error == .unauthorized || error == .notPaired else { return false }
+        await onUnauthorized()
+        return true
+    }
+}

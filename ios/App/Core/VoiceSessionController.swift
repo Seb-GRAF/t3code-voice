@@ -92,7 +92,8 @@ enum SessionFailure: Equatable {
 
 /// Face ID, or the device passcode when Face ID fails.
 protocol Authenticator {
-    func authenticate() async -> Bool
+    /// The reason is what iOS shows with the passcode.
+    func authenticate(to reason: String) async -> Bool
 }
 
 enum VoiceCallError: Error {
@@ -122,6 +123,8 @@ enum VoiceCallEvent: Equatable {
     case headsetLost
     /// The user pressed the AirPods stem: iOS asks to mute or unmute.
     case headsetMuteChanged(muted: Bool)
+    /// What one side says, for the captions.
+    case transcript(Transcript)
 }
 
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
@@ -143,6 +146,8 @@ protocol VoiceCall: AnyObject {
     func hangUp()
     /// Sends silence instead of the microphone, or the microphone again.
     func setMuted(_ muted: Bool)
+    /// The orb asks at each frame it draws, so nothing is measured while it is hidden.
+    func levels() -> VoiceLevels
 }
 
 enum SessionSound {
@@ -177,6 +182,14 @@ final class VoiceSessionController: ObservableObject {
     /// The voice goes to the iPhone speaker. Off at the start of each session: an answer about
     /// the code must not play aloud in a room by surprise (decided by Thomas in #19).
     @Published private(set) var speaker = false
+    /// The assistant acts, and did not tell the result yet.
+    @Published private(set) var acting = false
+    /// The user typed to the assistant, which did not start to answer yet. The voice engine
+    /// says nothing about this wait, and it makes no sound.
+    @Published private(set) var answerDue = false
+    /// When the current call was first live.
+    @Published private(set) var liveSince: Date?
+    let captions = Captions()
 
     private let client: CompanionClient
     private let authenticator: Authenticator
@@ -192,8 +205,8 @@ final class VoiceSessionController: ObservableObject {
     private var session: OpenedSession?
     /// What the user last asked for. A call that comes back after a network loss finds it again.
     private var microphoneOpen = false
-    /// The assistant acts, and did not tell the result yet.
-    private var acting = false
+    /// What the user typed before the call could take it.
+    private var waitingText: String?
     private var resultArrived = false
     /// When the connection dropped, until a new one works.
     private var lostAt: Date?
@@ -222,7 +235,7 @@ final class VoiceSessionController: ObservableObject {
         guard state == .idle, client.isPaired else { return }
         lastFailure = nil
         show(.authenticating)
-        guard await authenticator.authenticate() else {
+        guard await authenticator.authenticate(to: "Démarrer une conversation avec T3") else {
             show(.idle)
             return
         }
@@ -249,6 +262,26 @@ final class VoiceSessionController: ObservableObject {
             guard isCurrent(call) else { return }
             await finish(.error(SessionFailure(error)))
         }
+    }
+
+    /// What the user types to the assistant. With no conversation running, it starts one, and the
+    /// text goes out once it is live. False when the text could not go: the field keeps it.
+    func say(_ text: String) async -> Bool {
+        if state.isLive { return await deliver(text) }
+        waitingText = text
+        await start()
+        if state == .idle { waitingText = nil }
+        return state != .idle
+    }
+
+    /// The text that a call which ended too early never sent.
+    func takeWaitingText() -> String? {
+        defer { waitingText = nil }
+        return waitingText
+    }
+
+    func levels() -> VoiceLevels {
+        call?.levels() ?? VoiceLevels()
     }
 
     /// The Mute/Unmute button, in the app or on the Live Activity.
@@ -293,6 +326,7 @@ final class VoiceSessionController: ObservableObject {
             // while connecting.
             call.setMuted(!microphoneOpen)
             show(.live(muted: !microphoneOpen))
+            if liveSince == nil { liveSince = now() }
             feedback.play(.start)
             let lostAt = self.lostAt
             self.lostAt = nil
@@ -305,6 +339,7 @@ final class VoiceSessionController: ObservableObject {
             } else {
                 try? await client.send(.connected, in: session)
             }
+            if let text = waitingText, await deliver(text) { waitingText = nil }
         case .sessionClosed:
             await finish(.voice)
         case .userSpeaks:
@@ -316,6 +351,7 @@ final class VoiceSessionController: ObservableObject {
         case .assistantLearns:
             resultArrived = true
         case .assistantSpeaks:
+            answerDue = false
             // Words before the result ("je m'en occupe") only put the sound off.
             if resultArrived { stopActing() } else if acting { feedback.playActingSound() }
         case .routeChanged:
@@ -333,7 +369,16 @@ final class VoiceSessionController: ObservableObject {
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)
+        case let .transcript(transcript):
+            captions.read(transcript)
         }
+    }
+
+    private func deliver(_ text: String) async -> Bool {
+        guard let session, (try? await client.say(text, in: session)) == true else { return false }
+        captions.typed(text)
+        answerDue = true
+        return true
     }
 
     /// Tries for a minute, without Face ID: it is the same conversation. The companion closes
@@ -342,6 +387,7 @@ final class VoiceSessionController: ObservableObject {
         let lostAt = now()
         self.lostAt = lostAt
         stopActing()
+        answerDue = false
         call.setMuted(true)
         show(.reconnecting)
         feedback.play(.lost)
@@ -397,6 +443,9 @@ final class VoiceSessionController: ObservableObject {
         lostAt = nil
         stopActing()
         showSpeaker(false)
+        captions.clear()
+        answerDue = false
+        liveSince = nil
         let session = self.session
         self.session = nil
         // After `session.closed` the companion has nothing left to close.

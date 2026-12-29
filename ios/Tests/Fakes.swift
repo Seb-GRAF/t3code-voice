@@ -7,6 +7,8 @@ import Foundation
 final class FakeTransport: HTTPTransport {
     private(set) var requests: [URLRequest] = []
     var responses: [HTTPResponse] = []
+    /// The lines of the next streams, one array for each. A stream stays open after its last line.
+    var streams: [[String]] = []
     /// Runs while a request waits for its answer, like the user acting during a slow network.
     var whileWaiting: (() async -> Void)?
 
@@ -15,6 +17,15 @@ final class FakeTransport: HTTPTransport {
         await whileWaiting?()
         guard !responses.isEmpty else { throw URLError(.cannotConnectToHost) }
         return responses.removeFirst()
+    }
+
+    func stream(_ request: URLRequest) async throws -> HTTPStream {
+        requests.append(request)
+        guard !streams.isEmpty else { throw URLError(.cannotConnectToHost) }
+        let lines = streams.removeFirst()
+        return HTTPStream(status: 200, headers: [:], lines: AsyncThrowingStream { continuation in
+            lines.forEach { continuation.yield($0) }
+        })
     }
 
     /// The JSON body of a request, decoded as a dictionary.
@@ -45,7 +56,7 @@ final class FakeAuthenticator: Authenticator {
     var allows = true
     private(set) var askCount = 0
 
-    func authenticate() async -> Bool {
+    func authenticate(to reason: String) async -> Bool {
         askCount += 1
         return allows
     }
@@ -100,6 +111,8 @@ final class FakeVoiceCall: VoiceCall {
     }
 
     var outputIsSpeaker: Bool { speakerOn }
+
+    func levels() -> VoiceLevels { VoiceLevels() }
 
     /// iOS moves the voice off the speaker, as when AirPods connect, and reports the new route.
     func leaveSpeaker() async {

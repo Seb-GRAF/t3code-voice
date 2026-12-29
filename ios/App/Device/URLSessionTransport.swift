@@ -12,11 +12,43 @@ struct URLSessionTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let (data, response) = try await Self.session.data(for: request)
+        let (status, headers) = try Self.head(of: response)
+        return HTTPResponse(status: status, headers: headers, body: data)
+    }
+
+    func stream(_ request: URLRequest) async throws -> HTTPStream {
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        let (status, headers) = try Self.head(of: response)
+        let lines = AsyncThrowingStream<String, Error> { continuation in
+            let reading = Task {
+                // `bytes.lines` leaves out the empty lines, which end the server's events.
+                var line: [UInt8] = []
+                do {
+                    for try await byte in bytes {
+                        if byte == UInt8(ascii: "\n") {
+                            continuation.yield(String(decoding: line, as: UTF8.self))
+                            line.removeAll(keepingCapacity: true)
+                        } else {
+                            line.append(byte)
+                        }
+                    }
+                    if !line.isEmpty { continuation.yield(String(decoding: line, as: UTF8.self)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reading.cancel() }
+        }
+        return HTTPStream(status: status, headers: headers, lines: lines)
+    }
+
+    private static func head(of response: URLResponse) throws -> (Int, [String: String]) {
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var headers: [String: String] = [:]
         for (name, value) in http.allHeaderFields {
             if let name = name as? String, let value = value as? String { headers[name.lowercased()] = value }
         }
-        return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+        return (http.statusCode, headers)
     }
 }

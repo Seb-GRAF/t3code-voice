@@ -1,0 +1,188 @@
+import SwiftUI
+
+/// What the thread waits for from the user, at the end of the conversation: a question, an open
+/// decision, or a permission. Own words go in the text field.
+struct RequestView: View {
+    let thread: OpenThread
+
+    var body: some View {
+        Group {
+            switch thread.request {
+            case .questions:
+                if let answers = thread.answers, let question = answers.next {
+                    QuestionView(
+                        thread: thread,
+                        question: question,
+                        step: answers.questions.firstIndex(of: question)! + 1,
+                        count: answers.questions.count
+                    )
+                    .id(question.id)
+                }
+            case let .permission(permission):
+                PermissionView(thread: thread, permission: permission)
+            case .answerInT3:
+                Text("Cette réponse contient un secret ou une connexion : donne-la dans T3 Code, sur ton Mac.")
+                    .foregroundStyle(Color.yours)
+            case nil:
+                if let decisions = thread.decisions, let decision = decisions.next {
+                    DecisionView(
+                        thread: thread,
+                        decision: decision,
+                        step: decisions.answers.count + 1,
+                        count: decisions.decisions.count
+                    )
+                    .id(decision)
+                }
+            }
+        }
+        .transition(.asymmetric(
+            insertion: .offset(x: 40).combined(with: .opacity),
+            removal: .offset(x: -40).combined(with: .opacity)
+        ))
+        .animation(Space.spring, value: thread.answers)
+        .animation(Space.spring, value: thread.decisions)
+        .animation(Space.spring, value: thread.request)
+    }
+}
+
+/// The question, how many are left, and the way back to the one before.
+private struct AskedText: View {
+    let text: String
+    let step: Int
+    let count: Int
+    let onBack: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if count > 1 {
+                HStack {
+                    Text("\(step) sur \(count)").font(.footnote.weight(.semibold)).foregroundStyle(Color.inkSoft)
+                    Spacer()
+                    if step > 1 {
+                        Button("Revenir", action: onBack)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Color.inkSoft)
+                            .frame(minHeight: 44)
+                    }
+                }
+            }
+            Text(text).font(.title3.weight(.semibold)).foregroundStyle(Color.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct QuestionView: View {
+    let thread: OpenThread
+    let question: AgentRequest.Question
+    let step: Int
+    let count: Int
+    @State private var chosen: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AskedText(text: question.text, step: step, count: count) { thread.answers?.undo() }
+                .padding(.bottom, 4)
+            ForEach(question.options, id: \.value) { option in
+                Button {
+                    if question.multiSelect {
+                        chosen.formSymmetricDifference([option.value])
+                    } else {
+                        answer([option.value])
+                    }
+                } label: {
+                    HStack {
+                        Text(option.label).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        if question.multiSelect {
+                            Image(systemName: chosen.contains(option.value) ? "checkmark.circle.fill" : "circle")
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                }
+                .buttonStyle(.answer)
+                .accessibilityAddTraits(chosen.contains(option.value) ? .isSelected : [])
+            }
+            if question.multiSelect {
+                Button { answer(question.options.map(\.value).filter(chosen.contains)) } label: {
+                    Text("Valider").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.strongAnswer)
+                .disabled(chosen.isEmpty)
+                .opacity(chosen.isEmpty ? 0.4 : 1)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: chosen)
+    }
+
+    private func answer(_ values: [String]) {
+        Task { await thread.answer(question, with: values) }
+    }
+}
+
+/// A question to answer, or something the user must do on their side.
+private struct DecisionView: View {
+    let thread: OpenThread
+    let decision: String
+    let step: Int
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AskedText(text: decision, step: step, count: count) { thread.decisions?.undo() }
+            if decision.hasSuffix("?") {
+                HStack(spacing: 10) {
+                    choice("Oui") { await thread.answerDecision("Oui") }
+                    choice("Non") { await thread.answerDecision("Non") }
+                }
+                Button("Choisis pour moi") { Task { await thread.answerDecision("Choisis pour moi") } }
+                    .foregroundStyle(Color.ink)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+                HStack(spacing: 10) {
+                    choice("Plus tard") { await thread.putOffDecision() }
+                    choice("C'est fait") { await thread.answerDecision("C'est fait") }
+                }
+            }
+        }
+    }
+
+    private func choice(_ words: String, action: @escaping () async -> Void) -> some View {
+        Button { Task { await action() } } label: { Text(words).frame(maxWidth: .infinity) }
+            .buttonStyle(.answer)
+    }
+}
+
+/// Allowing asks for Face ID: it lets the agent act on the Mac.
+private struct PermissionView: View {
+    let thread: OpenThread
+    let permission: AgentRequest.Permission
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(permission.prompt ?? "L'agent demande ton accord")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.ink)
+            if let reason = permission.reason { Text(reason).foregroundStyle(Color.ink) }
+            Text(permission.permission)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Color.ink)
+                .textSelection(.enabled)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.surface, in: .rect(cornerRadius: 14, style: .continuous))
+            HStack(spacing: 10) {
+                Button { decide(allow: false) } label: { Text("Refuser").frame(maxWidth: .infinity) }
+                    .buttonStyle(.answer)
+                Button { decide(allow: true) } label: {
+                    Label("Autoriser", systemImage: "faceid").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.strongAnswer)
+            }
+        }
+    }
+
+    private func decide(allow: Bool) {
+        Task { await thread.decide(permission, allow: allow) }
+    }
+}
