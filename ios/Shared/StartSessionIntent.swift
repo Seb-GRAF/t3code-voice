@@ -8,7 +8,7 @@ import AppIntents
 /// this intent for the control, but only the app runs it.
 struct StartSessionIntent: AppIntent {
     static let title: LocalizedStringResource = "Parler à T3"
-    static let description = IntentDescription("Démarre une conversation vocale avec T3, après Face ID.")
+    static let description = IntentDescription("Démarre une conversation vocale avec T3.")
     static let openAppWhenRun = true
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
 

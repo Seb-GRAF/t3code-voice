@@ -16,6 +16,7 @@ final class VoiceSessionControllerTests: XCTestCase {
     private var transport: FakeTransport!
     private var store: InMemoryConnectionStore!
     private var authenticator: FakeAuthenticator!
+    private var settings: AppSettings!
     private var calls: [FakeVoiceCall] = []
     private var feedback: FakeFeedback!
     private var controller: VoiceSessionController!
@@ -28,6 +29,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         transport = FakeTransport()
         store = InMemoryConnectionStore(paired)
         authenticator = FakeAuthenticator()
+        settings = newSettings()
         calls = []
         feedback = FakeFeedback()
         controller = makeController()
@@ -94,6 +96,31 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         await controller.start()
 
+        XCTAssertEqual(authenticator.askCount, 2)
+    }
+
+    func testWithFaceIDOffACallStartsAtOnce() async {
+        settings.asksFaceID = false
+
+        await startLiveSession()
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(authenticator.askCount, 0)
+        XCTAssertEqual(feedback.shown, [.connecting, .live(muted: true)])
+    }
+
+    func testTurningFaceIDOffNeedsFaceIDAndTurningItOnDoesNot() async {
+        authenticator.allows = false
+        await controller.setAsksFaceID(false)
+        XCTAssertTrue(settings.asksFaceID)
+
+        authenticator.allows = true
+        await controller.setAsksFaceID(false)
+        XCTAssertFalse(settings.asksFaceID)
+        XCTAssertEqual(authenticator.askCount, 2)
+
+        await controller.setAsksFaceID(true)
+        XCTAssertTrue(settings.asksFaceID)
         XCTAssertEqual(authenticator.askCount, 2)
     }
 
@@ -300,6 +327,201 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .idle)
         XCTAssertTrue(call.hungUp)
         XCTAssertEqual(try XCTUnwrap(transport.requests.last).httpMethod, "DELETE")
+    }
+
+    // MARK: Push to talk
+
+    func testAFingerOnTheOrbOpensTheMicrophoneAndClosesItWhenItLeaves() async {
+        settings.microphone = .hold
+        await startLiveSession()
+        transport.responses = [response(204), response(204)]
+
+        await controller.hold(true)
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(call.muted)
+        XCTAssertTrue(controller.isHeld)
+
+        await controller.hold(false)
+        // The orb reports the end of a short press as a tap too.
+        await controller.tap()
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+        XCTAssertFalse(controller.isHeld)
+        XCTAssertEqual(transport.requests.suffix(2).map { transport.jsonBody(of: $0) }, [["type": "unmute"], ["type": "mute"]])
+    }
+
+    func testATapStillStartsTheCallWithTheMicrophoneClosed() async {
+        settings.microphone = .hold
+        transport.responses = [opened, response(204)]
+
+        await controller.hold(true)
+        await controller.hold(false)
+        await controller.tap()
+        await call.emit(.sessionStarted)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+    }
+
+    func testWhatCannotHoldOpensTheMicrophoneWithAPressAndClosesItWithAnother() async {
+        settings.microphone = .hold
+        await startLiveSession()
+
+        await call.emit(.headsetMuteChanged(muted: false))
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(controller.isHeld)
+        // The Live Activity.
+        await controller.toggleMute()
+        XCTAssertEqual(controller.state, .live(muted: true))
+    }
+
+    func testAFingerThatLeftWhileTheCallWasLostDoesNotFindTheMicrophoneOpenAgain() async {
+        settings.microphone = .hold
+        await startLiveSession()
+        await controller.hold(true)
+        transport.responses = [openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in
+            await controller.hold(false)
+            await call.emit(.sessionStarted)
+        }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+    }
+
+    func testInTheOtherModesAFingerOnTheOrbOnlyTaps() async {
+        for mode in [MicrophoneMode.tap, .open] {
+            settings.microphone = mode
+            controller = makeController()
+            transport.responses = [opened, response(204), response(204)]
+            await controller.start()
+            await calls.last!.emit(.sessionStarted)
+            let before = controller.state
+
+            await controller.hold(true)
+            await controller.hold(false)
+
+            XCTAssertEqual(controller.state, before)
+            await controller.tap()
+            XCTAssertNotEqual(controller.state, before)
+        }
+    }
+
+    // MARK: Microphone open from the start
+
+    func testTheMicrophoneOpensWithTheCallAndTheCompanionKnows() async {
+        settings.microphone = .open
+        transport.responses = [opened, response(204), response(204)]
+        await controller.start()
+        await call.emit(.sessionStarted)
+
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(call.muted)
+        // The companion counts every new session as muted.
+        XCTAssertEqual(transport.requests.compactMap { transport.jsonBody(of: $0)?["type"] }, ["connected", "unmute"])
+        XCTAssertEqual(feedback.sounds, [.start])
+    }
+
+    func testAMicrophoneTheUserClosedStaysClosedAfterALoss() async {
+        settings.microphone = .open
+        await startLiveSession()
+        await controller.tap()
+        XCTAssertEqual(controller.state, .live(muted: true))
+        transport.responses = [openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in await call.emit(.sessionStarted) }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+    }
+
+    func testRemovingTheAirPodsClosesAMicrophoneThatIsAlwaysOpen() async {
+        settings.microphone = .open
+        await startLiveSession()
+
+        await call.emit(.headsetLost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+    }
+
+    func testANewModeAppliesToTheRunningCall() async {
+        await startLiveSession()
+
+        await controller.setMicrophone(.open)
+        XCTAssertEqual(controller.state, .live(muted: false))
+        await controller.setMicrophone(.tap)
+        XCTAssertEqual(controller.state, .live(muted: false))
+        await controller.setMicrophone(.hold)
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+    }
+
+    // MARK: The other settings
+
+    func testTheChoicesAreThereAtTheNextLaunch() {
+        let defaults = UserDefaults(suiteName: "T3VoiceTests")!
+        XCTAssertEqual(settings.microphone, .tap)
+        XCTAssertTrue(settings.asksFaceID)
+        let model = ModelChoice(instanceId: "codex", model: "gpt-6.1-terra", effort: "high")
+        settings.microphone = .hold
+        settings.asksFaceID = false
+        settings.newThreadModel = model
+
+        let next = AppSettings(defaults: defaults)
+
+        XCTAssertEqual(next.microphone, .hold)
+        XCTAssertFalse(next.asksFaceID)
+        XCTAssertEqual(next.newThreadModel, model)
+        next.newThreadModel = nil
+        XCTAssertNil(AppSettings(defaults: defaults).newThreadModel)
+    }
+
+    func testTheCompanionGetsTheChoicesBeforeTheFirstWordsAndEachChange() async throws {
+        settings.announcesFinished = false
+        transport.responses = [opened, response(204), response(204), response(204)]
+        await controller.start()
+        await call.emit(.sessionStarted)
+
+        XCTAssertEqual(transport.requests.map { $0.url?.lastPathComponent }, ["sessions", "preferences", "events"])
+        XCTAssertEqual(transport.requests[1].httpMethod, "PUT")
+        XCTAssertEqual(try body(of: transport.requests[1]), ["announceFinished": false])
+
+        settings.newThreadModel = ModelChoice(instanceId: "codex", model: "big", effort: nil)
+        await controller.sendPreferences()
+
+        XCTAssertEqual(
+            try body(of: XCTUnwrap(transport.requests.last)),
+            ["announceFinished": false, "newThreadModel": ["instanceId": "codex", "model": "big", "effort": NSNull()] as NSDictionary]
+        )
+    }
+
+    func testWithoutTheWaitingSoundTheAssistantActsInSilence() async {
+        await startLiveSession()
+        await askForAnAction()
+        XCTAssertTrue(feedback.actingSoundPlays)
+
+        controller.setPlaysWaitingSound(false)
+        XCTAssertFalse(feedback.actingSoundPlays)
+        await call.emit(.assistantSpeaks)
+        XCTAssertFalse(feedback.actingSoundPlays)
+        XCTAssertTrue(controller.acting)
+    }
+
+    func testACallStartsOnTheSpeakerOnlyWithoutAHeadset() async {
+        settings.startsOnSpeaker = true
+        await startLiveSession()
+        XCTAssertTrue(controller.speaker)
+        XCTAssertTrue(call.speakerOn)
+        await controller.end()
+
+        transport.responses = [opened, response(204)]
+        await controller.start()
+        calls[1].hasHeadset = true
+        await calls[1].emit(.sessionStarted)
+        XCTAssertFalse(controller.speaker)
+        XCTAssertFalse(calls[1].speakerOn)
     }
 
     // MARK: The sound while the assistant acts
@@ -542,8 +764,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.jsonBody(of: try XCTUnwrap(sent.first))?["sdp"], "v=0 offer 1")
         let event = try XCTUnwrap(sent.last)
         XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s2/events"))
-        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(event.httpBody)) as? NSDictionary
-        XCTAssertEqual(body, ["type": "reconnected", "lostSeconds": 16])
+        XCTAssertEqual(try body(of: event), ["type": "reconnected", "lostSeconds": 16])
     }
 
     func testAMicrophoneOpenBeforeTheLossIsOpenAgainAfterIt() async {
@@ -735,6 +956,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         VoiceSessionController(
             client: CompanionClient(transport: transport, store: store),
             authenticator: authenticator,
+            settings: settings,
             makeCall: { [unowned self] in
                 let call = FakeVoiceCall()
                 call.startError = callStartError
@@ -751,6 +973,10 @@ final class VoiceSessionControllerTests: XCTestCase {
                 now += seconds
             }
         )
+    }
+
+    private func body(of request: URLRequest) throws -> NSDictionary? {
+        try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? NSDictionary
     }
 
     private func askForAnAction() async {

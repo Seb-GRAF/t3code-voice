@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// How the user talks to T3. The sheet first leaves the orb free above it, to try a microphone
+/// mode at once.
+struct SettingsView: View {
+    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(ThreadStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsTitle("Micro")
+                    MicrophoneModes()
+                    SettingsTitle("Appel")
+                    call
+                    if let catalog = store.catalog {
+                        SettingsTitle("Nouveaux threads")
+                        NewThreadModelRow(catalog: catalog)
+                    }
+                    SettingsTitle("Ton Mac")
+                    MacSettings()
+                }
+                .padding(.bottom, 24)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .navigationTitle("Réglages")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
+        }
+        .onChange(of: settings.callPreferences) { Task { await session.sendPreferences() } }
+    }
+
+    private var call: some View {
+        @Bindable var settings = settings
+        return VStack(spacing: 0) {
+            SettingsToggle(
+                title: "Face ID avant chaque appel",
+                detail: "Sinon, ton iPhone déverrouillé suffit. Autoriser un agent le demande toujours.",
+                isOn: Binding { settings.asksFaceID } set: { on in Task { await session.setAsksFaceID(on) } }
+            )
+            SettingsToggle(
+                title: "Démarrer sur le haut-parleur",
+                detail: "Sans AirPods ni casque.",
+                isOn: $settings.startsOnSpeaker
+            )
+            SettingsToggle(
+                title: "Annoncer les tâches terminées",
+                detail: "T3 te dit toujours les questions et les échecs.",
+                isOn: $settings.announcesFinished
+            )
+            SettingsToggle(
+                title: "Bips d'attente",
+                detail: "Deux bips graves tant que T3 cherche.",
+                isOn: Binding { settings.playsWaitingSound } set: { session.setPlaysWaitingSound($0) }
+            )
+            SettingsToggle(
+                title: "Garder l'écran allumé",
+                detail: "Pendant l'appel, dans l'app.",
+                isOn: $settings.keepsScreenOn
+            )
+        }
+    }
+}
+
+struct SettingsTitle: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.inkSoft)
+            .scenePadding(.horizontal)
+            .padding(.top, 22)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A name, and one line that says what it does.
+struct SettingsLabel: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.body).foregroundStyle(Color.ink)
+            Text(detail).font(.subheadline).foregroundStyle(Color.inkSoft)
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SettingsToggle: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) { SettingsLabel(title: title, detail: detail) }
+            .tint(.yours)
+            .scenePadding(.horizontal)
+            .padding(.vertical, 10)
+    }
+}

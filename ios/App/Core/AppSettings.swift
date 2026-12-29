@@ -1,0 +1,71 @@
+import Foundation
+import Observation
+
+/// When the microphone is open during a call.
+enum MicrophoneMode: String, CaseIterable {
+    /// A tap opens it, another one closes it.
+    case tap
+    /// Open while a finger holds the orb. A press on the AirPods or on the lock screen, which
+    /// cannot hold, opens and closes it.
+    case hold
+    /// Open from the start of the call, until the user closes it.
+    case open
+}
+
+/// What the user chose, kept on this iPhone.
+@MainActor
+@Observable
+final class AppSettings {
+    var microphone: MicrophoneMode {
+        didSet { defaults.set(microphone.rawValue, forKey: "microphone") }
+    }
+    /// Face ID at the start of a call. Allowing what an agent asks always needs it.
+    var asksFaceID: Bool {
+        didSet { defaults.set(asksFaceID, forKey: "asksFaceID") }
+    }
+    /// A call without a headset starts on the iPhone speaker.
+    var startsOnSpeaker: Bool {
+        didSet { defaults.set(startsOnSpeaker, forKey: "startsOnSpeaker") }
+    }
+    /// The quiet sound while the assistant looks for its answer.
+    var playsWaitingSound: Bool {
+        didSet { defaults.set(playsWaitingSound, forKey: "playsWaitingSound") }
+    }
+    /// The assistant tells the tasks that complete during a call.
+    var announcesFinished: Bool {
+        didSet { defaults.set(announcesFinished, forKey: "announcesFinished") }
+    }
+    /// The iPhone does not lock while a call is on screen.
+    var keepsScreenOn: Bool {
+        didSet { defaults.set(keepsScreenOn, forKey: "keepsScreenOn") }
+    }
+    /// The model of the threads the user starts, or nil for each project's own.
+    var newThreadModel: ModelChoice? {
+        didSet { defaults.set(newThreadModel.flatMap { try? JSONEncoder().encode($0) }, forKey: "newThreadModel") }
+    }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: ["asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true])
+        microphone = defaults.string(forKey: "microphone").flatMap(MicrophoneMode.init) ?? .tap
+        asksFaceID = defaults.bool(forKey: "asksFaceID")
+        startsOnSpeaker = defaults.bool(forKey: "startsOnSpeaker")
+        playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
+        announcesFinished = defaults.bool(forKey: "announcesFinished")
+        keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")
+        newThreadModel = defaults.data(forKey: "newThreadModel")
+            .flatMap { try? JSONDecoder().decode(ModelChoice.self, from: $0) }
+    }
+
+    var callPreferences: CallPreferences {
+        CallPreferences(announceFinished: announcesFinished, newThreadModel: newThreadModel)
+    }
+}
+
+/// What the companion follows of the settings during a call. Every session starts with these values.
+struct CallPreferences: Encodable, Equatable {
+    var announceFinished = true
+    var newThreadModel: ModelChoice?
+}

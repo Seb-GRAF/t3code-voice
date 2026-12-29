@@ -71,7 +71,7 @@ struct RootView: View {
             ProblemNote(layout: layout).zIndex(2)
         }
         .contentShape(.rect)
-        .gesture(SpaceDrag(space: space, layout: layout, orb: orb))
+        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld))
         .onChange(of: space.rise) { if writing { writing = false } }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5)
         .sensoryFeedback(trigger: session.state) { old, new in
@@ -104,7 +104,8 @@ private struct CallOrb: View {
             flight: space.flight,
             isHidden: isHidden,
             levels: { session.levels() },
-            onTap: press
+            onTap: { Task { await session.tap() } },
+            onHold: { pressed in Task { await session.hold(pressed) } }
         )
         .frame(width: orb.width * OrbView.margin, height: orb.width * OrbView.margin)
         .position(x: orb.midX, y: orb.midY)

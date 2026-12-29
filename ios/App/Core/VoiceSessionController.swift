@@ -8,8 +8,7 @@ enum SessionState: Equatable {
     case authenticating
     /// The companion opens the session with the voice engine. The microphone sends nothing yet.
     case connecting
-    /// Muted, as every session starts: the microphone sends nothing, and the assistant still
-    /// speaks. The user presses to talk.
+    /// Muted, the microphone sends nothing, and the assistant still speaks.
     case live(muted: Bool)
     /// The connection dropped, and the app opens a new one for the same conversation.
     case reconnecting
@@ -142,6 +141,8 @@ protocol VoiceCall: AnyObject {
     func setSpeaker(_ on: Bool) throws
     /// Whether the voice goes to the iPhone speaker now.
     var outputIsSpeaker: Bool { get }
+    /// Whether the voice goes to the earpiece now: no headset is there.
+    var outputIsEarpiece: Bool { get }
     /// Closes the connection and the microphone. Safe to call twice.
     func hangUp()
     /// Sends silence instead of the microphone, or the microphone again.
@@ -179,9 +180,12 @@ final class VoiceSessionController: ObservableObject {
     @Published private(set) var state: SessionState = .idle
     /// Why the last session failed, until the next start.
     @Published private(set) var lastFailure: SessionFailure?
-    /// The voice goes to the iPhone speaker. Off at the start of each session: an answer about
-    /// the code must not play aloud in a room by surprise (decided by Thomas in #19).
+    /// The voice goes to the iPhone speaker. Off at the start of each session, unless the user
+    /// set it otherwise: an answer about the code must not play aloud in a room by surprise
+    /// (decided by Thomas in #19).
     @Published private(set) var speaker = false
+    /// A finger on the orb keeps the microphone open.
+    @Published private(set) var isHeld = false
     /// The assistant acts, and did not tell the result yet.
     @Published private(set) var acting = false
     /// The user typed to the assistant, which did not start to answer yet. The voice engine
@@ -193,6 +197,7 @@ final class VoiceSessionController: ObservableObject {
 
     private let client: CompanionClient
     private let authenticator: Authenticator
+    private let settings: AppSettings
     private let makeCall: @MainActor () -> VoiceCall
     private let feedback: SessionFeedback
     /// The IANA zone the companion uses for "today".
@@ -214,6 +219,7 @@ final class VoiceSessionController: ObservableObject {
     init(
         client: CompanionClient,
         authenticator: Authenticator,
+        settings: AppSettings,
         makeCall: @escaping @MainActor () -> VoiceCall,
         feedback: SessionFeedback,
         timeZone: String,
@@ -222,6 +228,7 @@ final class VoiceSessionController: ObservableObject {
     ) {
         self.client = client
         self.authenticator = authenticator
+        self.settings = settings
         self.makeCall = makeCall
         self.feedback = feedback
         self.timeZone = timeZone
@@ -234,13 +241,15 @@ final class VoiceSessionController: ObservableObject {
     func start() async {
         guard state == .idle, client.isPaired else { return }
         lastFailure = nil
-        show(.authenticating)
-        guard await authenticator.authenticate(to: "Démarrer une conversation avec T3") else {
-            show(.idle)
-            return
+        if settings.asksFaceID {
+            show(.authenticating)
+            guard await authenticator.authenticate(to: "Démarrer une conversation avec T3") else {
+                show(.idle)
+                return
+            }
         }
         show(.connecting)
-        microphoneOpen = false
+        microphoneOpen = settings.microphone == .open
         let call = makeCall()
         self.call = call
         do {
@@ -284,11 +293,56 @@ final class VoiceSessionController: ObservableObject {
         call?.levels() ?? VoiceLevels()
     }
 
-    /// The Mute/Unmute button, in the app or on the Live Activity.
+    /// A tap on the orb: it starts the call, then opens and closes the microphone.
+    func tap() async {
+        if !state.isLive { await start() } else if settings.microphone != .hold { await toggleMute() }
+    }
+
+    /// A finger touches the orb, or leaves it.
+    func hold(_ pressed: Bool) async {
+        isHeld = pressed && state.isLive && settings.microphone == .hold
+        guard settings.microphone == .hold else { return }
+        microphoneOpen = pressed
+        await setMuted(!pressed)
+    }
+
+    /// The Mute/Unmute button of the Live Activity, or VoiceOver on the orb.
     func toggleMute() async {
         guard case let .live(muted) = state else { return }
         await setMuted(!muted)
     }
+
+    // MARK: Settings a running call follows
+
+    func setMicrophone(_ mode: MicrophoneMode) async {
+        settings.microphone = mode
+        guard mode != .tap else { return }
+        microphoneOpen = mode == .open
+        await setMuted(!microphoneOpen)
+    }
+
+    /// Whoever holds the unlocked iPhone could then start a call: turning Face ID off asks for it.
+    func setAsksFaceID(_ on: Bool) async {
+        if !on, await !authenticator.authenticate(to: "Démarrer les appels sans Face ID") { return }
+        settings.asksFaceID = on
+    }
+
+    func setPlaysWaitingSound(_ on: Bool) {
+        settings.playsWaitingSound = on
+        if !on { feedback.stopActingSound() }
+    }
+
+    func sendPreferences() async {
+        guard let session else { return }
+        try? await client.send(settings.callPreferences, in: session)
+    }
+
+    /// Nil when the companion cannot tell.
+    func planLeft() async -> PlanLeft? {
+        try? await client.planLeft()
+    }
+
+    // MARK: The call
 
     /// The End button, in the app or on the Live Activity.
     func end() async {
@@ -326,19 +380,23 @@ final class VoiceSessionController: ObservableObject {
             // while connecting.
             call.setMuted(!microphoneOpen)
             show(.live(muted: !microphoneOpen))
-            if liveSince == nil { liveSince = now() }
+            if liveSince == nil {
+                liveSince = now()
+                if settings.startsOnSpeaker, call.outputIsEarpiece { toggleSpeaker() }
+            }
             feedback.play(.start)
             let lostAt = self.lostAt
             self.lostAt = nil
             guard let session else { return }
+            if settings.callPreferences != CallPreferences() { await sendPreferences() }
             if let lostAt {
                 // The phone notices the loss about 9 s late, and it can cut a sentence.
                 let lostSeconds = Int(now().timeIntervalSince(lostAt)) + 15
                 try? await client.send(.reconnected, lostSeconds: lostSeconds, in: session)
-                if microphoneOpen { try? await client.send(.unmute, in: session) }
             } else {
                 try? await client.send(.connected, in: session)
             }
+            if microphoneOpen { try? await client.send(.unmute, in: session) }
             if let text = waitingText, await deliver(text) { waitingText = nil }
         case .sessionClosed:
             await finish(.voice)
@@ -347,13 +405,13 @@ final class VoiceSessionController: ObservableObject {
         case .assistantActs:
             acting = true
             resultArrived = false
-            feedback.playActingSound()
+            playActingSound()
         case .assistantLearns:
             resultArrived = true
         case .assistantSpeaks:
             answerDue = false
             // Words before the result ("je m'en occupe") only put the sound off.
-            if resultArrived { stopActing() } else if acting { feedback.playActingSound() }
+            if resultArrived { stopActing() } else if acting { playActingSound() }
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
@@ -411,6 +469,10 @@ final class VoiceSessionController: ObservableObject {
         feedback.play(.gaveUp)
         await sleep(1)
         await finish(.error(.lost))
+    }
+
+    private func playActingSound() {
+        if settings.playsWaitingSound { feedback.playActingSound() }
     }
 
     private func stopActing() {

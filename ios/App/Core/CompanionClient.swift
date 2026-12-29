@@ -149,6 +149,22 @@ struct CompanionClient {
         }
     }
 
+    /// What the user chose in the settings, for this session.
+    func send(_ preferences: CallPreferences, in session: OpenedSession) async throws {
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "sessions/\(session.id)/preferences",
+            body: JSONEncoder().encode(preferences),
+            connection: newestConnection(of: session)
+        )
+        switch response.status {
+        case 204, 404:
+            return
+        default:
+            throw commonError(response)
+        }
+    }
+
     /// What the user types to the assistant, which answers aloud. False when the session is over.
     func say(_ text: String, in session: OpenedSession) async throws -> Bool {
         let response = try await sendWithToken(

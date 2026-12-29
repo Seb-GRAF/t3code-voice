@@ -8,8 +8,8 @@ Swift / SwiftUI, iOS 18 or later. Build it on a Mac with Xcode and
 
 ## Start a conversation
 
-Each way to start runs the same flow: Face ID, then the start sound, then you press to talk
-(see [Talk](#talk)). When the
+Each way to start runs the same flow: Face ID, unless you turned it off in the
+[settings](#settings), then the start sound, then you press to talk (see [Talk](#talk)). When the
 iPhone is locked, iOS asks for Face ID to unlock it. The app does not ask a second time if
 that unlock used Face ID less than 10 seconds before; after an unlock with the passcode, it
 asks again.
@@ -29,8 +29,8 @@ the first launch.
 
 ## Talk
 
-The microphone is closed when a conversation starts. Press to open it, and press again to
-close it, on any of these:
+The microphone is closed when a conversation starts, unless you chose another mode in the
+[settings](#settings). Press to open it, and press again to close it, on any of these:
 
 - the stem of the AirPods;
 - the microphone button of the Live Activity, on the Lock Screen;
@@ -51,6 +51,26 @@ When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling bee
 Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
 back, with the news you missed. It no longer knows what you said before. The microphone is
 open again if you had left it open. If the network does not come back, three falling beeps say that the conversation is over.
+
+## Settings
+
+The gear at the top of the home screen opens them, also during a conversation: each one applies
+at once. They stay on this iPhone.
+
+- **Micro**: "Au toucher" is the mode described above. With "Push to talk", the microphone is
+  open while your finger holds the orb. The AirPods and the Live Activity cannot hold: there, a
+  press still opens it and another one closes it. With "Toujours activé", it opens when the
+  conversation starts, until you close it. In each mode, taking out the AirPods closes it.
+- **Face ID avant chaque appel** (on): turning it off asks for Face ID once. Allowing what an
+  agent asks always needs Face ID.
+- **Démarrer sur le haut-parleur** (off): only when no headset is there.
+- **Annoncer les tâches terminées** (on): when off, a task that completes during a conversation
+  comes as a notification after it. Questions, permissions and failures are always told.
+- **Bips d'attente** (on): the two low beeps while you wait for a result.
+- **Garder l'écran allumé** (off): during a conversation, while the app is on screen.
+- **Modèle**: the model and effort of the threads you start, typed or by voice, in place of
+  each project's own.
+- **Ton Mac**: the connection, what is left of the ChatGPT plan, and "Oublier ce Mac".
 
 ## Notifications
 

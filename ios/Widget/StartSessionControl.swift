@@ -11,6 +11,6 @@ struct StartSessionControl: ControlWidget {
             }
         }
         .displayName("Parler à T3")
-        .description("Démarre une conversation vocale avec T3, après Face ID.")
+        .description("Démarre une conversation vocale avec T3.")
     }
 }
