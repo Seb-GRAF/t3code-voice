@@ -96,7 +96,7 @@ final class Space {
     func prepareThreads(of store: ThreadStore, during session: VoiceSessionController) async {
         while !Task.isCancelled {
             let open = showsThread ? thread?.id : nil
-            pages?.bar = SpaceLayout.bar + (session.state == .idle ? 0 : SpaceLayout.strip + SpaceLayout.stripGap)
+            pages?.bar = SpaceLayout.bar + (session.state == .idle ? 0 : SpaceLayout.strip + SpaceLayout.gap)
             // While the orb opens for a call, they are only read.
             let next = isMoving ? nil : store.nextToPrepare(besides: open) {
                 session.state == .connecting || pages?.isReady($0) == true
@@ -232,7 +232,8 @@ struct SpaceLayout: Equatable {
     static let bar: CGFloat = 52
     /// What is said during a call, over the bar.
     static let strip: CGFloat = 44
-    static let stripGap: CGFloat = 8
+    /// Between the shapes of the bar.
+    static let gap: CGFloat = 10
     static let edge: CGFloat = 16
 
     var keyboard: Bool { bottom > 100 }

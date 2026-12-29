@@ -6,29 +6,25 @@ struct NewThreadView: View {
     @Environment(Space.self) private var space
     let draft: NewThread
     let layout: SpaceLayout
+    private static let top: CGFloat = 4
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Nouveau thread")
-                .font(.largeTitle.weight(.bold))
-                .foregroundStyle(Color.ink)
-                .padding(.horizontal, 24)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 16)
-            ViewThatFits(in: .vertical) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Nouveau thread")
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(Color.ink)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 22)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 16)
                 projects
-                ScrollView { projects }
-                    .mask {
-                        VStack(spacing: 0) {
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
-                        }
-                    }
             }
+            .padding(.bottom, 12)
+            .frame(minHeight: layout.barTop(space.barHeight) - layout.top - Self.top)
         }
-        .padding(.top, layout.top + 26)
-        .padding(.bottom, layout.barBottom + space.barHeight + 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollBounceBehavior(.basedOnSize)
+        .goesUnder(top: layout.top + Self.top, bottom: layout.barBottom + space.barHeight)
         .background(Color.ground)
         .sensoryFeedback(.selection, trigger: draft.project)
     }

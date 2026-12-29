@@ -55,3 +55,57 @@ extension Date {
         return formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: "fr")))
     }
 }
+
+extension View {
+    /// What scrolls goes on under the header and the bar, up to the edges of the screen, where it
+    /// blurs and fades. The fade at the bottom comes with the bar.
+    func goesUnder(top: CGFloat, bottom: CGFloat, @ViewBuilder header: () -> some View = { EmptyView() }) -> some View {
+        modifier(ScreenEdges(top: top, bottom: bottom, header: header()))
+    }
+}
+
+private struct ScreenEdges<Header: View>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var isPlain
+    let top: CGFloat
+    let bottom: CGFloat
+    let header: Header
+
+    func body(content: Content) -> some View {
+        content
+            // The system blurs what goes under the words of a bar: without a text, there is no blur.
+            .safeAreaBar(edge: .top, spacing: 0) {
+                ZStack(alignment: .top) {
+                    words.frame(maxWidth: .infinity, minHeight: top, maxHeight: top, alignment: .bottom)
+                        .background(alignment: .bottom) { EdgeFade().scaleEffect(y: -1).offset(y: EdgeFade.before) }
+                    header
+                }
+            }
+            .safeAreaBar(edge: .bottom, spacing: 0) { words.frame(height: bottom, alignment: .top) }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .scrollEdgeEffectHidden(isPlain, for: .vertical)
+    }
+
+    private var words: some View {
+        Text(" ").accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+/// From nothing at its top to nearly the ground.
+struct EdgeFade: View {
+    @Environment(\.accessibilityReduceTransparency) private var isPlain
+    /// It starts this far from the header and the bar.
+    static let before: CGFloat = 28
+
+    var body: some View {
+        // Slow at both ends, so that no line shows where it starts.
+        let steps = [0, 0.06, 0.24, 0.5, 0.7, isPlain ? 1 : 0.8]
+        VStack(spacing: 0) {
+            LinearGradient(colors: steps.map { .ground.opacity($0) }, startPoint: .top, endPoint: .bottom)
+                .frame(height: isPlain ? 56 : 110)
+            Color.ground.opacity(steps.last!)
+        }
+        // More than the keyboard and the bar over it take.
+        .frame(height: 800)
+        .allowsHitTesting(false)
+    }
+}

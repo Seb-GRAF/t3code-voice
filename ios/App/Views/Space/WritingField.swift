@@ -14,7 +14,7 @@ struct WritingField: View {
         let field = space.field
         let hasChip = field == .thread || field == .newThread
         ZStack(alignment: .bottom) {
-            TextField(placeholder, text: text, axis: .vertical)
+            TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical)
                 .lineLimit(1...7)
                 .focused($writing)
                 .foregroundStyle(Color.ink)

@@ -14,36 +14,34 @@ struct BottomArea: View {
     var body: some View {
         VStack(spacing: 10) {
             Spacer(minLength: 0)
-            VStack(spacing: SpaceLayout.stripGap) {
-                if inCall, !atOrb, !writing {
-                    CallStrip()
-                        .transition(.offset(y: 24).combined(with: .opacity))
+            // Its shapes come out of each other, and melt together again.
+            GlassEffectContainer(spacing: SpaceLayout.gap) {
+                VStack(spacing: SpaceLayout.gap) {
+                    if inCall, !atOrb, !writing { CallStrip() }
+                    bar
                 }
-                bar
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space.barHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                // A line more in the text shows at once.
+                withAnimation(writing ? nil : Space.spring) { space.barHeight = height }
+            }
+            .background(alignment: .top) {
+                EdgeFade()
+                    .padding(.horizontal, -SpaceLayout.edge)
+                    .offset(y: -EdgeFade.before)
+                    .opacity(space.dock)
+            }
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.bottom, layout.barBottom)
-        .background(alignment: .bottom) {
-            // What scrolls under the bar is gone before it reaches it.
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.ground.opacity(0), .ground], startPoint: .top, endPoint: .bottom).frame(height: 32)
-                Color.ground.frame(height: layout.barBottom + space.barHeight)
-            }
-                .opacity(space.dock)
-                .allowsHitTesting(false)
-        }
         .animation(Space.spring, value: writing)
         .animation(Space.spring, value: inCall)
         .animation(Space.spring, value: space.field)
     }
 
     private var bar: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            if space.field != .thread {
-                leading.transition(.scale(scale: 0.5).combined(with: .opacity))
-            }
+        HStack(alignment: .bottom, spacing: SpaceLayout.gap) {
+            if space.field != .thread { leading }
             WritingField(writing: $writing)
             trailing
         }
@@ -73,10 +71,12 @@ struct BottomArea: View {
                 Task { await session.end() }
             }
             .opacity(1 - space.dock * 2.5)
+            // Behind the docked orb, it must not show when the call ends.
+            .glassEffectTransition(atOrb ? .matchedGeometry : .identity)
             .allowsHitTesting(atOrb)
             .accessibilityHidden(!atOrb)
         } else if space.dock > 0 {
-            Color.clear.frame(width: max(0, (SpaceLayout.bar + 10) * space.dock - 10), height: 1)
+            Color.clear.frame(width: max(0, (SpaceLayout.bar + SpaceLayout.gap) * space.dock - SpaceLayout.gap), height: 1)
         }
     }
 }
@@ -129,8 +129,8 @@ private struct NewThreadButton: View {
     }
 }
 
-/// During a call, what is said while the user is in the threads, over the bar and without one of its
-/// own. A press goes back to the orb.
+/// During a call, what is said while the user is in the threads, over the bar. A press goes back to
+/// the orb.
 private struct CallStrip: View {
     @EnvironmentObject private var session: VoiceSessionController
     @Environment(Space.self) private var space
@@ -157,6 +157,7 @@ private struct CallStrip: View {
             }
             .accessibilityHint("Revient à l'orbe")
         }
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private var text: String {

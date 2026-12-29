@@ -9,10 +9,12 @@ struct ThreadView: View {
     let bar: CGFloat
     /// How many of the last rows are there.
     let rows: Int
+    /// What the header takes under the clock.
+    fileprivate static let top: CGFloat = 74
 
     var body: some View {
         ConversationView(thread: thread, layout: layout, bar: bar, rows: rows)
-            .overlay(alignment: .top) { header }
+            .goesUnder(top: layout.top + Self.top, bottom: layout.barBottom + bar) { header }
     }
 
     private var header: some View {
@@ -43,12 +45,6 @@ struct ThreadView: View {
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.top, layout.top + 4)
-        .background(alignment: .top) {
-            VStack(spacing: 0) {
-                Color.ground.frame(height: layout.top + 44)
-                LinearGradient(colors: [.ground, .ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 32)
-            }
-        }
     }
 
     /// A long title takes the line of the project.
@@ -76,8 +72,6 @@ private struct ConversationView: View {
     /// Until the user scrolls away, what arrives stays in view.
     @State private var followsEnd = true
     @State private var isStill = true
-    /// What the header takes under the clock.
-    private static let top: CGFloat = 74
 
     var body: some View {
         let isLoading = thread.status == .loading
@@ -113,16 +107,13 @@ private struct ConversationView: View {
                 .padding(.top, 26)
             }
             .padding(.horizontal, 22)
-            // Not a margin: when the bar grows, the end of the thread stays above it.
-            .padding(.bottom, layout.barBottom + bar + 22)
+            .padding(.bottom, 22)
             // The anchor does not follow a conversation that becomes longer than the screen.
-            .frame(minHeight: layout.size.height - layout.top - Self.top, alignment: .top)
+            .frame(minHeight: layout.barTop(bar) - layout.top - ThreadView.top, alignment: .top)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(followsEnd ? .bottom : .top, for: .sizeChanges)
-        .contentMargins(.top, layout.top + Self.top, for: .scrollContent)
-        .contentMargins(.bottom, layout.barBottom + bar, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height - 60
@@ -135,7 +126,7 @@ private struct ConversationView: View {
             // Older messages came above what the user reads, which must stay where it is.
             if new.first != old.first, !followsEnd { position.scrollTo(y: new.offset + new.height - old.height) }
         }
-        .overlay(alignment: .bottomTrailing) { toBottom }
+        .overlay(alignment: .bottomTrailing) { toBottom.animation(Space.spring, value: isAtEnd) }
         .onScrollPhaseChange { old, new in
             isStill = new == .idle
             if new == .interacting { followsEnd = false } else if new == .idle, old != .animating { followsEnd = isAtEnd }
@@ -164,10 +155,11 @@ private struct ConversationView: View {
             .font(.body.weight(.semibold))
             .foregroundStyle(Color.ink)
             .frame(width: 44, height: 44)
-            .glassEffect(.regular.interactive(), in: .circle)
+            // It also stands on a white picture.
+            .glassEffect(.regular.tint(.ground.opacity(0.6)).interactive(), in: .circle)
+            .glassEffectTransition(.materialize)
             .padding(.trailing, SpaceLayout.edge + 4)
-            .padding(.bottom, layout.barBottom + bar + 14)
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
+            .padding(.bottom, 14)
         }
     }
 
