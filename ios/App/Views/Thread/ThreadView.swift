@@ -5,15 +5,14 @@ struct ThreadView: View {
     @Environment(Space.self) private var space
     let thread: OpenThread
     let layout: SpaceLayout
+    /// The height of the bar at the bottom.
+    let bar: CGFloat
+    /// How many of the last rows are there.
+    let rows: Int
 
     var body: some View {
-        ConversationView(thread: thread, layout: layout)
-            .id(thread.id)
-            .transition(.identity)
+        ConversationView(thread: thread, layout: layout, bar: bar, rows: rows)
             .overlay(alignment: .top) { header }
-            .task(id: space.showsThread ? thread.id : nil) {
-                if space.showsThread { await thread.follow() }
-            }
     }
 
     private var header: some View {
@@ -70,48 +69,35 @@ private struct ConversationView: View {
     @Environment(Space.self) private var space
     let thread: OpenThread
     let layout: SpaceLayout
+    let bar: CGFloat
+    let rows: Int
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtEnd = true
     /// Until the user scrolls away, what arrives stays in view.
     @State private var followsEnd = true
     @State private var isStill = true
-    /// How many of the last rows are there. They come one per frame, so that no frame of the slide
-    /// is late, and show once they fill the screen.
-    @State private var count = 0
-    @State private var isReady = false
     /// What the header takes under the clock.
     private static let top: CGFloat = 74
 
     var body: some View {
+        let isLoading = thread.status == .loading
         ZStack {
-            if count > 0 { conversation.opacity(isReady ? 1 : 0) }
-            if thread.status == .loading { LateSpinner() }
+            if isLoading { LateSpinner() } else { conversation.transition(.opacity) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeOut(duration: 0.2), value: isReady)
-        .task(id: thread.status == .loading) {
-            guard thread.status != .loading else { return }
-            let rows = thread.messages.suffix(12).flatMap(\.rows).count
-            while count < min(rows, 12) {
-                count += 1
-                try? await Task.sleep(for: .milliseconds(8))
-            }
-            isReady = true
-            try? await Task.sleep(for: .seconds(0.4))
-            count = .max
-        }
+        .animation(.easeOut(duration: 0.2), value: isLoading)
     }
 
     private var conversation: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if thread.older != nil, count == .max {
+                if thread.older != nil, rows == .max {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         // Only while nothing moves: the scroll view ignores a new position until then.
                         .task(id: isStill) { if isStill { await thread.loadOlder() } }
                 }
-                ForEach(thread.messages.flatMap(\.rows).suffix(count)) { row in
+                ForEach(thread.messages.flatMap(\.rows).suffix(rows)) { row in
                     MessageRowView(row: row, threadId: thread.id, onPicture: show).padding(.top, row.index == 0 ? 26 : 14)
                 }
                 VStack(alignment: .leading, spacing: 26) {
@@ -128,7 +114,7 @@ private struct ConversationView: View {
             }
             .padding(.horizontal, 22)
             // Not a margin: when the bar grows, the end of the thread stays above it.
-            .padding(.bottom, layout.barBottom + space.barHeight + 22)
+            .padding(.bottom, layout.barBottom + bar + 22)
             // The anchor does not follow a conversation that becomes longer than the screen.
             .frame(minHeight: layout.size.height - layout.top - Self.top, alignment: .top)
         }
@@ -136,7 +122,7 @@ private struct ConversationView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(followsEnd ? .bottom : .top, for: .sizeChanges)
         .contentMargins(.top, layout.top + Self.top, for: .scrollContent)
-        .contentMargins(.bottom, layout.barBottom + space.barHeight, for: .scrollIndicators)
+        .contentMargins(.bottom, layout.barBottom + bar, for: .scrollIndicators)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height - 60
@@ -169,7 +155,7 @@ private struct ConversationView: View {
 
     @ViewBuilder
     private var toBottom: some View {
-        if !isAtEnd, count == .max {
+        if !isAtEnd, rows == .max {
             Button("Aller à la fin", systemImage: "arrow.down") {
                 followsEnd = true
                 withAnimation(Space.spring) { position.scrollTo(edge: .bottom) }
@@ -180,7 +166,7 @@ private struct ConversationView: View {
             .frame(width: 44, height: 44)
             .glassEffect(.regular.interactive(), in: .circle)
             .padding(.trailing, SpaceLayout.edge + 4)
-            .padding(.bottom, layout.barBottom + space.barHeight + 14)
+            .padding(.bottom, layout.barBottom + bar + 14)
             .transition(.scale(scale: 0.6).combined(with: .opacity))
         }
     }

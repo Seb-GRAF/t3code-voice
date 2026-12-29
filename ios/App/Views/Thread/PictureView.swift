@@ -49,6 +49,8 @@ struct PictureView: View {
                 Text(picture.caption).font(.footnote).foregroundStyle(Color.inkSoft)
             }
         }
+        // It comes in its place, also when the conversation moves to make room for it.
+        .geometryGroup()
         .task(id: picture.source) {
             let loaded = await pictures?.picture(picture.source, maxPixels: 1400)
             withAnimation(.smooth(duration: 0.3)) { (image, isMissing) = (loaded, loaded == nil) }

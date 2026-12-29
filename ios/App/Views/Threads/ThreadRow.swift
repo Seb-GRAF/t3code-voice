@@ -2,6 +2,7 @@ import SwiftUI
 
 /// One thread in a list. When it waits for the user, the question itself is there.
 struct ThreadRow: View {
+    @Environment(ThreadStore.self) private var store
     let thread: ThreadItem
 
     var body: some View {
@@ -30,6 +31,8 @@ struct ThreadRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(thread.title). \(thread.state.label). \(place)")
+        .onAppear { store.onScreen.insert(thread.id) }
+        .onDisappear { store.onScreen.remove(thread.id) }
     }
 
     @ViewBuilder

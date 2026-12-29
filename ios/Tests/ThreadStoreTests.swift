@@ -265,6 +265,42 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertNil(thread.nextModel)
     }
 
+    // MARK: Read ahead
+
+    private func snapshotLines(_ id: String) -> [String] {
+        let thread = #"{"id":"\#(id)","title":"Menu","project":null,"state":"running","updatedAt":"2026-12-29T10:00:00.000Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},"branch":null,"decisions":[],"error":null}"#
+        return ["event: snapshot", #"data: {"thread":\#(thread),"messages":[],"older":null,"request":null,"doing":null}"#, ""]
+    }
+
+    func testOnlyTheThreadsInSightAreReadAheadAndAFailedOneLetsTheNextOneGo() async {
+        for thread in [item("a", at: 3), item("b", at: 2), item("hidden", at: 1)] { store.apply(.thread(thread)) }
+        store.onScreen = ["a", "b"]
+        XCTAssertEqual(store.nextToPrepare(besides: nil) { _ in false }?.id, "a")
+        XCTAssertEqual(store.nextToPrepare(besides: "a") { _ in false }?.id, "b")
+
+        await store.readAhead(item("a", at: 3))
+        XCTAssertEqual(store.open("a").status, .loading)
+        XCTAssertEqual(store.nextToPrepare(besides: nil) { $0 == "a" }?.id, "b")
+
+        transport.streams = [snapshotLines("b")]
+        await store.readAhead(item("b", at: 2))
+        XCTAssertEqual(store.open("b").status, .live)
+        XCTAssertNil(store.nextToPrepare(besides: nil) { _ in true })
+    }
+
+    func testAThreadIsReadAgainWhenItChangedAndARunningOneNotAllTheTime() async {
+        let start = Date()
+        store.onScreen = ["a"]
+        await store.readAhead(item("a", at: 0), now: start)
+
+        store.apply(.thread(item("a", .running, at: 1)))
+        XCTAssertNil(store.nextToPrepare(besides: nil, now: start + 20) { _ in true })
+        XCTAssertNotNil(store.nextToPrepare(besides: nil, now: start + 40) { _ in true })
+
+        store.apply(.thread(item("a", .completed, at: 1)))
+        XCTAssertNotNil(store.nextToPrepare(besides: nil, now: start + 20) { _ in true })
+    }
+
     // MARK: Answering
 
     func testTheAnswersToAnAgentGoOutTogetherAfterTheLastQuestion() async throws {

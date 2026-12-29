@@ -8,13 +8,13 @@ import SwiftUI
 @Observable
 final class Space {
     /// 0 with the orb in the middle, 1 with the threads on screen and the orb in its dock.
-    var rise: CGFloat = 0
-    /// 0 with the list of threads, 1 with one thread over it.
-    var depth: CGFloat = 0
+    private(set) var rise: CGFloat = 0
     /// It stays there once closed, so that it opens again as it was.
     private(set) var thread: OpenThread?
     /// The thread is over the list, or on its way.
     private(set) var showsThread = false
+    /// A thread rises over the orb, which has not moved yet.
+    private(set) var coversOrb = false
     /// The thread being written, when there is one.
     var newThread: NewThread?
     var choosesModel = false
@@ -27,10 +27,13 @@ final class Space {
     /// The height of the bar at the bottom, which the lists leave free.
     var barHeight: CGFloat = 52
 
-    /// Where the space is on screen, also in the middle of an animation: a finger takes it from there.
-    @ObservationIgnored var shownRise: CGFloat = 0
-    @ObservationIgnored var shownDepth: CGFloat = 0
+    /// The sheet of the threads, from under the screen to its place. `rise` follows it.
+    @ObservationIgnored let sheet = Slide()
+    /// The open thread, from the right of the list to its place over it.
+    @ObservationIgnored let page = Slide()
+    @ObservationIgnored weak var pages: SheetController?
     @ObservationIgnored var listIsAtTop = true
+    @ObservationIgnored var listScrolls = false
 
     /// What the text field writes to.
     enum Field { case assistant, search, thread, newThread }
@@ -38,31 +41,76 @@ final class Space {
     var field: Field {
         if newThread != nil { return .newThread }
         if rise < 0.5 { return .assistant }
-        return depth < 0.5 ? .search : .thread
+        return showsThread ? .thread : .search
     }
 
     /// 0 with the orb in the middle, 1 with the orb in its dock.
     var dock: CGFloat { gallery != nil || newThread != nil ? 1 : rise }
 
-    static let spring = Animation.spring(duration: 0.5, bounce: 0.14)
+    var isMoving: Bool { sheet.isMoving || page.isMoving || listScrolls }
+
+    static let spring = Animation.spring(slide)
+    private static let slide = SwiftUI.Spring(duration: 0.5, bounce: 0.14)
 
     func showOrb() {
-        withAnimation(Self.spring) { rise = 0 }
+        sheet.move(to: 0, spring: Self.slide)
+        afterSlideLeaves { withAnimation(Self.spring) { self.rise = 0 } }
     }
 
     func showThreads() {
-        withAnimation(Self.spring) { rise = 1 }
+        sheet.move(to: 1, spring: Self.slide)
+        afterSlideLeaves { withAnimation(Self.spring) { self.rise = 1 } }
     }
 
     func open(_ thread: OpenThread) {
         // From the orb, the thread itself rises, not the list first.
-        if rise < 0.5 { depth = 1 }
-        withAnimation(Self.spring) { (self.thread, showsThread, rise, depth) = (thread, true, 1, 1) }
+        if rise < 0.5 {
+            page.put(at: 1)
+            coversOrb = true
+        }
+        pages?.show(thread)
+        sheet.move(to: 1, spring: Self.slide)
+        page.move(to: 1, spring: Self.slide)
+        afterSlideLeaves {
+            self.thread = thread
+            self.pages?.build(thread)
+            self.pages?.view.layoutIfNeeded()
+            CATransaction.flush()
+            withAnimation(Self.spring) { (self.showsThread, self.rise, self.coversOrb) = (true, 1, false) }
+        }
+    }
+
+    /// Reads the threads in sight and builds their pages, one after the other and only while nothing
+    /// moves, so that a thread has its text from the first frame.
+    func prepareThreads(of store: ThreadStore, during session: VoiceSessionController) async {
+        while !Task.isCancelled {
+            let open = showsThread ? thread?.id : nil
+            pages?.bar = SpaceLayout.bar + (session.state == .idle ? 0 : SpaceLayout.strip + SpaceLayout.stripGap)
+            // While the orb opens for a call, they are only read.
+            let next = isMoving ? nil : store.nextToPrepare(besides: open) {
+                session.state == .connecting || pages?.isReady($0) == true
+            }
+            if let next {
+                await store.readAhead(next)
+                if !isMoving, session.state != .connecting {
+                    pages?.makeRoom(onScreen: store.onScreen)
+                    pages?.build(store.open(next.id))
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     func closeThread() {
-        withAnimation(Self.spring) { depth = 0 } completion: {
-            if self.depth == 0 { self.showsThread = false }
+        page.move(to: 0, spring: Self.slide)
+        afterSlideLeaves { withAnimation(Self.spring) { self.showsThread = false } }
+    }
+
+    /// To build what a slide brings in takes longer than a frame: the slide does not wait for it.
+    private func afterSlideLeaves(_ change: @escaping () -> Void) {
+        Task {
+            CATransaction.flush()
+            change()
         }
     }
 
@@ -85,44 +133,47 @@ final class Space {
     func move(from start: CGPoint, velocity: CGPoint, orb: CGRect) -> Move? {
         guard gallery == nil, newThread == nil, !choosesModel else { return nil }
         let vertical = abs(velocity.y) > abs(velocity.x)
+        if vertical, sheet.isMoving { return .rise }
         if rise < 0.5 {
             // The ball follows a finger that pulls it, unless it is thrown.
             return vertical && velocity.y < (orb.contains(start) ? -900 : 0) ? .rise : nil
         }
         if vertical {
             if orb.insetBy(dx: -20, dy: -20).contains(start) { return .rise }
-            return depth == 0 && listIsAtTop && velocity.y > 0 ? .rise : nil
+            return !showsThread && listIsAtTop && velocity.y > 0 ? .rise : nil
         }
-        return depth > 0.5 && velocity.x > 0 ? .back : nil
+        return page.isMoving || showsThread && velocity.x > 0 ? .back : nil
     }
 
-    func take(_ move: Move) {
+    /// Where the finger takes it, also on its way.
+    func take(_ move: Move) -> CGFloat {
+        let place = move == .rise ? sheet.shown : page.shown
+        follow(move, to: place)
+        return place
+    }
+
+    func follow(_ move: Move, to place: CGFloat) {
         switch move {
-        case .rise: rise = shownRise
-        case .back: depth = shownDepth
+        case .rise:
+            sheet.put(at: place)
+            rise = place
+        case .back: page.put(at: place)
         }
     }
 
     func release(_ move: Move, velocity: CGFloat) {
+        let place = move == .rise ? sheet.target : page.target
+        let target: CGFloat = place + velocity * 0.2 > 0.5 ? 1 : 0
+        let spring = SwiftUI.Spring(duration: 0.42, bounce: 0.12), distance = target - place
+        let start = abs(distance) < 0.01 ? 0 : min(12, max(-12, velocity / distance))
         switch move {
         case .rise:
-            let target: CGFloat = rise + velocity * 0.2 > 0.5 ? 1 : 0
-            withAnimation(Self.spring(from: rise, to: target, velocity: velocity)) { rise = target }
+            sheet.move(to: target, spring: spring, velocity: start * distance)
+            afterSlideLeaves { withAnimation(.interpolatingSpring(spring, initialVelocity: start)) { self.rise = target } }
         case .back:
-            let target: CGFloat = depth + velocity * 0.2 > 0.5 ? 1 : 0
-            withAnimation(Self.spring(from: depth, to: target, velocity: velocity)) { depth = target } completion: {
-                if self.depth == 0 { self.showsThread = false }
-            }
+            page.move(to: target, spring: spring, velocity: start * distance)
+            afterSlideLeaves { withAnimation(Self.spring) { self.showsThread = target == 1 } }
         }
-    }
-
-    private static func spring(from: CGFloat, to: CGFloat, velocity: CGFloat) -> Animation {
-        let distance = to - from
-        return .interpolatingSpring(
-            duration: 0.42,
-            bounce: 0.12,
-            initialVelocity: abs(distance) < 0.01 ? 0 : min(12, max(-12, velocity / distance))
-        )
     }
 }
 
@@ -151,6 +202,9 @@ struct SpaceLayout: Equatable {
     let bottom: CGFloat
 
     static let bar: CGFloat = 52
+    /// What is said during a call, over the bar.
+    static let strip: CGFloat = 44
+    static let stripGap: CGFloat = 8
     static let edge: CGFloat = 16
 
     var keyboard: Bool { bottom > 100 }
