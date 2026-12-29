@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a voice conversation is, from the user's point of view (spec #15, "Session state
-/// machine"). Interruption, reconnection and suspension come with #26.
+/// machine"). Interruption and suspension come with #26.
 enum SessionState: Equatable {
     case idle
     /// Face ID is on screen.
@@ -11,6 +11,8 @@ enum SessionState: Equatable {
     /// Muted, as every session starts: the microphone sends nothing, and the assistant still
     /// speaks. The user presses to talk.
     case live(muted: Bool)
+    /// The connection dropped, and the app opens a new one for the same conversation.
+    case reconnecting
     case ending(EndReason)
 
     /// What the screen and the Live Activity say about the session. Nil when no session runs.
@@ -20,6 +22,7 @@ enum SessionState: Equatable {
         case .connecting: "Connexion…"
         case .live(muted: false): "À l'écoute"
         case .live(muted: true): "Micro fermé"
+        case .reconnecting: "Reconnexion…"
         case .ending: "Fin…"
         }
     }
@@ -126,6 +129,9 @@ protocol VoiceCall: AnyObject {
     /// Opens the audio session, with the microphone muted, and returns the SDP offer, without
     /// waiting for full ICE gathering.
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
+    /// A new connection in place of the one that dropped, and its SDP offer. The microphone is
+    /// muted, and the audio session stays as it is.
+    func reconnect() async throws -> String
     func accept(answer: String) async throws
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
     /// changes only the output: the audio session stays active.
@@ -143,6 +149,10 @@ enum SessionSound {
     case start
     case microphoneOpen
     case microphoneClosed
+    /// The connection dropped, and the app tries to get it back.
+    case lost
+    /// The app could not get the connection back.
+    case gaveUp
 }
 
 /// What the user sees and hears of the session: the Live Activity and the sounds.
@@ -174,6 +184,7 @@ final class VoiceSessionController: ObservableObject {
     /// The IANA zone the companion uses for "today".
     private let timeZone: String
     private let now: () -> Date
+    private let sleep: (TimeInterval) async -> Void
 
     /// The call of the current session, and the session on the companion once it answered.
     private var call: VoiceCall?
@@ -183,6 +194,8 @@ final class VoiceSessionController: ObservableObject {
     private var assistantSpeaking = false
     /// When the assistant started to act, until it tells the result.
     private var actsSince: Date?
+    /// When the connection dropped, until a new one works.
+    private var lostAt: Date?
 
     init(
         client: CompanionClient,
@@ -190,7 +203,8 @@ final class VoiceSessionController: ObservableObject {
         makeCall: @escaping @MainActor () -> VoiceCall,
         feedback: SessionFeedback,
         timeZone: String,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) {
         self.client = client
         self.authenticator = authenticator
@@ -198,6 +212,7 @@ final class VoiceSessionController: ObservableObject {
         self.feedback = feedback
         self.timeZone = timeZone
         self.now = now
+        self.sleep = sleep
     }
 
     /// Returns once the call waits for `session.started`, or when the start failed.
@@ -271,13 +286,22 @@ final class VoiceSessionController: ObservableObject {
         guard call === self.call else { return }
         switch event {
         case .sessionStarted:
-            guard state == .connecting else { return }
+            guard state == .connecting || state == .reconnecting else { return }
             // Again, so that the first press on the AirPods opens the microphone, also after a
             // press while connecting.
             call.setMuted(true)
             show(.live(muted: true))
             feedback.play(.start)
-            if let session { try? await client.send(.connected, in: session) }
+            let lostAt = self.lostAt
+            self.lostAt = nil
+            guard let session else { return }
+            if let lostAt {
+                // The phone notices the loss about 9 s late, and it can cut a sentence.
+                let lostSeconds = Int(now().timeIntervalSince(lostAt)) + 15
+                try? await client.send(.reconnected, lostSeconds: lostSeconds, in: session)
+            } else {
+                try? await client.send(.connected, in: session)
+            }
         case .sessionClosed:
             await finish(.voice)
         case .userSpeaks:
@@ -301,13 +325,49 @@ final class VoiceSessionController: ObservableObject {
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
             if !call.outputIsSpeaker { showSpeaker(false) }
         case .lost:
-            await finish(.error(.lost))
+            if state.isLive {
+                await reconnect(call)
+            } else if state == .connecting {
+                await finish(.error(.lost))
+            }
         case .headsetLost:
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)
         }
+    }
+
+    /// Tries for a minute, without Face ID: it is the same conversation. The companion closes
+    /// the old session when it opens the new one.
+    private func reconnect(_ call: VoiceCall) async {
+        let lostAt = now()
+        self.lostAt = lostAt
+        stopActing()
+        assistantSpeaking = false
+        call.setMuted(true)
+        show(.reconnecting)
+        feedback.play(.lost)
+        // The call can be back, and even lost again, after each wait.
+        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 60 {
+            do {
+                let offer = try await call.reconnect()
+                let session = try await client.openSession(offer: offer, timeZone: timeZone)
+                guard self.lostAt == lostAt else {
+                    try? await client.closeSession(session)
+                    return
+                }
+                self.session = session
+                try await call.accept(answer: session.answer)
+                await sleep(10)
+            } catch {
+                await sleep(2)
+            }
+        }
+        guard self.lostAt == lostAt else { return }
+        feedback.play(.gaveUp)
+        await sleep(1)
+        await finish(.error(.lost))
     }
 
     /// An announcement can start after the press, before the user's first word: the microphone
@@ -338,11 +398,12 @@ final class VoiceSessionController: ObservableObject {
     /// Closes the microphone at once, then the session on the companion if it has one.
     /// While the companion is still opening it, `start()` closes it when its answer arrives.
     private func finish(_ reason: EndReason) async {
-        guard state == .connecting || state.isLive else { return }
+        guard state == .connecting || state == .reconnecting || state.isLive else { return }
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
         call?.hangUp()
         call = nil
+        lostAt = nil
         stopActing()
         assistantSpeaking = false
         showSpeaker(false)

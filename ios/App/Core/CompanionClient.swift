@@ -118,8 +118,8 @@ struct CompanionClient {
 
     /// Tells the companion the call is connected, or the microphone was muted or unmuted. A
     /// session it no longer has has nothing to say or count.
-    func send(_ event: SessionEvent, in session: OpenedSession) async throws {
-        let body = try JSONEncoder().encode(["type": event.rawValue])
+    func send(_ event: SessionEvent, lostSeconds: Int? = nil, in session: OpenedSession) async throws {
+        let body = try JSONEncoder().encode(EventBody(type: event.rawValue, lostSeconds: lostSeconds))
         let response = try await sendWithToken(
             method: "POST",
             path: "sessions/\(session.id)/events",
@@ -209,6 +209,11 @@ private struct PairAnswer: Decodable {
     let token: String
 }
 
+private struct EventBody: Encodable {
+    let type: String
+    let lostSeconds: Int?
+}
+
 private struct SessionAnswer: Decodable {
     let sessionId: String
     let sdp: String
@@ -218,6 +223,8 @@ private struct SessionAnswer: Decodable {
 enum SessionEvent: String {
     /// The phone hears the voice engine: the companion says the first words.
     case connected
+    /// The same, in a session that replaces one whose connection dropped.
+    case reconnected
     case mute
     case unmute
 }

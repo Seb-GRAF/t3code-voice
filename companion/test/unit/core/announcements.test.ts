@@ -783,6 +783,35 @@ describe("speaking at the next gap", () => {
   });
 });
 
+describe("when a phone lost its call and is back", () => {
+  test("it hears again the news told since the loss, when it is still true", async () => {
+    const { open, update, wait, watcher, sessions, engine } = setup({
+      threads: [RUNNING, thread("t2", { status: "running" }), thread("t3", { status: "running" })],
+    });
+    watcher.check();
+    const lost = await open();
+    update("t2", { status: "failed" });
+    await wait(0);
+    await wait(60_000);
+    // The call drops here: the session speaks to nobody.
+    update("t1", { status: "failed" });
+    await wait(5_000);
+    update("t3", { status: "failed" });
+    await wait(5_000);
+    assert.equal(lost.spoken.length, 3);
+    update("t3", { status: "running", latestRunId: "run-2" });
+
+    const back = await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(back.status, "opened");
+    sessions.handleReconnected("d1", back.sessionId, 30);
+
+    assert.deepEqual(engine.last.spoken, [
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «tests Reviews» sur Joombo a échoué : erreur inconnue.",
+    ]);
+    assert.equal(lost.closed, true);
+  });
+});
+
 describe("when no voice session can speak", () => {
   test("with no session open, the announcement is pushed at once and recorded", async () => {
     const { update, wait, push, registry } = setup();

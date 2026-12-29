@@ -1395,6 +1395,18 @@ describe("interrupt_task: only after the task is named and a clear « oui »", (
     assert.deepEqual(backend.commands, []);
   });
 
+  test("a call that reconnects drops the question: its confirmation only asks it again", async () => {
+    const { backend, call, say, confirm, sessions } = await withRunningTask();
+    const question = await call("interrupt_task", { task: "tests reviews" });
+    await sessions.open("d1", { sdpOffer: "v=0", timeZone: null });
+    await say("oui");
+
+    const answer = await confirm("interrupt_task", question, { task: "tests reviews" });
+
+    assert.equal((answer as { needs_confirmation?: boolean }).needs_confirmation, true);
+    assert.deepEqual(backend.commands, []);
+  });
+
   test("a new question replaces the one before: its « oui » is for the new one only", async () => {
     const { backend, call, say, confirm } = await setup({
       threads: [

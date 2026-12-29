@@ -44,11 +44,16 @@ interface QueuedSession extends SpeakingSession {
  */
 const QUIET_MS = 2_000;
 
+/** How long what was told can be told again to a phone that lost its call meanwhile. */
+const TOLD_AGAIN_MS = 3 * 60_000;
+
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;
   private readonly sessions = new Map<string, QueuedSession>();
   /** Announcements being pushed, as "thread|event key". */
   private readonly pushing = new Set<string>();
+  /** What was spoken or pushed in the last TOLD_AGAIN_MS, with its clock time. */
+  private lastTold: Array<{ item: Announcement; at: number }> = [];
 
   constructor(options: AnnouncementQueueOptions) {
     this.options = options;
@@ -139,6 +144,14 @@ export class AnnouncementQueue {
     }
   }
 
+  /** What was told since `time` (clock time) and is still true, as sentences. */
+  toldSince(time: number, timeZone: string): string[] {
+    const now = new Date(this.options.clock.now());
+    return this.lastTold
+      .filter(({ item, at }) => at >= time && this.stillTrue(item))
+      .map(({ item }) => spokenAnnouncement(item, timeZone, now));
+  }
+
   /** Speaks every waiting announcement now if the session is quiet, or later when it is. */
   private flush(session: QueuedSession) {
     session.cancelFlush();
@@ -201,7 +214,10 @@ export class AnnouncementQueue {
     const task = this.options.registry
       .followedTasks()
       .find((each) => each.threadId === item.threadId);
-    if (task === undefined || task.lastEventKey === item.eventKey) return false;
+    return task !== undefined && task.lastEventKey !== item.eventKey && this.stillTrue(item);
+  }
+
+  private stillTrue(item: Announcement): boolean {
     const shell = this.options.shell();
     // While T3 is away, nothing shows that the news is old, so it is still told.
     if (shell === null) return true;
@@ -210,6 +226,9 @@ export class AnnouncementQueue {
   }
 
   private recordTold(item: Announcement) {
+    const now = this.options.clock.now();
+    this.lastTold = this.lastTold.filter(({ at }) => now - at < TOLD_AGAIN_MS);
+    this.lastTold.push({ item, at: now });
     this.options.registry.markAnnounced(item.threadId, item.state, item.eventKey);
   }
 }

@@ -60,6 +60,7 @@ final class FakeVoiceCall: VoiceCall {
     var speakerError: Error?
     private(set) var speakerOn = false
     private(set) var acceptedAnswer: String?
+    private(set) var reconnections = 0
     private(set) var hungUp = false
     private(set) var muted = false
     private var onEvent: (@MainActor (VoiceCallEvent) async -> Void)?
@@ -68,6 +69,11 @@ final class FakeVoiceCall: VoiceCall {
         self.onEvent = onEvent
         if let startError { throw startError }
         return offer
+    }
+
+    func reconnect() async throws -> String {
+        reconnections += 1
+        return "\(offer) \(reconnections)"
     }
 
     func accept(answer: String) async throws {

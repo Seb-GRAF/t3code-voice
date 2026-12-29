@@ -13,12 +13,16 @@ final class WebRTCCall: VoiceCall {
     }()
 
     private var peer: RTCPeerConnection?
+    /// The connection that dropped, until a new one works: it keeps the microphone running,
+    /// which iOS does not let an app start again from the background.
+    private var droppedPeer: RTCPeerConnection?
     private var dataChannel: RTCDataChannel?
     private var microphone: RTCAudioTrack?
     private var routeObserver: NSObjectProtocol?
     private var muteObserver: NSObjectProtocol?
     /// WebRTC keeps only a weak reference to its delegate.
     private var observer: CallObserver?
+    private var onEvent: (@MainActor (VoiceCallEvent) async -> Void)?
     private var hungUp = false
     /// Only the call that activated the audio session deactivates it.
     private var audioActive = false
@@ -26,12 +30,27 @@ final class WebRTCCall: VoiceCall {
 
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
+        self.onEvent = onEvent
+        return try await connect()
+    }
+
+    func reconnect() async throws -> String {
+        // The peer of a failed try never ran the microphone.
+        if droppedPeer == nil { droppedPeer = peer } else { peer?.close() }
+        return try await connect()
+    }
+
+    private func connect() async throws -> String {
         do {
             // End may come while iOS asks for the microphone, or while WebRTC makes the offer.
             try stopIfHungUp()
-            try activateAudioSession()
-            let observer = CallObserver(onEvent: onEvent)
+            if !audioActive { try activateAudioSession() }
+            let observer = CallObserver { [weak self] event in
+                if event == .sessionStarted { self?.closeDroppedPeer() }
+                await self?.onEvent?(event)
+            }
             self.observer = observer
+            stopWatching()
             watchHeadset(observer: observer)
             let peer = try makePeer(observer: observer)
             watchRouteChanges(observer: observer)
@@ -112,13 +131,23 @@ final class WebRTCCall: VoiceCall {
         throw VoiceCallError.failed
     }
 
-    /// Closes the connection and the microphone, and deactivates the audio session.
-    private func release() {
-        for token in [routeObserver, muteObserver].compactMap({ $0 }) {
+    private func closeDroppedPeer() {
+        droppedPeer?.close()
+        droppedPeer = nil
+    }
+
+    private func stopWatching() {
+        for token in [routeObserver, muteObserver, routeChangeObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(token)
         }
         routeObserver = nil
         muteObserver = nil
+        routeChangeObserver = nil
+    }
+
+    /// Closes the connection and the microphone, and deactivates the audio session.
+    private func release() {
+        stopWatching()
         try? AVAudioApplication.shared.setInputMuted(false)
         microphone = nil
         dataChannel?.delegate = nil
@@ -126,9 +155,8 @@ final class WebRTCCall: VoiceCall {
         dataChannel = nil
         peer?.close()
         peer = nil
+        closeDroppedPeer()
         observer = nil
-        if let routeChangeObserver { NotificationCenter.default.removeObserver(routeChangeObserver) }
-        routeChangeObserver = nil
         guard audioActive else { return }
         audioActive = false
         let audio = RTCAudioSession.sharedInstance()
@@ -222,7 +250,17 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
-        if newState == .failed { report(.lost) }
+        switch newState {
+        case .failed:
+            report(.lost)
+        case .disconnected:
+            // WebRTC often gets over a short cut by itself.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                if peerConnection.connectionState == .disconnected { self?.report(.lost) }
+            }
+        default:
+            break
+        }
     }
 
     func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {

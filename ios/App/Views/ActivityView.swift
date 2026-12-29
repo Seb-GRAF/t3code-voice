@@ -68,7 +68,7 @@ struct ActivityView: View {
                 .buttonStyle(.borderedProminent)
             case .authenticating:
                 ProgressView()
-            case .connecting, .live:
+            case .connecting, .live, .reconnecting:
                 let muted = session.state != .live(muted: false)
                 HStack {
                     Label(session.state.label ?? "", systemImage: muted ? "mic.slash.fill" : "mic.fill")

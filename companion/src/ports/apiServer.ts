@@ -42,6 +42,11 @@ export interface VoiceSessions {
   close(deviceId: string, sessionId: string): Promise<boolean>;
   /** An event from the app about its session. False when the device has no session with this id. */
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean;
+  /**
+   * The phone hears the voice engine again, in this new session, after it heard nothing for
+   * `lostSeconds`. False when the device has no session with this id.
+   */
+  handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean;
 }
 
 /**

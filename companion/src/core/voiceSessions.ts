@@ -128,6 +128,7 @@ const READ_REQUEST_MS = 500;
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
+const RECONNECTED = "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.";
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
@@ -166,8 +167,8 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean {
-    const session = this.byDevice.get(deviceId);
-    if (session === undefined || session.id !== sessionId) return false;
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
     if (event === "connected") {
       this.sayFirstWords(session);
       return true;
@@ -175,6 +176,20 @@ export class VoiceSessionManager implements VoiceSessions {
     session.muted = event === "mute";
     if (event === "unmute") this.markActivity(session);
     return true;
+  }
+
+  handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    const lostAt = this.options.clock.now() - lostSeconds * 1_000;
+    const missed = this.options.announcements.toldSince(lostAt, session.timeZone);
+    this.say(session, [RECONNECTED, ...missed].join(" "));
+    return true;
+  }
+
+  private sessionOf(deviceId: string, sessionId: string): ActiveSession | null {
+    const session = this.byDevice.get(deviceId);
+    return session?.id === sessionId ? session : null;
   }
 
   private async sayFirstWords(session: ActiveSession) {

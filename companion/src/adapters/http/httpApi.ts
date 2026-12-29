@@ -140,20 +140,31 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     }
   }
 
-  /** Connected, mute and unmute; the other events of the spec come with #26. */
+  /** Connected, reconnected, mute and unmute. */
   async function sessionEvent(
     request: IncomingMessage,
     response: ServerResponse,
     deviceId: string,
     sessionId: string,
   ) {
-    const type = (await readJson(request))?.type;
-    if (type !== "connected" && type !== "mute" && type !== "unmute") {
-      return sendJson(response, 400, { error: "invalid_event" });
+    const body = await readJson(request);
+    let handled: boolean;
+    switch (body?.type) {
+      case "connected":
+      case "mute":
+      case "unmute":
+        handled = options.voiceSessions.handleEvent(deviceId, sessionId, body.type);
+        break;
+      case "reconnected":
+        if (typeof body.lostSeconds !== "number") {
+          return sendJson(response, 400, { error: "invalid_event" });
+        }
+        handled = options.voiceSessions.handleReconnected(deviceId, sessionId, body.lostSeconds);
+        break;
+      default:
+        return sendJson(response, 400, { error: "invalid_event" });
     }
-    if (!options.voiceSessions.handleEvent(deviceId, sessionId, type)) {
-      return sendJson(response, 404, { error: "not_found" });
-    }
+    if (!handled) return sendJson(response, 404, { error: "not_found" });
     response.writeHead(204);
     return response.end();
   }

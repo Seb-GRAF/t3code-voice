@@ -77,9 +77,10 @@ Routes:
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
   its first words: what finished since the last call, how much runs, and what waits. When
   one task waits, it reads its question with the options, or what its permission request
-  asks), and
-  `{"type": "mute"}` or `{"type": "unmute"}` for the microphone, which is closed when a
-  session starts. It answers `204`, `400`
+  asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
+  connection dropped (the assistant then says that it is back, and tells again the news
+  it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
+  the microphone, which is closed when a session starts. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.

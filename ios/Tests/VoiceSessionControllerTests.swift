@@ -20,6 +20,9 @@ final class VoiceSessionControllerTests: XCTestCase {
     private var feedback: FakeFeedback!
     private var controller: VoiceSessionController!
     private var now = Date(timeIntervalSince1970: 0)
+    /// What happens while the controller waits, by the number of the wait.
+    private var duringWait: [Int: () async -> Void] = [:]
+    private var waits = 0
 
     override func setUp() async throws {
         transport = FakeTransport()
@@ -400,15 +403,16 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.voice), .idle])
     }
 
-    func testALostCallEndsTheSessionAndClosesItOnTheCompanion() async {
-        await startLiveSession()
+    func testACallLostBeforeItIsLiveEndsTheSessionAndClosesItOnTheCompanion() async {
+        transport.responses = [opened, response(204)]
+        await controller.start()
 
         await call.emit(.lost)
 
         XCTAssertEqual(controller.state, .idle)
         XCTAssertEqual(controller.lastFailure, .lost)
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST", "DELETE"])
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "DELETE"])
     }
 
     func testEndingWhileTheCompanionOpensTheSessionClosesItWhenItsAnswerArrives() async throws {
@@ -468,6 +472,102 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         XCTAssertEqual(controller.state, .connecting)
         XCTAssertFalse(calls[1].hungUp)
+    }
+
+    // MARK: A lost connection
+
+    private let openedAgain = response(201, json: #"{"sessionId":"s2","sdp":"v=0 answer 2"}"#)
+
+    func testALostCallComesBackWithoutFaceIDAndWithTheMicrophoneClosed() async throws {
+        await startLiveSession()
+        transport.responses = [response(204), openedAgain, response(204)]
+        await controller.toggleMute()
+        duringWait[1] = { [unowned self] in
+            XCTAssertEqual(controller.state, .reconnecting)
+            XCTAssertTrue(call.muted)
+            now += 1
+            await call.emit(.sessionStarted)
+        }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(call.acceptedAnswer, "v=0 answer 2")
+        XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .lost, .start])
+        let sent = transport.requests.suffix(2)
+        XCTAssertEqual(transport.jsonBody(of: try XCTUnwrap(sent.first))?["sdp"], "v=0 offer 1")
+        let event = try XCTUnwrap(sent.last)
+        XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s2/events"))
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(event.httpBody)) as? NSDictionary
+        XCTAssertEqual(body, ["type": "reconnected", "lostSeconds": 16])
+    }
+
+    func testALostCallTriesAgainUntilTheNetworkIsBack() async {
+        await startLiveSession()
+        // No answer to the first two tries.
+        duringWait[2] = { [unowned self] in transport.responses = [openedAgain, response(204)] }
+        duringWait[3] = { [unowned self] in await call.emit(.sessionStarted) }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(call.reconnections, 3)
+        XCTAssertFalse(call.hungUp)
+    }
+
+    func testALostCallGivesUpAfterAMinuteWithASound() async {
+        await startLiveSession()
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(controller.lastFailure, .lost)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(call.reconnections, 30)
+        XCTAssertEqual(feedback.sounds, [.start, .lost, .gaveUp])
+        XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
+    }
+
+    func testEndingWhileTheCallComesBackStopsTheTriesAndClosesTheNewSession() async {
+        let transport = transport!, controller = controller!
+        await startLiveSession()
+        // The end closes the first session while the second one opens.
+        transport.responses = [response(204), openedAgain, response(204)]
+        transport.whileWaiting = { [unowned transport] in
+            transport.whileWaiting = nil
+            await controller.end()
+        }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertEqual(call.reconnections, 1)
+        XCTAssertNil(controller.lastFailure)
+        XCTAssertEqual(
+            transport.requests.suffix(2).map(\.url),
+            ["s1", "s2"].map { URL(string: "https://voice.example.com/sessions/\($0)") }
+        )
+        XCTAssertEqual(feedback.sounds, [.start, .lost])
+    }
+
+    func testACallLostTwiceKeepsASingleSeriesOfTries() async {
+        await startLiveSession()
+        transport.responses = [openedAgain, response(204), openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in
+            await call.emit(.sessionStarted)
+            now += 5
+            await call.emit(.lost)
+        }
+        duringWait[2] = { [unowned self] in await call.emit(.sessionStarted) }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(call.reconnections, 2)
+        XCTAssertEqual(feedback.sounds, [.start, .lost, .start, .lost, .start])
     }
 
     // MARK: Speaker
@@ -585,7 +685,12 @@ final class VoiceSessionControllerTests: XCTestCase {
             },
             feedback: feedback,
             timeZone: "Europe/Paris",
-            now: { [unowned self] in now }
+            now: { [unowned self] in now },
+            sleep: { [unowned self] seconds in
+                waits += 1
+                await duringWait[waits]?()
+                now += seconds
+            }
         )
     }
 

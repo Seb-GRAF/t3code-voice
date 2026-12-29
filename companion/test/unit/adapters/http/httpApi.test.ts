@@ -667,8 +667,8 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal(engine.sessions.length, 0);
   });
 
-  test("events mute and unmute the device's own session: 204, else 404 or 400", async () => {
-    const { auth, voiceSessions } = voiceApi();
+  test("events reach the device's own session: 204, else 404 or 400", async () => {
+    const { engine, auth, voiceSessions } = voiceApi();
     const url = await startApi({ auth, voiceSessions });
     const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
       sessionId: string;
@@ -684,6 +684,9 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal((await send({ type: "unmute" })).status, 204);
     assert.equal((await send({ type: "mute" }, "phone-2")).status, 404);
     assert.equal((await send({ type: "mute" }, "phone-1", "other")).status, 404);
+    assert.equal((await send({ type: "reconnected", lostSeconds: 12 })).status, 204);
+    assert.match(engine.last.spoken[0] ?? "", /Me revoilà/);
+    assert.equal((await send({ type: "reconnected" })).status, 400);
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });

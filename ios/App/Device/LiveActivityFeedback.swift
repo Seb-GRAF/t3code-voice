@@ -29,7 +29,7 @@ final class LiveActivityFeedback: SessionFeedback {
             break
         case .connecting:
             start()
-        case .live, .ending:
+        case .live, .reconnecting, .ending:
             update()
         }
     }
@@ -82,6 +82,8 @@ final class LiveActivityFeedback: SessionFeedback {
         case .start: [(880, 0.08), (1320, 0.12)]
         case .microphoneOpen: [(1320, 0.09)]
         case .microphoneClosed: [(660, 0.09)]
+        case .lost: [(660, 0.12), (440, 0.2)]
+        case .gaveUp: [(660, 0.12), (0, 0.06), (440, 0.12), (0, 0.06), (330, 0.4)]
         }
     }
 

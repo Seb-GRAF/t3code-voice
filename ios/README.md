@@ -43,3 +43,9 @@ microphone is closed.
 
 While the assistant acts on what you said, two soft low beeps repeat every 2 seconds, until it
 tells the result or for 30 seconds at most.
+
+When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling beeps about
+9 seconds later, and the Live Activity shows "Reconnexion…". The app tries again for a minute.
+Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
+back, with the news you missed. It no longer knows what you said before, and the microphone is
+closed. If the network does not come back, three falling beeps say that the conversation is over.
