@@ -29,7 +29,7 @@ extension ThreadMessage {
     /// The pictures of the message, in the order the user sees them.
     func pictures(in threadId: String) -> [Picture] {
         attachments.map { Picture(source: .attachment(threadId: threadId, id: $0.id), caption: $0.name) }
-            + (role == .assistant ? Markdown(text).pictures : []).map {
+            + (role == .assistant ? text.pictures : []).map {
                 Picture(source: PictureSource($0.source, in: threadId), caption: $0.alt)
             }
     }

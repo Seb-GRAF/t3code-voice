@@ -24,6 +24,8 @@ final class ThreadStore {
     private(set) var found: [ThreadItem]?
     /// What the last action could not do, to say once.
     var problem: String?
+    /// The threads the user can see in a list, and may open next.
+    @ObservationIgnored var onScreen: Set<String> = []
 
     private var older: String?
     private var loadedCatalog: ModelCatalog?
@@ -31,6 +33,8 @@ final class ThreadStore {
     /// Kept for as long as the app runs: a thread opens at once the second time, with the text
     /// the user was writing.
     private var opened: [String: OpenThread] = [:]
+    /// The threads read before the user opens them: how recent each was then, and when it was.
+    private var readAhead: [String: (updatedAt: Date, time: Date)] = [:]
 
     private let client: CompanionClient
     private let authenticator: Authenticator
@@ -102,7 +106,7 @@ final class ThreadStore {
     /// Another companion can be paired next: nothing of this one stays.
     func forget() {
         (threads, older, status, loadedCatalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
-        opened = [:]
+        (opened, readAhead) = ([:], [:])
     }
 
     func apply(_ event: ListEvent) {
@@ -154,6 +158,28 @@ final class ThreadStore {
         let thread = OpenThread(id: id, item: thread(id), client: client, authenticator: authenticator, store: self)
         opened[id] = thread
         return thread
+    }
+
+    /// The first thread in sight that has no page yet, or whose page is old. The one the user reads
+    /// follows its own events.
+    func nextToPrepare(besides open: String?, now: Date = Date(), isReady: (String) -> Bool) -> ThreadItem? {
+        threads.first {
+            onScreen.contains($0.id) && $0.id != open && (!isReady($0.id) || needsReading($0, now: now))
+        }
+    }
+
+    /// Reads a thread as it is now, before the user opens it.
+    func readAhead(_ thread: ThreadItem, now: Date = Date()) async {
+        guard needsReading(thread, now: now) else { return }
+        await open(thread.id).read()
+        // Also when it could not be read: the next one has its turn.
+        readAhead[thread.id] = (thread.updatedAt, now)
+    }
+
+    /// A running thread changes all the time: its page can be half a minute old.
+    private func needsReading(_ thread: ThreadItem, now: Date) -> Bool {
+        guard let read = readAhead[thread.id] else { return true }
+        return read.updatedAt < thread.updatedAt && (thread.state != .running || read.time + 30 < now)
     }
 
     /// The id of the new thread, or nil when it could not start.

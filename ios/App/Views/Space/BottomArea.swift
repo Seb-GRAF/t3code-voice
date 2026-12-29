@@ -21,7 +21,7 @@ struct BottomArea: View {
                     .layoutPriority(1)
                     .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
             }
-            VStack(spacing: 8) {
+            VStack(spacing: SpaceLayout.stripGap) {
                 if inCall, !atOrb, !writing {
                     CallStrip()
                         .transition(.offset(y: 24).combined(with: .opacity))
@@ -150,7 +150,7 @@ private struct CallStrip: View {
                 .labelStyle(.iconOnly)
                 .font(.body)
                 .foregroundStyle(Color.broken)
-                .frame(width: SpaceLayout.bar, height: 44)
+                .frame(width: SpaceLayout.bar, height: SpaceLayout.strip)
                 .contentShape(.rect)
             Button(action: space.showOrb) {
                 Text(text)
@@ -160,7 +160,7 @@ private struct CallStrip: View {
                     .truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 18)
-                    .frame(height: 44)
+                    .frame(height: SpaceLayout.strip)
                     .contentShape(.rect)
             }
             .accessibilityHint("Revient à l'orbe")

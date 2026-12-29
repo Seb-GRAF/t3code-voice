@@ -2,7 +2,7 @@ import Foundation
 
 /// A message's Markdown as blocks to draw. Foundation reads it, with GitHub's tables: this
 /// only turns the flat runs it gives back into a tree.
-struct Markdown: Equatable {
+struct Markdown: Decodable, Equatable {
     indirect enum Block: Equatable {
         case heading(level: Int, AttributedString)
         case paragraph(AttributedString)
@@ -39,9 +39,16 @@ struct Markdown: Equatable {
         let alt: String
     }
 
+    /// The text as it was written.
+    let source: String
     let blocks: [Block]
 
+    init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode(String.self))
+    }
+
     init(_ text: String) {
+        source = text
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible

@@ -11,8 +11,8 @@ struct ThreadMessage: Decodable, Equatable, Identifiable {
 
     let id: String
     let role: Role
-    /// Markdown, as the agent wrote it.
-    var text: String
+    /// Read once, where the event is decoded: away from the main thread.
+    var text: Markdown
     var createdAt: Date
     var streaming: Bool
     /// Pictures the user attached.

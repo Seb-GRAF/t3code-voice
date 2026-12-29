@@ -2,27 +2,54 @@ import SwiftUI
 
 /// The threads, that rise over the orb: the list, and the open thread that slides over it.
 struct ThreadsSheet: View {
+    @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
+    @Environment(\.pictures) private var pictures
     let layout: SpaceLayout
 
     var body: some View {
-        ZStack {
-            ThreadsView(layout: layout)
-                .offset(x: -space.depth * layout.size.width * 0.28)
-                .overlay { Color.black.opacity(0.25 * space.depth).allowsHitTesting(false) }
-                .accessibilityHidden(space.depth > 0.5)
-            if let thread = space.thread {
-                ThreadView(thread: thread, layout: layout)
-                    .background(Color.ground)
-                    .modifier(SlideIn(animatableData: space.depth, distance: CGSize(width: layout.size.width, height: 0)) {
-                        space.shownDepth = $0
-                    })
-                    .accessibilityAction(.escape) { space.closeThread() }
+        Sheet(
+            space: space,
+            list: AnyView(ThreadsView(layout: layout).environment(store).environment(space)),
+            page: { thread, bar in
+                AnyView(
+                    ThreadPageView(thread: thread, layout: layout, bar: bar)
+                        .environment(store).environment(space).environment(\.pictures, pictures)
+                )
             }
-        }
-        .background(Color.ground)
-        .clipShape(.rect(topLeadingRadius: 40, topTrailingRadius: 40, style: .continuous))
-        .shadow(color: .black.opacity(0.7 * space.rise * (1 - space.rise)), radius: 30)
+        )
+    }
+}
+
+/// The page of one thread. It can be there before the user opens it.
+private struct ThreadPageView: View {
+    @Environment(Space.self) private var space
+    let thread: OpenThread
+    let layout: SpaceLayout
+    /// The height of the bar at the bottom, before the thread opens.
+    let bar: CGFloat
+    /// These last rows fill the screen. Before the user opens the page, they come one after the other,
+    /// so that no frame is late. The rest comes once the page is in its place.
+    private static let screen = 12
+    @State private var rows = 0
+
+    var body: some View {
+        let isOpen = space.thread === thread, isLoading = thread.status == .loading
+        ThreadView(thread: thread, layout: layout, bar: isOpen ? space.barHeight : bar, rows: rows)
+            .task(id: isOpen && space.showsThread) {
+                if isOpen, space.showsThread { await thread.follow() }
+            }
+            .task(id: [isLoading, isOpen]) {
+                if isOpen { rows = max(rows, Self.screen) }
+                guard !isLoading else { return }
+                while rows < Self.screen, !Task.isCancelled {
+                    rows += 1
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                guard isOpen, (try? await Task.sleep(for: .seconds(0.7))) != nil else { return }
+                rows = .max
+            }
+            .accessibilityAction(.escape) { space.closeThread() }
     }
 }
 
@@ -66,6 +93,7 @@ private struct ThreadsView: View {
         .overlay {
             if store.status == .loading { ProgressView() }
         }
+        .onScrollPhaseChange { _, phase in space.listScrolls = phase != .idle }
         .task(id: space.search) { await store.search(space.search) }
     }
 
