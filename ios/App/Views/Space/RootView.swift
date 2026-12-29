@@ -56,31 +56,24 @@ struct RootView: View {
                 NewThreadView(draft: draft, layout: layout)
                     .transition(.opacity)
             }
-            if space.choosesModel {
-                Color.ground.opacity(0.7)
-                    .onTapGesture { space.choosesModel = false }
-                    .accessibilityLabel("Fermer")
-                    .accessibilityAddTraits(.isButton)
-                    .transition(.opacity)
+            ModelPicker(layout: layout) {
+                BottomArea(layout: layout, writing: $writing)
+                    .opacity(inGallery ? 0 : 1)
             }
-            BottomArea(layout: layout, writing: $writing)
-                .opacity(inGallery ? 0 : 1)
             if space.gallery != nil {
                 GalleryView(layout: layout)
             }
             CallOrb(orb: orb, isHidden: inGallery && !inCall)
             ProblemNote(layout: layout).zIndex(2)
         }
-        .background { if writing { KeyboardPull() } }
+        .background { if writing { KeyboardPull(space: space) } }
         .contentShape(.rect)
         .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld, writing: writing))
         // On a new thread, the same tap also chooses the project.
-        .gesture(TapAway(area: writing ? layout.top + 52...layout.barTop(space.barHeight) : nil, isAlone: space.newThread == nil) {
+        .gesture(TapAway(space: space, area: writing ? layout.top + 52...layout.barTop(space.barHeight) : nil, isAlone: space.newThread == nil) {
             writing = false
         })
         .onChange(of: space.rise) { if writing { writing = false } }
-        // There is no place for both.
-        .onChange(of: writing) { if writing { space.choosesModel = false } }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5)
         .sensoryFeedback(trigger: session.state) { old, new in
             switch (old, new) {

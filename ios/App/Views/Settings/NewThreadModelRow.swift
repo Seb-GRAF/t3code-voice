@@ -31,26 +31,25 @@ private struct NewThreadModelPage: View {
 
     var body: some View {
         let choice = store.newThreadModel
-        ScrollView {
-            VStack(spacing: 14) {
-                Button { settings.newThreadModel = nil } label: {
-                    HStack(spacing: 14) {
-                        SettingsLabel(title: "Celui du projet", detail: "Chaque projet garde le modèle choisi dans T3.")
-                        Image(systemName: "checkmark")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.yours)
-                            .opacity(choice == nil ? 1 : 0)
-                    }
-                    .scenePadding(.horizontal)
-                    .padding(.vertical, 10)
-                    .contentShape(.rect)
+        VStack(spacing: 0) {
+            Button { settings.newThreadModel = nil } label: {
+                HStack(spacing: 14) {
+                    SettingsLabel(title: "Celui du projet", detail: "Chaque projet garde le modèle choisi dans T3.")
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.yours)
+                        .opacity(choice == nil ? 1 : 0)
                 }
-                .buttonStyle(.row)
-                .accessibilityAddTraits(choice == nil ? .isSelected : [])
-                ModelPanel(catalog: catalog, choice: choice) { settings.newThreadModel = $0 }
-                    .padding(.horizontal, SpaceLayout.edge)
+                .scenePadding(.horizontal)
+                .padding(.vertical, 10)
+                .contentShape(.rect)
             }
-            .padding(.vertical, 12)
+            .buttonStyle(.row)
+            .accessibilityAddTraits(choice == nil ? .isSelected : [])
+            .layoutPriority(1)
+            ModelPanel(catalog: catalog, choice: choice) { settings.newThreadModel = $0 }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            Spacer(minLength: 0)
         }
         .navigationTitle("Modèle")
         .navigationBarTitleDisplayMode(.inline)

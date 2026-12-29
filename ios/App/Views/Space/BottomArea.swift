@@ -4,7 +4,6 @@ import SwiftUI
 /// assistant, the search, the agent of a thread, or a new thread. The orb docks at its right.
 struct BottomArea: View {
     @EnvironmentObject private var session: VoiceSessionController
-    @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let layout: SpaceLayout
     @FocusState.Binding var writing: Bool
@@ -15,12 +14,6 @@ struct BottomArea: View {
     var body: some View {
         VStack(spacing: 10) {
             Spacer(minLength: 0)
-            if space.choosesModel, let catalog = store.catalog {
-                ModelPanel(catalog: catalog, choice: space.model(in: catalog), onChoose: space.choose)
-                    // It takes the place it needs before the empty space above it.
-                    .layoutPriority(1)
-                    .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
-            }
             VStack(spacing: 8) {
                 if inCall, !atOrb, !writing {
                     CallStrip()
@@ -43,7 +36,6 @@ struct BottomArea: View {
         }
         .animation(Space.spring, value: writing)
         .animation(Space.spring, value: inCall)
-        .animation(Space.spring, value: space.choosesModel)
         .animation(Space.spring, value: space.field)
     }
 

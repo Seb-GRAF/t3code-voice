@@ -1,102 +1,144 @@
 import SwiftUI
 
-/// The models, above the bar and close to the thumb.
+/// The agents, the models of the one on screen, and how hard the chosen model thinks. Its height
+/// does not depend on what it shows, so that nothing moves under the finger.
 struct ModelPanel: View {
-    @Environment(Space.self) private var space
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Six rows, and half of the next one to say that there are more.
-    @ScaledMetric private var listHeight: CGFloat = 312
     let catalog: ModelCatalog
     let choice: ModelChoice?
     let onChoose: (ModelChoice) -> Void
     @State private var agentId: String?
-    @State private var showsOlder = false
-    /// The older model that was chosen before the others came: it stays where it was, above them.
-    @State private var kept: String?
+
+    init(catalog: ModelCatalog, choice: ModelChoice?, onChoose: @escaping (ModelChoice) -> Void) {
+        (self.catalog, self.choice, self.onChoose) = (catalog, choice, onChoose)
+        _agentId = State(initialValue: choice.flatMap(catalog.agent)?.id ?? catalog.agents.first?.id)
+    }
 
     var body: some View {
-        let agent = catalog.agents.first { $0.id == agentId ?? choice?.instanceId } ?? catalog.agents.first
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             if catalog.agents.count > 1 {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 2) {
-                        ForEach(catalog.agents) { item in
-                            Button { (agentId, showsOlder) = (item.id, false) } label: {
-                                Text(item.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(item.id == agent?.id ? Color.ink : Color.inkSoft)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 44)
-                                    .contentShape(.rect)
-                            }
-                            .accessibilityAddTraits(item.id == agent?.id ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                }
-                .scrollIndicators(.hidden)
+                AgentTabs(agents: catalog.agents, agentId: $agentId.animation(reduceMotion ? nil : .snappy))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
             }
-            if let agent {
-                let chosen = choice?.instanceId == agent.id ? choice?.model : nil
-                let older = agent.models.filter(\.older)
-                let first = showsOlder ? kept : chosen
-                let rest = showsOlder ? older.filter { $0.id != first } : []
-                AtMost(height: listHeight) {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(agent.models.filter { !$0.older } + older.filter { $0.id == first } + rest) { model in
-                                ModelRow(text: model.name, isChosen: model.id == chosen) {
-                                    onChoose(catalog.choice(model, of: agent, keepingEffortOf: choice))
-                                }
-                                .transition(.opacity)
-                            }
-                        }
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                }
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, showsOlder ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(catalog.agents) { agent in
+                        ModelList(agent: agent, choice: choice) { onChoose(catalog.choice($0, of: agent, keepingEffortOf: choice)) }
+                            .containerRelativeFrame(.horizontal)
                     }
                 }
-                .id(agent.id)
-                if older.contains(where: { $0.id != chosen }) {
-                    OlderButton(isOpen: showsOlder) { (showsOlder, kept) = (!showsOlder, chosen) }
-                }
+                .scrollTargetLayout()
             }
-            if let choice, let model = catalog.model(of: choice), choice.instanceId == agent?.id, model.efforts.count > 1 {
-                EffortDial(efforts: model.efforts, current: catalog.effort(of: choice)) { effort in
-                    var choice = choice
-                    choice.effort = effort.value
-                    onChoose(choice)
-                }
-                .padding(.top, 8)
-                .transition(.opacity)
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $agentId)
+            .defaultScrollAnchor(UnitPoint(x: start(at: catalog.agents.firstIndex { $0.id == agentId }, of: catalog.agents.count), y: 0), for: .initialOffset)
+            .scrollIndicators(.hidden)
+            // Six rows, and half of the next one to say that there are more.
+            .frame(maxHeight: 312)
+            .padding(.bottom, 8)
+            EffortDial(model: choice.flatMap(catalog.model), current: choice.flatMap(catalog.effort)) { effort in
+                guard var choice else { return }
+                choice.effort = effort.value
+                onChoose(choice)
             }
         }
-        .animation(reduceMotion ? nil : .snappy, value: showsOlder)
-        .animation(.snappy, value: agent?.id)
-        .animation(.snappy, value: choice?.model)
+        .padding(.vertical, 12)
         .sensoryFeedback(.selection, trigger: choice)
-        .padding(.vertical, 10)
-        .glassEffect(.regular.tint(Color.ground.opacity(0.6)), in: .rect(cornerRadius: 30, style: .continuous))
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { space.choosesModel = false }
     }
 }
 
-/// As tall as its content, up to a height and to the place there is: a scroll view alone would take it all.
-private struct AtMost: Layout {
-    let height: CGFloat
+/// The anchor that shows one of the parts of a scroll view from its first frame.
+private func start(at index: Int?, of count: Int) -> CGFloat {
+    CGFloat(index ?? 0) / CGFloat(max(count - 1, 1))
+}
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: whole.width, height: min(whole.height, height, proposal.height ?? height))
+/// The system's own control, with the width each name needs: SwiftUI's gives them all the same one.
+private struct AgentTabs: UIViewRepresentable {
+    let agents: [ModelCatalog.Agent]
+    @Binding var agentId: String?
+
+    func makeUIView(context: Context) -> Tabs {
+        let tabs = Tabs()
+        tabs.apportionsSegmentWidthsByContent = true
+        for (index, agent) in agents.enumerated() {
+            tabs.insertSegment(action: UIAction(title: agent.name) { _ in agentId = agent.id }, at: index, animated: false)
+        }
+        return tabs
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    func updateUIView(_ tabs: Tabs, context: Context) {
+        tabs.selectedSegmentIndex = agents.firstIndex { $0.id == agentId } ?? 0
+    }
+
+    final class Tabs: UISegmentedControl {
+        /// It would refuse the finger that pulls the panel down.
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            recognizer.view != self || super.gestureRecognizerShouldBegin(recognizer)
+        }
+    }
+}
+
+private struct ModelList: View {
+    let agent: ModelCatalog.Agent
+    let choice: ModelChoice?
+    let onChoose: (ModelCatalog.Model) -> Void
+    @State private var showsOlder = false
+    /// The older model that was chosen when the list folded: it stays with the latest ones.
+    @State private var kept: ModelChoice?
+    @State private var position = ScrollPosition()
+
+    init(agent: ModelCatalog.Agent, choice: ModelChoice?, onChoose: @escaping (ModelCatalog.Model) -> Void) {
+        (self.agent, self.choice, self.onChoose) = (agent, choice, onChoose)
+        _kept = State(initialValue: choice)
+    }
+
+    var body: some View {
+        let (first, others) = agent.models(keeping: kept)
+        ScrollView {
+            VStack(spacing: 0) {
+                rows(first)
+                if !others.isEmpty {
+                    OlderButton(isOpen: showsOlder) {
+                        if showsOlder {
+                            withAnimation(.snappy) {
+                                (kept, showsOlder) = (choice, false)
+                                position.scrollTo(id: "older", anchor: .bottom)
+                            }
+                        } else {
+                            // All at once: a list that grows little by little does not scroll past its old end.
+                            showsOlder = true
+                            withAnimation(.snappy) { position.scrollTo(id: others[min(2, others.count - 1)].id, anchor: .bottom) }
+                        }
+                    }
+                    .id("older")
+                    if showsOlder { rows(others).transition(.opacity.animation(.snappy)) }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollPosition($position)
+        // The chosen model can be too low to be in sight.
+        .defaultScrollAnchor(UnitPoint(x: 0, y: start(at: first.firstIndex(where: isChosen), of: first.count)), for: .initialOffset)
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .scrollBounceBehavior(.basedOnSize)
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 24)
+            }
+        }
+    }
+
+    private func rows(_ models: [ModelCatalog.Model]) -> some View {
+        ForEach(models) { model in
+            ModelRow(name: model.name, isChosen: isChosen(model)) { onChoose(model) }
+        }
+    }
+
+    private func isChosen(_ model: ModelCatalog.Model) -> Bool {
+        choice?.instanceId == agent.id && choice?.model == model.id
     }
 }
 
@@ -111,6 +153,7 @@ private struct OlderButton: View {
                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).rotationEffect(.degrees(isOpen ? 180 : 0))
                 Spacer()
             }
+            .animation(.snappy, value: isOpen)
             .foregroundStyle(Color.inkSoft)
             .padding(.horizontal, 22)
             .frame(minHeight: 48)
@@ -121,78 +164,15 @@ private struct OlderButton: View {
     }
 }
 
-/// How hard the model thinks: a bead that slides along a thread, from one level to the next.
-private struct EffortDial: View {
-    let efforts: [ModelCatalog.Effort]
-    let current: ModelCatalog.Effort?
-    let onChoose: (ModelCatalog.Effort) -> Void
-    /// Where the finger holds the bead.
-    @State private var held: CGFloat?
-
-    var body: some View {
-        let index = efforts.firstIndex { $0 == current } ?? 0
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Effort").foregroundStyle(Color.inkSoft)
-                Spacer()
-                Text(current?.label ?? "").foregroundStyle(Color.yours).contentTransition(.opacity)
-            }
-            .font(.subheadline.weight(.semibold))
-            GeometryReader { geometry in
-                let bead: CGFloat = 28
-                let step = (geometry.size.width - bead) / CGFloat(efforts.count - 1)
-                let x = min(max(held ?? bead / 2 + CGFloat(index) * step, bead / 2), geometry.size.width - bead / 2)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 4)
-                    Capsule().fill(Color.yours).frame(width: x, height: 4)
-                    ForEach(efforts.indices, id: \.self) { stop in
-                        let stopX = bead / 2 + CGFloat(stop) * step
-                        Circle()
-                            .fill(stopX <= x ? Color.yours : Color.inkSoft)
-                            .frame(width: 8, height: 8)
-                            .offset(x: stopX - 4)
-                    }
-                    Circle()
-                        .fill(Color.yours)
-                        .frame(width: bead, height: bead)
-                        .scaleEffect(held == nil ? 1 : 1.2)
-                        .offset(x: x - bead / 2)
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(.rect)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag in
-                            held = drag.location.x
-                            let stop = min(max(Int(((drag.location.x - bead / 2) / step).rounded()), 0), efforts.count - 1)
-                            if efforts[stop] != current { onChoose(efforts[stop]) }
-                        }
-                        .onEnded { _ in withAnimation(.snappy) { held = nil } }
-                )
-            }
-            .frame(height: 44)
-        }
-        .padding(.horizontal, 22)
-        .animation(.snappy, value: index)
-        .accessibilityElement()
-        .accessibilityLabel("Effort")
-        .accessibilityValue(current?.label ?? "")
-        .accessibilityAdjustableAction { direction in
-            let next = index + (direction == .increment ? 1 : -1)
-            if efforts.indices.contains(next) { onChoose(efforts[next]) }
-        }
-    }
-}
-
 private struct ModelRow: View {
-    let text: String
+    let name: String
     let isChosen: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack {
-                Text(text).font(.body.weight(isChosen ? .semibold : .regular))
+                Text(name).font(.body.weight(isChosen ? .semibold : .regular)).multilineTextAlignment(.leading)
                 Spacer()
                 if isChosen { Image(systemName: "checkmark").font(.body.weight(.semibold)) }
             }
@@ -203,5 +183,218 @@ private struct ModelRow: View {
         }
         .buttonStyle(.row)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+/// How hard the chosen model thinks, whichever agent is on screen: a bead that slides along a
+/// thread, from one level to the next. The thread is bare for a model without levels.
+private struct EffortDial: View {
+    let model: ModelCatalog.Model?
+    let current: ModelCatalog.Effort?
+    let onChoose: (ModelCatalog.Effort) -> Void
+    /// Where the finger holds the bead.
+    @State private var held: CGFloat?
+    private let bead: CGFloat = 28
+
+    private var efforts: [ModelCatalog.Effort] { model?.efforts ?? [] }
+    private var hasLevels: Bool { efforts.count > 1 }
+
+    var body: some View {
+        let index = efforts.firstIndex { $0 == current } ?? 0
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Effort").fontWeight(.semibold).layoutPriority(1)
+                Text(model?.name ?? "").truncationMode(.middle)
+                Spacer()
+                Text(hasLevels ? current?.label ?? "" : "Aucun réglage")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(hasLevels ? Color.yours : Color.inkSoft)
+                    .contentTransition(.opacity)
+                    .layoutPriority(1)
+            }
+            .lineLimit(1)
+            .font(.subheadline)
+            .foregroundStyle(Color.inkSoft)
+            GeometryReader { geometry in
+                let length = geometry.size.width - bead, step = length / CGFloat(max(efforts.count - 1, 1))
+                let x = min(max((held ?? CGFloat(index) * step + bead / 2) - bead / 2, 0), length)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.ink.opacity(0.12)).frame(height: 4)
+                    if hasLevels {
+                        Capsule().fill(Color.yours).frame(width: x + bead / 2, height: 4)
+                        ForEach(Array(efforts.enumerated()), id: \.element.id) { stop, _ in
+                            Circle()
+                                .fill(CGFloat(stop) * step <= x ? Color.yours : Color.inkSoft)
+                                .frame(width: 8, height: 8)
+                                .offset(x: CGFloat(stop) * step + bead / 2 - 4)
+                        }
+                        Circle()
+                            .fill(Color.yours)
+                            .frame(width: bead, height: bead)
+                            .scaleEffect(held == nil ? 1 : 1.2)
+                            .offset(x: x)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .overlay {
+                    if hasLevels {
+                        Color.clear
+                            .contentShape(.rect)
+                            .onTapGesture { choose(at: $0.x, step: step) }
+                            .gesture(BeadDrag { x in
+                                held = x
+                                if let x { choose(at: x, step: step) }
+                            })
+                    }
+                }
+            }
+            .frame(height: 44)
+        }
+        .padding(.horizontal, 22)
+        .animation(.snappy, value: index)
+        .animation(.snappy, value: model)
+        .animation(.snappy, value: held == nil)
+        .accessibilityElement()
+        .accessibilityLabel("Effort")
+        .accessibilityValue(current?.label ?? "Aucun réglage")
+        .accessibilityAdjustableAction { direction in
+            let next = index + (direction == .increment ? 1 : -1)
+            if efforts.indices.contains(next) { onChoose(efforts[next]) }
+        }
+    }
+
+    private func choose(at x: CGFloat, step: CGFloat) {
+        let stop = min(max(Int(((x - bead / 2) / step).rounded()), 0), efforts.count - 1)
+        if efforts[stop] != current { onChoose(efforts[stop]) }
+    }
+}
+
+/// Where a finger is along the thread, and nil once it leaves.
+private struct BeadDrag: UIGestureRecognizerRepresentable {
+    let onMove: (CGFloat?) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> SidewaysDrag { SidewaysDrag() }
+
+    func handleUIGestureRecognizerAction(_ recognizer: SidewaysDrag, context: Context) {
+        let isHeld = recognizer.state == .began || recognizer.state == .changed
+        onMove(isHeld ? context.converter.localLocation.x : nil)
+    }
+}
+
+/// Starts sooner than the system's, and leaves up and down to the panel.
+private final class SidewaysDrag: UIGestureRecognizer {
+    private var start = CGPoint.zero
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        start = location(in: nil)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .possible else { return state = .changed }
+        let x = abs(location(in: nil).x - start.x), y = abs(location(in: nil).y - start.y)
+        if max(x, y) > 3 { state = x > y ? .began : .failed }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = state == .possible ? .failed : .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .cancelled
+    }
+}
+
+/// The panel over the bar it belongs to. The keyboard stays: nothing under the panel moves.
+struct ModelPicker<Bar: View>: View {
+    @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
+    let layout: SpaceLayout
+    @ViewBuilder let bar: Bar
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.ground.opacity(space.modelRise * 0.7).allowsHitTesting(false)
+            bar
+            // A tap beside the panel only closes it. The bar itself keeps its touches: without
+            // them, its text field would lose the keyboard.
+            if space.modelRise > 0 {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { space.showModels(false) }
+                    .accessibilityLabel("Fermer")
+                    .accessibilityAddTraits(.isButton)
+            }
+            if let catalog = store.catalog {
+                ModelPanel(catalog: catalog, choice: space.model(in: catalog), onChoose: space.choose)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { space.modelPull = space.modelChip.minY - $0 }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { space.showModels(false) }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .modifier(GrowFromChip(animatableData: space.modelRise, chip: space.modelChip) { space.shownModelRise = $0 })
+                    .padding(.horizontal, SpaceLayout.edge)
+                    .padding(.top, layout.top + 6)
+                    .padding(.bottom, layout.barBottom + SpaceLayout.bar + 10)
+            }
+        }
+    }
+}
+
+/// Grows the panel out of its chip as one drop of glass, and back into it. The finger can hold it
+/// anywhere on the way.
+private struct GrowFromChip: ViewModifier, Animatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 0 in the chip, 1 in place.
+    var animatableData: CGFloat
+    let chip: CGRect
+    let onMove: (CGFloat) -> Void
+    /// The first panel takes several frames to build: it is built ahead, before any press.
+    @State private var isReady = false
+
+    func body(content: Content) -> some View {
+        onMove(animatableData)
+        let rise = reduceMotion ? 1 : animatableData, opacity = reduceMotion ? animatableData : 1
+        return ZStack {
+            if animatableData > 0 || !isReady {
+                content
+                    .visualEffect { [chip] content, geometry in
+                        let panel = geometry.frame(in: .global), drop = panel.drop(from: chip, rise: rise)
+                        return content
+                            .scaleEffect(min(drop.width / panel.width, drop.height / panel.height))
+                            .offset(x: drop.midX - panel.midX, y: drop.midY - panel.midY)
+                            .blur(radius: 16 * max(0, 0.6 - rise))
+                            .opacity((rise - 0.2) * 2)
+                    }
+                    .background {
+                        GeometryReader { geometry in
+                            let panel = geometry.frame(in: .global), drop = panel.drop(from: chip, rise: rise)
+                            Color.clear
+                                .glassEffect(
+                                    .regular.tint(Color.ground.opacity(0.6)),
+                                    in: .rect(cornerRadius: min(drop.height / 2, 20 + 14 * rise), style: .continuous)
+                                )
+                                .frame(width: drop.width, height: drop.height)
+                                .offset(x: drop.minX - panel.minX, y: drop.minY - panel.minY)
+                        }
+                        .opacity(rise * 8)
+                    }
+                    .opacity(opacity)
+                    // On its way it passes over the chip, and a second tap there is for the chip.
+                    .allowsHitTesting(animatableData > 0.9)
+                    .onAppear { isReady = true }
+            }
+        }
+    }
+}
+
+private extension CGRect {
+    /// Where the glass is on its way from the chip to this place.
+    nonisolated func drop(from chip: CGRect, rise: CGFloat) -> CGRect {
+        CGRect(
+            x: chip.minX + (minX - chip.minX) * rise,
+            y: chip.minY + (minY - chip.minY) * rise,
+            width: chip.width + (width - chip.width) * rise,
+            height: chip.height + (height - chip.height) * rise
+        )
     }
 }

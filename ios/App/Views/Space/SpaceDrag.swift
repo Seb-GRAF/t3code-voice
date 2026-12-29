@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The one gesture that moves the space: up to the threads, down to the orb, right to go back.
+/// The one gesture that moves the space: up to the threads, down to the orb, right to go back,
+/// down to put the models away.
 /// Lists wait for it, and it gives up at once when the movement is theirs.
 struct SpaceDrag: UIGestureRecognizerRepresentable {
     let space: Space
@@ -33,17 +34,24 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
         switch recognizer.state {
         case .began:
             space.take(move)
-            context.coordinator.start = move == .rise ? space.rise : space.depth
+            context.coordinator.start = switch move {
+            case .rise: space.rise
+            case .back: space.depth
+            case .models: space.modelRise
+            }
         case .changed:
             let start = context.coordinator.start
             switch move {
             case .rise: space.rise = Self.held(start - context.coordinator.direction * translation.y / height)
             case .back: space.depth = Self.held(start - translation.x / layout.size.width)
+            case .models: space.modelRise = Self.held(start - translation.y / space.modelPull)
             }
         case .ended, .cancelled, .failed:
-            let speed = move == .rise
-                ? -context.coordinator.direction * velocity.y / height
-                : -velocity.x / layout.size.width
+            let speed = switch move {
+            case .rise: -context.coordinator.direction * velocity.y / height
+            case .back: -velocity.x / layout.size.width
+            case .models: -velocity.y / space.modelPull
+            }
             space.release(move, velocity: speed)
         default: break
         }
@@ -68,10 +76,11 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             let point = pan.location(in: view), velocity = pan.velocity(in: view), moved = pan.translation(in: view)
             let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
             // Down closes the keyboard first.
-            if drag.writing, velocity.y > abs(velocity.x) { return false }
+            if drag.writing, drag.space.modelRise == 0, velocity.y > abs(velocity.x) { return false }
             move = drag.space.move(from: start, velocity: velocity, orb: drag.orb)
             guard move != nil else { return false }
-            if move == .back, scrollsSideways(view.hitTest(start, with: nil)) { return false }
+            if move == .back, scrolls(view.hitTest(start, with: nil), \.width) { return false }
+            if move == .models, scrolls(view.hitTest(start, with: nil), \.height) { return false }
             direction = drag.space.rise > 0.5 && velocity.y < 0 ? -1 : 1
             return true
         }
@@ -83,11 +92,11 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             other is UIPanGestureRecognizer && other.view is UIScrollView
         }
 
-        /// A wide table or line of code keeps the finger.
-        private func scrollsSideways(_ view: UIView?) -> Bool {
+        /// A wide table or line of code keeps the finger, and so does a long list of models.
+        private func scrolls(_ view: UIView?, _ side: KeyPath<CGSize, CGFloat>) -> Bool {
             var view = view
             while let current = view {
-                if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1 { return true }
+                if let scroll = current as? UIScrollView, scroll.contentSize[keyPath: side] > scroll.bounds.size[keyPath: side] + 1 { return true }
                 view = current.superview
             }
             return false

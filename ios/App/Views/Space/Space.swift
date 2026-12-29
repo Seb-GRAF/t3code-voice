@@ -14,7 +14,10 @@ final class Space {
     private(set) var thread: OpenThread?
     /// The thread being written, when there is one.
     var newThread: NewThread?
-    var choosesModel = false
+    /// 0 with the models in their chip, 1 with their panel open.
+    var modelRise: CGFloat = 0
+    /// Where that chip is on the screen.
+    var modelChip = CGRect.zero
     var gallery: Gallery?
     /// The last message that left the orb, or came to it.
     var flight: OrbFlight?
@@ -27,6 +30,9 @@ final class Space {
     /// Where the space is on screen, also in the middle of an animation: a finger takes it from there.
     @ObservationIgnored var shownRise: CGFloat = 0
     @ObservationIgnored var shownDepth: CGFloat = 0
+    @ObservationIgnored var shownModelRise: CGFloat = 0
+    /// How far a finger pulls the panel to put it back in the chip.
+    @ObservationIgnored var modelPull: CGFloat = 1
     @ObservationIgnored var listIsAtTop = true
 
     /// What the text field writes to.
@@ -69,7 +75,11 @@ final class Space {
     }
 
     func closeWriting() {
-        withAnimation(Self.spring) { (newThread, choosesModel) = (nil, false) }
+        withAnimation(Self.spring) { (newThread, modelRise) = (nil, 0) }
+    }
+
+    func showModels(_ shown: Bool) {
+        withAnimation(Self.spring) { modelRise = shown ? 1 : 0 }
     }
 
     // MARK: The finger
@@ -77,12 +87,14 @@ final class Space {
     enum Move {
         case rise
         case back
+        case models
     }
 
     /// What a finger that starts to move here moves, or nil when it scrolls or selects.
     func move(from start: CGPoint, velocity: CGPoint, orb: CGRect) -> Move? {
-        guard gallery == nil, newThread == nil, !choosesModel else { return nil }
         let vertical = abs(velocity.y) > abs(velocity.x)
+        if modelRise > 0 { return vertical ? .models : nil }
+        guard gallery == nil, newThread == nil else { return nil }
         if rise < 0.5 {
             // The ball follows a finger that pulls it, unless it is thrown.
             return vertical && velocity.y < (orb.contains(start) ? -900 : 0) ? .rise : nil
@@ -98,6 +110,7 @@ final class Space {
         switch move {
         case .rise: rise = shownRise
         case .back: depth = shownDepth
+        case .models: modelRise = shownModelRise
         }
     }
 
@@ -111,6 +124,9 @@ final class Space {
             withAnimation(Self.spring(from: depth, to: target, velocity: velocity)) { depth = target } completion: {
                 if self.depth == 0 { self.thread = nil }
             }
+        case .models:
+            let target: CGFloat = modelRise + velocity * 0.2 > 0.5 ? 1 : 0
+            withAnimation(Self.spring(from: modelRise, to: target, velocity: velocity)) { modelRise = target }
         }
     }
 

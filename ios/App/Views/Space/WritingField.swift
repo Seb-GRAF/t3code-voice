@@ -13,6 +13,7 @@ struct WritingField: View {
     var body: some View {
         let field = space.field
         let hasChip = field == .thread || field == .newThread
+        let choosesModel = space.modelRise > 0
         ZStack(alignment: .bottom) {
             TextField(placeholder, text: text, axis: .vertical)
                 .lineLimit(1...7)
@@ -21,10 +22,12 @@ struct WritingField: View {
                 .tint(Color.yours)
                 .submitLabel(field == .search ? .search : .return)
                 .padding(.leading, 18)
-                .padding(.trailing, isRoomy ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
+                .padding(.trailing, isRoomy || choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
                 .padding(.top, 15)
                 .padding(.bottom, isRoomy ? 56 : 15)
                 .frame(minHeight: SpaceLayout.bar)
+                // The panel of the models covers it, except for a slice.
+                .opacity(1 - space.modelRise)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if hasChip {
@@ -39,6 +42,7 @@ struct WritingField: View {
         .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
         .onChange(of: text.wrappedValue) { _, new in
+            if choosesModel { space.showModels(false) }
             // The return key makes a new line in a message, and ends a search.
             guard field == .search, new.contains("\n") else { return }
             text.wrappedValue = new.replacing("\n", with: "")
@@ -89,10 +93,11 @@ struct WritingField: View {
                     .accessibilityHint("Change quand l'agent reçoit le message")
             }
             if let choice = space.model(in: store.catalog) {
-                ModelChip(choice: choice, catalog: store.catalog, isShort: !isRoomy, isOpen: space.choosesModel) {
-                    space.choosesModel.toggle()
-                    writing = !space.choosesModel && space.newThread != nil
+                ModelChip(choice: choice, catalog: store.catalog, isOpen: space.modelRise > 0, isShort: !isRoomy) {
+                    space.showModels(space.modelRise == 0)
                 }
+                .disabled(store.catalog == nil)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { space.modelChip = $0 }
             }
         }
     }
@@ -176,9 +181,9 @@ private struct FieldButton: View {
 private struct ModelChip: View {
     let choice: ModelChoice
     let catalog: ModelCatalog?
+    let isOpen: Bool
     /// Only the effort dial, next to a text on one line.
     let isShort: Bool
-    let isOpen: Bool
     let action: () -> Void
 
     var body: some View {
@@ -187,18 +192,18 @@ private struct ModelChip: View {
         let efforts = model?.efforts ?? [], level = efforts.count > 1 ? efforts.firstIndex { $0 == effort } : nil
         Button(action: action) {
             HStack(spacing: 8) {
-                if !isShort || level == nil { Text(name) }
-                // The bead of the effort dial, as small as it gets.
-                if let level {
-                    Capsule()
-                        .frame(width: 22, height: 2)
-                        .opacity(0.4)
-                        .overlay(alignment: .leading) {
+                if !isShort || isOpen { Text(name) }
+                // The bead of the effort dial, as small as it gets, or its bare thread.
+                Capsule()
+                    .frame(width: 22, height: 2)
+                    .opacity(0.4)
+                    .overlay(alignment: .leading) {
+                        if let level {
                             Circle()
                                 .frame(width: 7, height: 7)
                                 .offset(x: 15 * CGFloat(level) / CGFloat(efforts.count - 1))
                         }
-                }
+                    }
             }
         }
         .buttonStyle(ChipStyle(isOpen: isOpen))
@@ -212,6 +217,7 @@ private struct ChipStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.footnote.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(isOpen ? Color.yours : Color.inkSoft)
             .lineLimit(1)
             .padding(.horizontal, 13)
