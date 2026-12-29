@@ -29,6 +29,8 @@ final class Space {
 
     var callText = ""
     var search = ""
+    /// The screen, with the keyboard, for the list and the pages.
+    var layout = SpaceLayout(size: .zero, top: 0, bottom: 0)
     /// The height of the bar at the bottom, which the lists leave free.
     var barHeight: CGFloat = 52
 

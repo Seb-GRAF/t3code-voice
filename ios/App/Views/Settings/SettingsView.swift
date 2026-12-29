@@ -41,6 +41,11 @@ struct SettingsView: View {
         @Bindable var settings = settings
         return VStack(spacing: 0) {
             SettingsToggle(
+                title: "Appeler dès l'ouverture",
+                detail: "Sinon, touche l'orbe pour appeler.",
+                isOn: $settings.callsOnOpening
+            )
+            SettingsToggle(
                 title: "Face ID avant chaque appel",
                 detail: "Sinon, ton iPhone déverrouillé suffit. Autoriser un agent le demande toujours.",
                 isOn: Binding { settings.asksFaceID } set: { on in Task { await session.setAsksFaceID(on) } }
