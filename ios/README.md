@@ -8,7 +8,8 @@ Swift / SwiftUI, iOS 18 or later. Build it on a Mac with Xcode and
 
 ## Start a conversation
 
-Each way to start runs the same flow: Face ID, then the start sound, then you talk. When the
+Each way to start runs the same flow: Face ID, then the start sound, then you press to talk
+(see [Talk](#talk)). When the
 iPhone is locked, iOS asks for Face ID to unlock it. The app does not ask a second time if
 that unlock used Face ID less than 10 seconds before; after an unlock with the passcode, it
 asks again.
@@ -25,3 +26,17 @@ When a conversation already runs, starting again does nothing.
 
 Open the app once after installing it: iOS lists its Siri phrase and its shortcut only after
 the first launch.
+
+## Talk
+
+The microphone is closed when a conversation starts, so nobody around you can give an order
+or say "oui". Press before each sentence, on any of these:
+
+- the stem of the AirPods;
+- the microphone button of the Live Activity, on the Lock Screen;
+- the "Parler" button in the app.
+
+A short high beep says that the microphone is open. It closes by itself when the assistant
+answers what you said, with a short low beep. A second press closes it too. For a press on
+the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
+microphone is closed.

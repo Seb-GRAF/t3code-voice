@@ -69,13 +69,13 @@ struct ActivityView: View {
             case .authenticating:
                 ProgressView()
             case .connecting, .live:
-                let muted = session.state == .live(muted: true)
+                let muted = session.state != .live(muted: false)
                 HStack {
                     Label(session.state.label ?? "", systemImage: muted ? "mic.slash.fill" : "mic.fill")
                         .foregroundStyle(muted ? Color.secondary : Color.red)
                     Spacer()
                     if session.state.isLive {
-                        Button(muted ? "Micro" : "Muet") { Task { await session.toggleMute() } }
+                        Button(muted ? "Parler" : "Fermer") { Task { await session.toggleMute() } }
                             .buttonStyle(.bordered)
                         Button { session.toggleSpeaker() } label: {
                             Label("Haut-parleur", systemImage: session.speaker ? "speaker.wave.3.fill" : "speaker.fill")

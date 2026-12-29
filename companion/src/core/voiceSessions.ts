@@ -127,7 +127,7 @@ const READ_REQUEST_MS = 500;
 
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
-  "Tu es en sourdine depuis un moment : je coupe dans 30 secondes. Réactive le micro pour continuer.";
+  "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
@@ -286,7 +286,8 @@ export class VoiceSessionManager implements VoiceSessions {
       day: this.dayOf(openedAt),
       usageSavedAt: openedAt,
       lastActivityAt: openedAt,
-      muted: false,
+      // The app starts every session with the microphone closed.
+      muted: true,
       idleWarnedAt: null,
       budgetWarned: false,
       stopping: false,

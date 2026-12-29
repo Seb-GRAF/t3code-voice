@@ -272,17 +272,22 @@ describe("mute", () => {
     const { clock, engine, sessions, open } = setup();
     const sessionId = await open();
 
-    assert.equal(sessions.handleEvent("d1", sessionId, "mute"), true);
+    // A session starts muted.
     clock.advance(150 * SECOND);
+    assert.match(engine.last.spoken[0] ?? "", /micro est fermé.*Appuie pour continuer/);
 
-    assert.match(engine.last.spoken[0] ?? "", /sourdine/);
-    assert.match(engine.last.spoken[0] ?? "", /Réactive le micro/);
+    sessions.handleEvent("d1", sessionId, "unmute");
+    clock.advance(150 * SECOND);
+    assert.match(engine.last.spoken[1] ?? "", /si tu ne dis rien/);
+
+    assert.equal(sessions.handleEvent("d1", sessionId, "mute"), true);
+    clock.advance(30 * SECOND);
+    assert.match(engine.last.spoken[2] ?? "", /Je coupe la conversation/);
   });
 
   test("the user speaking counts, even when the unmute never reached the companion", async () => {
-    const { clock, engine, sessions, open } = setup();
-    const sessionId = await open();
-    sessions.handleEvent("d1", sessionId, "mute");
+    const { clock, engine, open } = setup();
+    await open();
 
     clock.advance(140 * SECOND);
     engine.last.emit({ type: "speech", speaker: "user", text: "Je suis là." });
@@ -294,7 +299,6 @@ describe("mute", () => {
   test("unmuting starts the silence again", async () => {
     const { clock, engine, sessions, open } = setup();
     const sessionId = await open();
-    sessions.handleEvent("d1", sessionId, "mute");
 
     clock.advance(160 * SECOND);
     sessions.handleEvent("d1", sessionId, "unmute");
@@ -306,12 +310,11 @@ describe("mute", () => {
   });
 
   test("announcements are still spoken while muted", async () => {
-    const { engine, sessions, announcements, open } = setup({
+    const { engine, announcements, open } = setup({
       followed: ["t1"],
       threads: [completed("t1")],
     });
-    const sessionId = await open();
-    sessions.handleEvent("d1", sessionId, "mute");
+    await open();
 
     announcements.announce({
       threadId: "t1",

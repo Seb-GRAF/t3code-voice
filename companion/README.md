@@ -78,7 +78,8 @@ Routes:
   its first words: what finished since the last call, how much runs, and what waits. When
   one task waits, it reads its question with the options, or what its permission request
   asks), and
-  `{"type": "mute"}` or `{"type": "unmute"}` for the microphone. It answers `204`, `400`
+  `{"type": "mute"}` or `{"type": "unmute"}` for the microphone, which is closed when a
+  session starts. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
@@ -219,8 +220,9 @@ A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 2
 (`voice.idleMinutesWhileTasksRun`) while a task runs. While T3 is away, the limit
 it had when T3 was last reachable holds. The user speaking, a tool call, an announcement and
 unmuting start the silence again; the assistant speaking alone does not. A muted phone sends
-no audio, so muted time counts as silence. 30 s before the
-stop, the assistant says it is about to stop; a word keeps the session open. At the limit,
+no audio, so muted time counts as silence. The microphone is closed most of the time, so a
+user who only listens stays 20 minutes after the last news while a task runs. 30 s before the
+stop, the assistant says it is about to stop; a press keeps the session open. At the limit,
 it says it stops, and the session closes 5 s later.
 
 The companion records, for each session, the engine, the minutes it was open and their

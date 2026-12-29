@@ -66,7 +66,7 @@ private struct MuteButton: View {
     var body: some View {
         Button(intent: MuteSessionIntent()) {
             Image(systemName: muted ? "mic.fill" : "mic.slash.fill")
-                .accessibilityLabel(muted ? "Rétablir le micro" : "Couper le micro")
+                .accessibilityLabel(muted ? "Ouvrir le micro" : "Fermer le micro")
         }
     }
 }

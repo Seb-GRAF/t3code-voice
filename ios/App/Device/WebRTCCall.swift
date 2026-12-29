@@ -4,7 +4,7 @@ import WebRTC
 /// One WebRTC call to the voice engine: the microphone, the audio session, and the
 /// `oai-events` data channel. The audio session is activated at start, in the foreground,
 /// and only deactivated by `hangUp`. Mute is done in software: the microphone track sends
-/// silence, and the audio session stays as it is.
+/// silence, as it does from the start, and the audio session stays as it is.
 @MainActor
 final class WebRTCCall: VoiceCall {
     private static let factory: RTCPeerConnectionFactory = {
@@ -179,6 +179,7 @@ final class WebRTCCall: VoiceCall {
             throw VoiceCallError.failed
         }
         let microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: constraints), trackId: "mic")
+        microphone.isEnabled = false
         peer.add(microphone, streamIds: ["t3voice"])
         self.microphone = microphone
         let channel = peer.dataChannel(forLabel: "oai-events", configuration: RTCDataChannelConfiguration())
@@ -192,7 +193,7 @@ final class WebRTCCall: VoiceCall {
 /// WebRTC and the audio session call back on their own threads: this passes the events that
 /// matter to the main actor, in the order they came, and only the first one that ends the
 /// call (the data channel closes right after `session.closed`). It reads only the type of
-/// each data channel message, never its content.
+/// each data channel message and whose turn it is, never what was said.
 private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     private let events: AsyncStream<VoiceCallEvent>.Continuation
     private let lock = NSLock()
@@ -203,7 +204,8 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         self.events = events
         super.init()
         Task { @MainActor in
-            for await event in stream { await onEvent(event) }
+            // Each in its own task: a slow request to the companion must not hold the next event.
+            for await event in stream { Task { await onEvent(event) } }
         }
     }
 
@@ -234,6 +236,9 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         switch type {
         case "session.started": report(.sessionStarted)
         case "session.closed": report(.sessionClosed)
+        case "turn.created":
+            let turn = message["turn"] as? [String: Any]
+            report(turn?["role"] as? String == "user" ? .userSpeaks : .assistantSpeaks)
         default: break
         }
     }

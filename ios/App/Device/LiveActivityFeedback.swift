@@ -2,8 +2,7 @@ import ActivityKit
 import AVFoundation
 import Foundation
 
-/// Shows the session on the Live Activity from the moment the microphone opens, and plays the
-/// start sound once the user can talk.
+/// Shows the session on the Live Activity from the moment it connects, and plays its sounds.
 @MainActor
 final class LiveActivityFeedback: SessionFeedback {
     // ActivityKit.Activity: the app has its own `Activity` (what T3 runs).
@@ -11,7 +10,7 @@ final class LiveActivityFeedback: SessionFeedback {
     private var player: AVAudioPlayer?
     /// What the Live Activity shows. Each event changes its own field and sends the whole
     /// state, so one update never brings back what another replaced.
-    private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: false)
+    private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: true)
 
     func showSpeaker(_ on: Bool) {
         content.speaker = on
@@ -20,8 +19,8 @@ final class LiveActivityFeedback: SessionFeedback {
 
     func show(_ state: SessionState) {
         content.status = state.label ?? ""
-        content.live = false
-        content.muted = false
+        content.live = state.isLive
+        content.muted = state != .live(muted: false)
         switch state {
         case .idle:
             end()
@@ -29,11 +28,7 @@ final class LiveActivityFeedback: SessionFeedback {
             break
         case .connecting:
             start()
-        case let .live(muted):
-            content.live = true
-            content.muted = muted
-            update()
-        case .ending:
+        case .live, .ending:
             update()
         }
     }
@@ -62,16 +57,25 @@ final class LiveActivityFeedback: SessionFeedback {
         }
     }
 
-    func playStartSound() {
-        player = try? AVAudioPlayer(data: Self.startSound)
+    func play(_ sound: SessionSound) {
+        player = try? AVAudioPlayer(data: Self.wav(Self.beeps(for: sound)))
         player?.play()
     }
 
-    /// Two short rising beeps, as a WAV file made in memory: the app ships no sound file.
-    private static let startSound: Data = {
+    /// Each beep's frequency and duration.
+    private static func beeps(for sound: SessionSound) -> [(Double, Double)] {
+        switch sound {
+        case .start: [(880, 0.08), (1320, 0.12)]
+        case .microphoneOpen: [(1320, 0.09)]
+        case .microphoneClosed: [(660, 0.09)]
+        }
+    }
+
+    /// The beeps as a WAV file made in memory: the app ships no sound file.
+    private static func wav(_ beeps: [(Double, Double)]) -> Data {
         let sampleRate = 16_000
         var samples: [Int16] = []
-        for (frequency, seconds) in [(880.0, 0.08), (1320.0, 0.12)] {
+        for (frequency, seconds) in beeps {
             let count = Int(Double(sampleRate) * seconds)
             for index in 0..<count {
                 let time = Double(index) / Double(sampleRate)
@@ -100,5 +104,5 @@ final class LiveActivityFeedback: SessionFeedback {
         append(UInt32(dataSize))
         for sample in samples { append(sample) }
         return wav
-    }()
+    }
 }

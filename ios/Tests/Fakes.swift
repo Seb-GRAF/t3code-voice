@@ -102,13 +102,13 @@ final class FakeVoiceCall: VoiceCall {
     }
 }
 
-/// Records every state the user was shown (Live Activity, start sound, screen).
+/// Records every state the user was shown, and every sound they heard.
 @MainActor
 final class FakeFeedback: SessionFeedback {
     /// Each time the speaker was shown on or off.
     private(set) var speakerShown: [Bool] = []
     private(set) var shown: [SessionState] = []
-    private(set) var startSounds = 0
+    private(set) var sounds: [SessionSound] = []
 
     func show(_ state: SessionState) {
         shown.append(state)
@@ -118,7 +118,7 @@ final class FakeFeedback: SessionFeedback {
         speakerShown.append(on)
     }
 
-    func playStartSound() {
-        startSounds += 1
+    func play(_ sound: SessionSound) {
+        sounds.append(sound)
     }
 }

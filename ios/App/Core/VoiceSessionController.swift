@@ -6,9 +6,10 @@ enum SessionState: Equatable {
     case idle
     /// Face ID is on screen.
     case authenticating
-    /// The microphone is open and the companion opens the session with the voice engine.
+    /// The companion opens the session with the voice engine. The microphone sends nothing yet.
     case connecting
-    /// Muted: the microphone sends nothing, and the assistant still speaks.
+    /// Muted, as every session starts: the microphone sends nothing, and the assistant still
+    /// speaks. The user presses to talk.
     case live(muted: Bool)
     case ending(EndReason)
 
@@ -18,7 +19,7 @@ enum SessionState: Equatable {
         case .idle, .authenticating: nil
         case .connecting: "Connexion…"
         case .live(muted: false): "À l'écoute"
-        case .live(muted: true): "En sourdine"
+        case .live(muted: true): "Micro fermé"
         case .ending: "Fin…"
         }
     }
@@ -102,6 +103,10 @@ enum VoiceCallEvent: Equatable {
     case sessionStarted
     /// `session.closed` on the data channel: the session ended on the voice engine's side.
     case sessionClosed
+    /// The user starts to speak.
+    case userSpeaks
+    /// The assistant starts to speak.
+    case assistantSpeaks
     /// The audio route changed: a headset came or went, or the speaker was turned on or off.
     case routeChanged
     /// The peer connection or the data channel failed.
@@ -115,7 +120,8 @@ enum VoiceCallEvent: Equatable {
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
 @MainActor
 protocol VoiceCall: AnyObject {
-    /// Opens the microphone and returns the SDP offer, without waiting for full ICE gathering.
+    /// Opens the audio session, with the microphone muted, and returns the SDP offer, without
+    /// waiting for full ICE gathering.
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String
     func accept(answer: String) async throws
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
@@ -129,13 +135,19 @@ protocol VoiceCall: AnyObject {
     func setMuted(_ muted: Bool)
 }
 
-/// What the user sees and hears of the session: the Live Activity and the start sound.
+enum SessionSound {
+    /// Once per session, when the user can press and talk.
+    case start
+    case microphoneOpen
+    case microphoneClosed
+}
+
+/// What the user sees and hears of the session: the Live Activity and the sounds.
 @MainActor
 protocol SessionFeedback {
     func showSpeaker(_ on: Bool)
     func show(_ state: SessionState)
-    /// Once per session, when the user can talk.
-    func playStartSound()
+    func play(_ sound: SessionSound)
 }
 
 /// Runs a voice conversation from "Parler" to its end: Face ID, the WebRTC call, and the
@@ -159,8 +171,8 @@ final class VoiceSessionController: ObservableObject {
     /// The call of the current session, and the session on the companion once it answered.
     private var call: VoiceCall?
     private var session: OpenedSession?
-    /// The AirPods went away or were muted while connecting: the session goes live muted.
-    private var muteWhenLive = false
+    /// The user spoke since the microphone opened: it closes when the assistant answers.
+    private var userSpoke = false
 
     init(
         client: CompanionClient,
@@ -187,7 +199,6 @@ final class VoiceSessionController: ObservableObject {
             return
         }
         show(.connecting)
-        muteWhenLive = false
         let call = makeCall()
         self.call = call
         do {
@@ -249,12 +260,19 @@ final class VoiceSessionController: ObservableObject {
         switch event {
         case .sessionStarted:
             guard state == .connecting else { return }
-            show(.live(muted: false))
-            feedback.playStartSound()
+            // Again, so that the first press on the AirPods opens the microphone, also after a
+            // press while connecting.
+            call.setMuted(true)
+            show(.live(muted: true))
+            feedback.play(.start)
             if let session { try? await client.send(.connected, in: session) }
-            if muteWhenLive { await setMuted(true) }
         case .sessionClosed:
             await finish(.voice)
+        case .userSpeaks:
+            userSpoke = true
+        case .assistantSpeaks:
+            // An announcement can start after the press, before the user's first word.
+            if userSpoke { await setMuted(true) }
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
@@ -265,20 +283,19 @@ final class VoiceSessionController: ObservableObject {
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
             await setMuted(true)
         case let .headsetMuteChanged(muted):
-            await setMuted(muted)
+            await setMuted(muted, byHeadset: true)
         }
     }
 
     /// Mutes or unmutes the microphone at once. The companion is told so it counts muted
     /// time as silence; a failed request leaves the microphone as the user asked.
-    private func setMuted(_ muted: Bool) async {
-        if state == .connecting {
-            muteWhenLive = muted
-            return
-        }
+    private func setMuted(_ muted: Bool, byHeadset: Bool = false) async {
         guard case let .live(current) = state, current != muted, let call else { return }
+        userSpoke = false
         call.setMuted(muted)
         show(.live(muted: muted))
+        // iOS plays its own sound for a press on the AirPods.
+        if !byHeadset { feedback.play(muted ? .microphoneClosed : .microphoneOpen) }
         guard let session else { return }
         try? await client.send(muted ? .mute : .unmute, in: session)
     }

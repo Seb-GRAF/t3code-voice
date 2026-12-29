@@ -3,7 +3,7 @@ import AppIntents
 /// The Mute/Unmute button of the Live Activity. Like the End button, it runs in the app,
 /// which holds the call.
 struct MuteSessionIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Couper ou rétablir le micro"
+    static let title: LocalizedStringResource = "Ouvrir ou fermer le micro"
 
     init() {}
 
