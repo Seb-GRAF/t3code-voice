@@ -8,6 +8,13 @@ struct ModelCatalog: Decodable, Equatable {
         let name: String
         let models: [Model]
         var id: String { instanceId }
+
+        /// The latest models, with the given one when it is older, and the other older ones.
+        func models(keeping choice: ModelChoice?) -> (first: [Model], others: [Model]) {
+            let older = models.filter(\.older)
+            let kept = older.filter { choice?.instanceId == id && choice?.model == $0.model }
+            return (models.filter { !$0.older } + kept, older.filter { !kept.contains($0) })
+        }
     }
 
     struct Model: Decodable, Hashable, Identifiable {

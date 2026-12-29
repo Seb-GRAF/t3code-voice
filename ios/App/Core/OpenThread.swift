@@ -164,7 +164,9 @@ final class OpenThread: Identifiable {
         outgoing.append(sent)
         let worked = await store.attempt {
             let messageId = try await client.send(text, to: id, mode: mode, model: model)
-            nextModel = nil
+            // T3 sends the thread with its new model a little later.
+            if let model { item?.model = model }
+            if nextModel == model { nextModel = nil }
             // T3 can show the message before the companion's answer arrives.
             if messages.contains(where: { $0.id == messageId }) {
                 outgoing.removeAll { $0.id == sent.id }

@@ -265,6 +265,24 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertNil(thread.nextModel)
     }
 
+    func testAModelStaysChosenWhileItsMessageGoesOut() async {
+        let high = ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: "high")
+        let low = ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: "low")
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .running)))
+        thread.nextModel = high
+        thread.draft = "Continue"
+        transport.responses = [response(202, json: #"{"messageId":"m5"}"#), response(202, json: #"{"messageId":"m6"}"#)]
+
+        await thread.send(mode: .queue)
+        XCTAssertEqual(thread.model, high)
+
+        thread.draft = "Encore"
+        transport.whileWaiting = { thread.nextModel = low }
+        await thread.send(mode: .queue)
+        XCTAssertEqual(thread.nextModel, low)
+    }
+
     // MARK: Answering
 
     func testTheAnswersToAnAgentGoOutTogetherAfterTheLastQuestion() async throws {
@@ -369,6 +387,20 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(catalog.choice(small, of: agent, keepingEffortOf: current).effort, nil)
         XCTAssertEqual(catalog.choice(big, of: agent, keepingEffortOf: current).effort, "high")
         XCTAssertEqual(catalog.effort(of: ModelChoice(instanceId: "codex", model: "big", effort: nil)), low)
+    }
+
+    func testTheChosenOlderModelIsWithTheLatestOnes() {
+        let models = [("new", false), ("old", true), ("older", true)].map {
+            ModelCatalog.Model(model: $0.0, name: $0.0, older: $0.1, efforts: [], defaultEffort: nil)
+        }
+        let agent = ModelCatalog.Agent(instanceId: "claude", driver: "claude", name: "Claude", models: models)
+        func shown(_ agentId: String) -> [[String]] {
+            let (first, others) = agent.models(keeping: ModelChoice(instanceId: agentId, model: "older", effort: nil))
+            return [first.map(\.model), others.map(\.model)]
+        }
+
+        XCTAssertEqual(shown("claude"), [["new", "older"], ["old"]])
+        XCTAssertEqual(shown("claude-perso"), [["new"], ["old", "older"]])
     }
 }
 
