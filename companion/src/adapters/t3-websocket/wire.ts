@@ -7,6 +7,7 @@ import { LIVE_RUN_STATUSES } from "../../core/awareness.ts";
 import type {
   AgentRequest,
   BackgroundTask,
+  EffortSetting,
   LaunchThreadRequest,
   ModelSelection,
   Project,
@@ -116,10 +117,28 @@ export function toConfig(wire: WireJson): T3Config {
       models: (Array.isArray(provider.models) ? provider.models : []).map((model: WireJson) => ({
         slug: String(model.slug),
         name: String(model.name ?? model.slug),
+        effort: toEffortSetting(model.capabilities?.optionDescriptors ?? []),
       })),
     })),
     defaultRuntimeMode: String(settings.defaultRuntimeMode ?? "full-access"),
     defaultModel: toModelSelection(settings.defaultModelSelection),
+  };
+}
+
+function toEffortSetting(options: WireJson[]): EffortSetting | null {
+  const effort = options.find(
+    (option) =>
+      option.id === "reasoningEffort" || option.id === "effort" || option.role === "reasoning",
+  );
+  if (effort === undefined) return null;
+  // T3 clients write these levels ("ultrathink") in the prompt: a launch does not take them.
+  const levels: WireJson[] = effort.options.filter(
+    (level: WireJson) => !effort.promptInjectedValues?.includes(level.id),
+  );
+  return {
+    id: effort.id,
+    levels: levels.map((level) => ({ value: level.id, label: level.label })),
+    defaultLevel: effort.currentValue ?? levels.find((level) => level.isDefault)?.id ?? null,
   };
 }
 
@@ -201,7 +220,11 @@ export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {
     title: request.title,
     // The title is a seed: T3 writes the real one from the prompt.
     generateTitle: true,
-    modelSelection: { instanceId: request.model.providerInstanceId, model: request.model.model },
+    modelSelection: {
+      instanceId: request.model.providerInstanceId,
+      model: request.model.model,
+      ...(request.effort === null ? {} : { options: [request.effort] }),
+    },
     runtimeMode: request.runtimeMode,
     interactionMode: "default",
     workspaceStrategy:

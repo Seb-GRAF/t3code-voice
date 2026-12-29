@@ -1,7 +1,14 @@
 // Builders for the companion's own types (ports), for tests of the core and the CLI.
 
 import type { PairedDevice } from "../../src/ports/deviceAuth.ts";
-import type { BackgroundTask, Project, Provider, Thread } from "../../src/ports/t3Backend.ts";
+import type {
+  BackgroundTask,
+  EffortSetting,
+  Project,
+  Provider,
+  ProviderModel,
+  Thread,
+} from "../../src/ports/t3Backend.ts";
 import type { FollowedTask } from "../../src/ports/taskRegistry.ts";
 
 export function project(id: string, title = id, fields: Partial<Project> = {}): Project {
@@ -25,6 +32,14 @@ export function provider(instanceId: string, fields: Partial<Provider> = {}): Pr
     models: [],
     ...fields,
   };
+}
+
+export function providerModel(
+  slug: string,
+  name: string,
+  effort: EffortSetting | null = null,
+): ProviderModel {
+  return { slug, name, effort };
 }
 
 export function thread(id: string, fields: Partial<Thread> = {}): Thread {

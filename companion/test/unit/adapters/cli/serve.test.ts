@@ -8,7 +8,14 @@ import {
 } from "../../../../src/adapters/cli/serve.ts";
 import type { ActivityItem, ApiServerOptions } from "../../../../src/ports/apiServer.ts";
 import { T3IncompatibleError } from "../../../../src/ports/t3Backend.ts";
-import { followedTask, pairedDevice, project, provider, thread } from "../../builders.ts";
+import {
+  followedTask,
+  pairedDevice,
+  project,
+  provider,
+  providerModel,
+  thread,
+} from "../../builders.ts";
 import {
   FakeClock,
   FakePlanQuota,
@@ -493,7 +500,7 @@ describe("voice sessions", () => {
     const t3 = new FakeT3Connector();
     t3.backend.projects = [project("p1", "Joombo")];
     t3.backend.config = {
-      providers: [provider("codex", { displayName: "Codex", models: [{ slug: "m", name: "M" }] })],
+      providers: [provider("codex", { displayName: "Codex", models: [providerModel("m", "M")] })],
       defaultRuntimeMode: "full-access",
       defaultModel: null,
     };

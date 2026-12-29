@@ -40,10 +40,12 @@ export const VOICE_TOOLS: VoiceTool[] = [
     description:
       "Start a new T3 Code task now: a new thread where an agent works on the user's request. " +
       "The companion picks the folder: a new worktree when the project's folder is busy or the " +
-      "project uses worktrees. Read back what it answers: agent, model, project, request, " +
-      "and the task's spoken name. The task is followed: its news will be announced. " +
+      "project uses worktrees. Read back what it answers: agent, model, effort, project, " +
+      "request, and the task's spoken name. The task is followed: its news will be announced. " +
       "status ambiguous_project: ask which folder the user means, then call again with folder. " +
       "status ambiguous_model: ask which model, then call again with its agent and model. " +
+      "error unknown_model or unknown_effort: nothing started. Call again when one listed name " +
+      "is clearly the one the user said, else ask which one. " +
       "needs_confirmation: another agent works in the folder; read read_back, ask the user to " +
       "say oui, and call again with confirmation only if they do.",
     parameters: {
@@ -58,7 +60,18 @@ export const VOICE_TOOLS: VoiceTool[] = [
           type: "string",
           description: 'The agent the user named ("Claude", "Codex"); omit for the default.',
         },
-        model: { type: "string", description: "The model the user named; omit for the default." },
+        model: {
+          type: "string",
+          description:
+            'The model the user named, its name and version only ("GPT-6.3-Astra"); omit for the default.',
+        },
+        effort: {
+          type: "string",
+          description:
+            'The reasoning effort the user named: "low", "medium", "high", "extra high", "max"... ' +
+            'Often said right after the model and misheard: "Astralow" and "astral haut" are the ' +
+            "model Astra with effort low. Never write it in prompt. Omit for the default.",
+        },
         runtime_mode: {
           type: "string",
           enum: ["approval-required", "auto-accept-edits", "auto", "full-access"],
@@ -290,7 +303,7 @@ export function voiceInstructions(projectNames: string[]): string {
     "Interromps une tâche seulement si l'utilisateur demande de l'interrompre et la nomme.",
     "Quand un outil répond needs_confirmation, lis read_back et demande à l'utilisateur de dire oui. Rappelle l'outil avec confirmation seulement s'il dit oui ; s'il hésite ou dit non, n'agis pas. N'invente jamais une confirmation.",
     "Si l'outil répond not_confirmed, confirmation_expired ou invalid_confirmation, rien n'a été fait : dis-le, et repose la question en rappelant l'outil sans confirmation si l'utilisateur le veut toujours.",
-    "Après start_task ou send_message, relis toujours ce qui a été fait : pour un lancement, l'agent, le modèle, le projet, la demande et le nom de la tâche ; pour un message, la tâche et le message.",
+    "Après start_task ou send_message, relis toujours ce qui a été fait : pour un lancement, l'agent, le modèle, l'effort, le projet, la demande et le nom de la tâche ; pour un message, la tâche et le message.",
     'Si l\'utilisateur dit "non, arrête" ou "annule" juste après cette relecture, appelle cancel_last_action.',
     "Quand une tâche pose une question, lis la question et ses options. Quand l'utilisateur y répond, appelle answer_request avec les libellés exacts des options, puis dis ce qui a été répondu. S'il hésite, n'envoie rien. Pour une autorisation, utilise decide_permission.",
     "Le compagnon t'envoie les nouvelles des tâches (terminée, échouée, attend une réponse ou une autorisation) : dis-les telles quelles, sans en changer le statut. Si l'utilisateur veut en savoir plus, appelle summarize_thread.",

@@ -140,6 +140,17 @@ export interface ReadThreadOptions {
 export interface ProviderModel {
   slug: string;
   name: string;
+  /** Null when the model has no reasoning effort to choose. */
+  effort: EffortSetting | null;
+}
+
+/** A model's reasoning effort in T3. Each agent has its own id for it ("reasoningEffort", "effort"). */
+export interface EffortSetting {
+  id: string;
+  /** `value` is what T3 expects for the level the user knows by its `label`. */
+  levels: Array<{ value: string; label: string }>;
+  /** The value T3 applies when a launch names none, or null when it did not say. */
+  defaultLevel: string | null;
 }
 
 export interface Provider {
@@ -179,6 +190,8 @@ export interface LaunchThreadRequest {
   /** A first title; T3 replaces it with one it writes from the prompt. */
   title: string;
   model: ModelSelection;
+  /** A level of the model's EffortSetting, or null for its default. */
+  effort: { id: string; value: string } | null;
   runtimeMode: string;
   /** The user's request: the first message of the thread. */
   prompt: string;

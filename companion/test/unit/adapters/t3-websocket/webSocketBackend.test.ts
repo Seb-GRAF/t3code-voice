@@ -79,7 +79,35 @@ describe("getConfig", () => {
           displayName: "Claude",
           enabled: true,
           status: "ready",
-          models: [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false }],
+          models: [
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "contextWindow",
+                    label: "Context",
+                    type: "select",
+                    options: [{ id: "1m", label: "1M", isDefault: true }],
+                  },
+                  {
+                    id: "effort",
+                    label: "Reasoning",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "medium", label: "Medium", isDefault: true },
+                      { id: "ultrathink", label: "Ultrathink" },
+                    ],
+                    promptInjectedValues: ["ultrathink"],
+                  },
+                ],
+              },
+            },
+            { slug: "claude-haiku-4-5", name: "Claude Haiku 4.5", capabilities: {} },
+          ],
           slashCommands: [],
         },
         {
@@ -106,7 +134,21 @@ describe("getConfig", () => {
           displayName: "Claude",
           enabled: true,
           status: "ready",
-          models: [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+          models: [
+            {
+              slug: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              effort: {
+                id: "effort",
+                levels: [
+                  { value: "low", label: "Low" },
+                  { value: "medium", label: "Medium" },
+                ],
+                defaultLevel: "medium",
+              },
+            },
+            { slug: "claude-haiku-4-5", name: "Claude Haiku 4.5", effort: null },
+          ],
         },
         {
           instanceId: "cursor",
@@ -463,6 +505,7 @@ describe("commands", () => {
       projectId: "p1",
       title: "Corriger les tests",
       model: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" },
+      effort: { id: "effort", value: "low" },
       runtimeMode: "auto-accept-edits",
       prompt: "Corriger les tests des Reviews",
       workspace: { type: "new_worktree", baseBranch: "master" },
@@ -478,7 +521,11 @@ describe("commands", () => {
           projectId: "p1",
           title: "Corriger les tests",
           generateTitle: true,
-          modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+          modelSelection: {
+            instanceId: "claudeAgent",
+            model: "claude-opus-5-5",
+            options: [{ id: "effort", value: "low" }],
+          },
           runtimeMode: "auto-accept-edits",
           interactionMode: "default",
           workspaceStrategy: { type: "worktree", baseRef: "master", startFromOrigin: true },
@@ -497,6 +544,7 @@ describe("commands", () => {
       projectId: "p1",
       title: "x",
       model: { providerInstanceId: "codex", model: "gpt-5.6-codex" },
+      effort: null,
       runtimeMode: "full-access",
       prompt: "x",
       workspace: { type: "project_folder" },
@@ -517,6 +565,7 @@ describe("commands", () => {
       projectId: "p1",
       title: "x",
       model: { providerInstanceId: "codex", model: "gpt-5.6-codex" },
+      effort: null,
       runtimeMode: "full-access",
       prompt: "x",
       workspace: { type: "project_folder" },
@@ -540,6 +589,7 @@ describe("commands", () => {
         projectId: "p1",
         title: "x",
         model: { providerInstanceId: "codex", model: "gpt-5.6-codex" },
+        effort: null,
         runtimeMode: "full-access",
         prompt: "x",
         workspace: { type: "project_folder" },

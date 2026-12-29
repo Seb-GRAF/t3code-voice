@@ -9,7 +9,7 @@ import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../../src/core/voiceTasks.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../../src/ports/configStore.ts";
 import type { Project, RequestQuestion, Thread } from "../../../src/ports/t3Backend.ts";
-import { followedTask, project, provider, thread } from "../builders.ts";
+import { followedTask, project, provider, providerModel, thread } from "../builders.ts";
 import {
   FakeClock,
   FakeT3Backend,
@@ -24,14 +24,24 @@ const CLAUDE = provider("claudeAgent", {
   driver: "claudeAgent",
   displayName: "Claude",
   models: [
-    { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
-    { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    providerModel("claude-opus-5-5", "Claude Opus 5.5"),
+    providerModel("claude-sonnet-5-5", "Claude Sonnet 5.5"),
   ],
 });
 const CODEX = provider("codex", {
   driver: "codex",
   displayName: "Codex",
-  models: [{ slug: "gpt-5.6-codex", name: "GPT-5.6 Codex" }],
+  models: [
+    providerModel("gpt-5.6-codex", "GPT-5.6 Codex", {
+      id: "reasoningEffort",
+      levels: [
+        { value: "low", label: "Low" },
+        { value: "high", label: "High" },
+        { value: "xhigh", label: "Extra High" },
+      ],
+      defaultLevel: "xhigh",
+    }),
+  ],
 });
 
 async function setup({
@@ -157,6 +167,7 @@ describe("start_task", () => {
         projectId: "p1",
         title: "Corriger les tests des Reviews",
         model: { providerInstanceId: "claudeAgent", model: "claude-opus-5-5" },
+        effort: null,
         runtimeMode: "auto-accept-edits",
         prompt: "Corriger les tests des Reviews",
         workspace: { type: "project_folder" },
@@ -167,6 +178,7 @@ describe("start_task", () => {
       task: "tests Reviews",
       agent: "Claude",
       model: "Claude Opus 5.5",
+      effort: null,
       project: "joombo",
       workspace: "project_folder",
       request: "Corriger les tests des Reviews",
@@ -266,7 +278,7 @@ describe("start_task", () => {
 
   test("a model named without its version is the newest one", async () => {
     const { backend, call } = await setup();
-    const newest = { slug: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" };
+    const newest = providerModel("claude-sonnet-5-6", "Claude Sonnet 5.6");
     backend.config.providers = [{ ...CLAUDE, models: [newest, ...CLAUDE.models] }];
 
     await call("start_task", { ...startArgs, model: "Sonnet" });
@@ -284,8 +296,8 @@ describe("start_task", () => {
       provider("claudeAgent", {
         displayName: "Claude",
         models: [
-          { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
-          { slug: "claude-opus-5", name: "Claude Opus 5" },
+          providerModel("claude-opus-5-5", "Claude Opus 5.5"),
+          providerModel("claude-opus-5", "Claude Opus 5"),
         ],
       }),
     ];
@@ -305,8 +317,8 @@ describe("start_task", () => {
       provider("claudeAgent", {
         displayName: "Claude",
         models: [
-          { slug: "claude-sonnet-4-20250514", name: "claude-sonnet-4-20250514" },
-          { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+          providerModel("claude-sonnet-4-20250514", "claude-sonnet-4-20250514"),
+          providerModel("claude-sonnet-5-5", "Claude Sonnet 5.5"),
         ],
       }),
     ];
@@ -353,7 +365,71 @@ describe("start_task", () => {
     });
     assert.deepEqual(await call("start_task", { ...startArgs, model: "haiku" }), {
       error: "unknown_model",
-      models: ["Claude Opus 5.5", "Claude Sonnet 5.5"],
+      agents: [
+        { agent: "Claude", models: ["Claude Opus 5.5", "Claude Sonnet 5.5"] },
+        { agent: "Codex", models: ["GPT-5.6 Codex"] },
+      ],
+    });
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("a model no agent has is never looked for in the default agent only", async () => {
+    const { backend, call } = await setup();
+
+    const args = { ...startArgs, agent: undefined, model: "GPT-5.6 Codex low" };
+    assert.deepEqual(await call("start_task", args), {
+      error: "unknown_model",
+      agents: [
+        { agent: "Claude", models: ["Claude Opus 5.5", "Claude Sonnet 5.5"] },
+        { agent: "Codex", models: ["GPT-5.6 Codex"] },
+      ],
+    });
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("starts with the effort the user named and reads it back", async () => {
+    const { backend, call } = await setup();
+    const codex = { ...startArgs, agent: "Codex", model: "GPT-5.6 Codex" };
+
+    const low = await call("start_task", { ...codex, effort: "low" });
+    const high = await call("start_task", { ...codex, effort: "high" });
+    const extraHigh = await call("start_task", { ...codex, effort: "extra high" });
+
+    assert.deepEqual(
+      backend.commands.map((command) => command.type === "launch" && command.effort),
+      [
+        { id: "reasoningEffort", value: "low" },
+        { id: "reasoningEffort", value: "high" },
+        { id: "reasoningEffort", value: "xhigh" },
+      ],
+    );
+    assert.deepEqual(
+      [low, high, extraHigh].map((result) => (result as { effort: string }).effort),
+      ["Low", "High", "Extra High"],
+    );
+  });
+
+  test("with no effort named, T3 applies the model's own and the read-back says which", async () => {
+    const { backend, call } = await setup();
+
+    const result = await call("start_task", { ...startArgs, agent: "Codex" });
+
+    assert.equal(backend.commands[0]?.type === "launch" && backend.commands[0].effort, null);
+    assert.equal((result as { effort: string }).effort, "Extra High");
+  });
+
+  test("an effort the model does not have starts nothing and lists the model's levels", async () => {
+    const { backend, call } = await setup();
+
+    assert.deepEqual(await call("start_task", { ...startArgs, agent: "Codex", effort: "ultra" }), {
+      error: "unknown_effort",
+      model: "GPT-5.6 Codex",
+      efforts: ["Low", "High", "Extra High"],
+    });
+    assert.deepEqual(await call("start_task", { ...startArgs, effort: "low" }), {
+      error: "unknown_effort",
+      model: "Claude Opus 5.5",
+      efforts: [],
     });
     assert.deepEqual(backend.commands, []);
   });
@@ -595,6 +671,7 @@ describe("start_task: where the agent works", () => {
         reason: "folder_busy_not_git",
         agent: "Claude",
         model: "Claude Opus 5.5",
+        effort: null,
         project: "joombo",
         workspace: "shared_folder",
         request: "Corriger les tests des Reviews",
@@ -1487,6 +1564,7 @@ describe("start_task in a folder another agent works in: only after a clear « o
       task: "tests Reviews",
       agent: "Claude",
       model: "Claude Opus 5.5",
+      effort: null,
       project: "joombo",
       workspace: "project_folder",
       request: "Corriger les tests des Reviews",

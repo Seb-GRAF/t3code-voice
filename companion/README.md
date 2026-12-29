@@ -93,6 +93,9 @@ During a session the companion answers the voice model's tools from T3's state:
   (2 to 4 words, unique among followed tasks, never changed). When a name is taken, the
   project's name, then a number, is added to it. It uses the agent and model
   the user named, else the project's default, else T3's, and T3's default runtime mode.
+  The reasoning effort the user named (`effort`) must be one T3 lists for the model, else
+  `unknown_effort` starts nothing and lists them; with none named, T3 applies the model's
+  own. The answer names the effort in both cases. `unknown_model` lists every agent's models.
   The agent works in a new worktree when the project is set to `worktree` in T3, when the
   project's folder already has a running agent, or when the user asks for one. The
   worktree starts from the repository's main branch (the one `origin/HEAD` names), fetched

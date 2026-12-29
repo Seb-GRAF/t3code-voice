@@ -10,6 +10,7 @@
 import type { Clock } from "../ports/clock.ts";
 import type {
   AgentRequest,
+  LaunchThreadRequest,
   LaunchWorkspace,
   ModelSelection,
   Project,
@@ -96,6 +97,7 @@ export class VoiceTasks {
       prompt === null ||
       !optionalText(input?.agent) ||
       !optionalText(input?.model) ||
+      !optionalText(input?.effort) ||
       !optionalText(input?.folder) ||
       !optionalText(input?.spoken_name) ||
       !(runtimeMode === undefined || RUNTIME_MODES.includes(runtimeMode as string)) ||
@@ -123,6 +125,12 @@ export class VoiceTasks {
       nonEmptyText(input?.model),
     );
     if (selection.kind !== "found") return { result: selection.result };
+    const effort = chooseEffort(
+      selection.provider,
+      selection.model.model,
+      nonEmptyText(input?.effort),
+    );
+    if (effort.kind !== "found") return { result: effort.result };
 
     const launch: Launch = {
       shell,
@@ -130,6 +138,8 @@ export class VoiceTasks {
       prompt,
       provider: selection.provider,
       model: selection.model,
+      effort: effort.effort,
+      effortLabel: effort.label,
       runtimeMode: (runtimeMode as string | undefined) ?? config.defaultRuntimeMode,
       proposedName: nonEmptyText(input?.spoken_name),
     };
@@ -148,6 +158,7 @@ export class VoiceTasks {
             reason: place.reason,
             agent: selection.provider.displayName,
             model: modelName(selection.provider, selection.model.model),
+            effort: effort.label,
             project: spokenProject(shell, project),
             workspace: "shared_folder",
             request: prompt,
@@ -177,6 +188,7 @@ export class VoiceTasks {
         projectId: project.id,
         title: prompt.slice(0, TITLE_LENGTH),
         model: launch.model,
+        effort: launch.effort,
         runtimeMode: launch.runtimeMode,
         prompt,
         workspace,
@@ -211,6 +223,7 @@ export class VoiceTasks {
         task: spokenName,
         agent: provider.displayName,
         model: modelName(provider, launch.model.model),
+        effort: launch.effortLabel,
         project: spokenProject(shell, project),
         workspace: workspace.type,
         request: prompt,
@@ -795,6 +808,8 @@ interface Launch {
   prompt: string;
   provider: Provider;
   model: ModelSelection;
+  effort: LaunchThreadRequest["effort"];
+  effortLabel: string | null;
   runtimeMode: string;
   proposedName: string | null;
 }
@@ -867,13 +882,12 @@ function chooseModel(
         : match.kind === "ambiguous"
           ? preferred(match.items, (each) => usedByDefaults(each.provider))
           : undefined;
-    if (offer !== undefined) {
-      return {
-        kind: "found",
-        provider: offer.provider,
-        model: { providerInstanceId: offer.provider.instanceId, model: offer.model.slug },
-      };
-    }
+    if (offer === undefined) return { kind: "other", result: unknownModel(providers) };
+    return {
+      kind: "found",
+      provider: offer.provider,
+      model: { providerInstanceId: offer.provider.instanceId, model: offer.model.slug },
+    };
   }
   if (agentName === null) {
     provider = defaults
@@ -921,14 +935,43 @@ function chooseModel(
     }
     slug = match.kind === "found" ? match.item.slug : undefined;
   }
-  if (slug === undefined) {
-    return { kind: "other", result: { error: "unknown_model", models: models.map((m) => m.name) } };
-  }
+  if (slug === undefined) return { kind: "other", result: unknownModel(providers) };
   return {
     kind: "found",
     provider,
     model: { providerInstanceId: provider.instanceId, model: slug },
   };
+}
+
+function unknownModel(providers: Provider[]): ToolResult {
+  const agents = providers.map((provider) => ({
+    agent: provider.displayName,
+    models: provider.models.map((model) => model.name),
+  }));
+  return { error: "unknown_model", agents };
+}
+
+type EffortMatch =
+  | { kind: "found"; effort: LaunchThreadRequest["effort"]; label: string | null }
+  | { kind: "other"; result: ToolResult };
+
+function chooseEffort(provider: Provider, slug: string, effortName: string | null): EffortMatch {
+  const setting = provider.models.find((model) => model.slug === slug)?.effort ?? null;
+  const levels = setting?.levels ?? [];
+  if (effortName === null) {
+    const level = levels.find(({ value }) => value === setting?.defaultLevel);
+    return { kind: "found", effort: null, label: level?.label ?? null };
+  }
+  const match = findByName(effortName, levels, ({ label, value }) => `${label} ${value}`);
+  if (setting === null || match.kind !== "found") {
+    const efforts = levels.map(({ label }) => label);
+    return {
+      kind: "other",
+      result: { error: "unknown_effort", model: modelName(provider, slug), efforts },
+    };
+  }
+  const { value, label } = match.item;
+  return { kind: "found", effort: { id: setting.id, value }, label };
 }
 
 /** The answer when several models fit: the user must pick one, by its agent and model. */
