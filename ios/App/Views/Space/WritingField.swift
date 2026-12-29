@@ -13,7 +13,6 @@ struct WritingField: View {
     var body: some View {
         let field = space.field
         let hasChip = field == .thread || field == .newThread
-        let choosesModel = space.modelRise > 0
         ZStack(alignment: .bottom) {
             TextField(placeholder, text: text, axis: .vertical)
                 .lineLimit(1...7)
@@ -22,12 +21,12 @@ struct WritingField: View {
                 .tint(Color.yours)
                 .submitLabel(field == .search ? .search : .return)
                 .padding(.leading, 18)
-                .padding(.trailing, isRoomy || choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
+                .padding(.trailing, isRoomy || space.choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
                 .padding(.top, 15)
                 .padding(.bottom, isRoomy ? 56 : 15)
                 .frame(minHeight: SpaceLayout.bar)
                 // The panel of the models covers it, except for a slice.
-                .opacity(1 - space.modelRise)
+                .opacity(space.choosesModel ? 0 : 1)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if hasChip {
@@ -42,7 +41,7 @@ struct WritingField: View {
         .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
         .onChange(of: text.wrappedValue) { _, new in
-            if choosesModel { space.showModels(false) }
+            if space.choosesModel { space.showModels(false) }
             // The return key makes a new line in a message, and ends a search.
             guard field == .search, new.contains("\n") else { return }
             text.wrappedValue = new.replacing("\n", with: "")
@@ -93,8 +92,10 @@ struct WritingField: View {
                     .accessibilityHint("Change quand l'agent reçoit le message")
             }
             if let choice = space.model(in: store.catalog) {
-                ModelChip(choice: choice, catalog: store.catalog, isOpen: space.modelRise > 0, isShort: !isRoomy) {
-                    space.showModels(space.modelRise == 0)
+                ModelChip(choice: choice, catalog: store.catalog, isOpen: space.choosesModel, isShort: !isRoomy) {
+                    space.pressesModelChip = $0
+                } action: {
+                    space.showModels(!space.choosesModel)
                 }
                 .disabled(store.catalog == nil)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { space.modelChip = $0 }
@@ -184,6 +185,7 @@ private struct ModelChip: View {
     let isOpen: Bool
     /// Only the effort dial, next to a text on one line.
     let isShort: Bool
+    let onPress: (Bool) -> Void
     let action: () -> Void
 
     var body: some View {
@@ -206,13 +208,14 @@ private struct ModelChip: View {
                     }
             }
         }
-        .buttonStyle(ChipStyle(isOpen: isOpen))
+        .buttonStyle(ChipStyle(isOpen: isOpen, onPress: onPress))
         .accessibilityLabel("Modèle : \([name, effort?.label].compactMap { $0 }.joined(separator: ", "))")
     }
 }
 
 private struct ChipStyle: ButtonStyle {
     var isOpen = false
+    var onPress: (Bool) -> Void = { _ in }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -225,6 +228,7 @@ private struct ChipStyle: ButtonStyle {
             .background(Color.ink.opacity(0.05), in: .capsule)
             .contentShape(.capsule.inset(by: -4))
             .opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { onPress($1) }
     }
 }
 

@@ -21,21 +21,22 @@ struct ModelPanel: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
             }
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    ForEach(catalog.agents) { agent in
-                        ModelList(agent: agent, choice: choice) { onChoose(catalog.choice($0, of: agent, keepingEffortOf: choice)) }
-                            .containerRelativeFrame(.horizontal)
+            RowsAndHalf {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(catalog.agents) { agent in
+                            ModelList(agent: agent, choice: choice) { onChoose(catalog.choice($0, of: agent, keepingEffortOf: choice)) }
+                                .equatable()
+                                .containerRelativeFrame(.horizontal)
+                        }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $agentId)
+                .defaultScrollAnchor(UnitPoint(x: start(at: catalog.agents.firstIndex { $0.id == agentId }, of: catalog.agents.count), y: 0), for: .initialOffset)
+                .scrollIndicators(.hidden)
             }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $agentId)
-            .defaultScrollAnchor(UnitPoint(x: start(at: catalog.agents.firstIndex { $0.id == agentId }, of: catalog.agents.count), y: 0), for: .initialOffset)
-            .scrollIndicators(.hidden)
-            // Six rows, and half of the next one to say that there are more.
-            .frame(maxHeight: 312)
             .padding(.bottom, 8)
             EffortDial(model: choice.flatMap(catalog.model), current: choice.flatMap(catalog.effort)) { effort in
                 guard var choice else { return }
@@ -45,6 +46,20 @@ struct ModelPanel: View {
         }
         .padding(.vertical, 12)
         .sensoryFeedback(.selection, trigger: choice)
+    }
+}
+
+/// Seven rows, or as many as there is room for, and always half of the next one: a list that ended
+/// with a whole row would hide that there are more.
+private struct RowsAndHalf: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // The fade at the end of the list hides half of its 24 points.
+        let half = ModelList.row / 2 + 12, rows = ((proposal.height ?? .infinity) - half) / ModelList.row
+        return CGSize(width: proposal.width ?? 0, height: min(max(rows.rounded(.down), 0), 7) * ModelList.row + half)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -79,7 +94,9 @@ private struct AgentTabs: UIViewRepresentable {
     }
 }
 
-private struct ModelList: View {
+/// Equatable so that a change of agent moves the lists without building them again.
+private struct ModelList: View, Equatable {
+    nonisolated static let row: CGFloat = 44
     let agent: ModelCatalog.Agent
     let choice: ModelChoice?
     let onChoose: (ModelCatalog.Model) -> Void
@@ -91,6 +108,10 @@ private struct ModelList: View {
     init(agent: ModelCatalog.Agent, choice: ModelChoice?, onChoose: @escaping (ModelCatalog.Model) -> Void) {
         (self.agent, self.choice, self.onChoose) = (agent, choice, onChoose)
         _kept = State(initialValue: choice)
+    }
+
+    nonisolated static func == (one: ModelList, other: ModelList) -> Bool {
+        one.agent == other.agent && one.choice == other.choice
     }
 
     var body: some View {
@@ -156,7 +177,7 @@ private struct OlderButton: View {
             .animation(.snappy, value: isOpen)
             .foregroundStyle(Color.inkSoft)
             .padding(.horizontal, 22)
-            .frame(minHeight: 48)
+            .frame(minHeight: ModelList.row)
             .contentShape(.rect)
         }
         .buttonStyle(.row)
@@ -178,7 +199,7 @@ private struct ModelRow: View {
             }
             .foregroundStyle(isChosen ? Color.yours : Color.ink)
             .padding(.horizontal, 22)
-            .frame(minHeight: 48)
+            .frame(minHeight: ModelList.row)
             .contentShape(.rect)
         }
         .buttonStyle(.row)
@@ -313,11 +334,11 @@ struct ModelPicker<Bar: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.ground.opacity(space.modelRise * 0.7).allowsHitTesting(false)
+            ModelScrim()
             bar
             // A tap beside the panel only closes it. The bar itself keeps its touches: without
             // them, its text field would lose the keyboard.
-            if space.modelRise > 0 {
+            if space.choosesModel {
                 Color.clear
                     .contentShape(.rect)
                     .onTapGesture { space.showModels(false) }
@@ -331,7 +352,7 @@ struct ModelPicker<Bar: View>: View {
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { space.showModels(false) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .modifier(GrowFromChip(animatableData: space.modelRise, chip: space.modelChip) { space.shownModelRise = $0 })
+                    .modifier(GrowFromChip())
                     .padding(.horizontal, SpaceLayout.edge)
                     .padding(.top, layout.top + 6)
                     .padding(.bottom, layout.barBottom + SpaceLayout.bar + 10)
@@ -340,22 +361,46 @@ struct ModelPicker<Bar: View>: View {
     }
 }
 
-/// Grows the panel out of its chip as one drop of glass, and back into it. The finger can hold it
-/// anywhere on the way.
-private struct GrowFromChip: ViewModifier, Animatable {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 0 in the chip, 1 in place.
-    var animatableData: CGFloat
-    let chip: CGRect
-    let onMove: (CGFloat) -> Void
+private struct ModelScrim: View {
+    @Environment(Space.self) private var space
+
+    var body: some View {
+        Color.ground.opacity(space.modelRise * 0.7).allowsHitTesting(false)
+    }
+}
+
+/// Grows the panel out of its chip as one drop of glass, and back into it. Only this reads how far
+/// it is: a tap or a finger moves the panel without building it again.
+private struct GrowFromChip: ViewModifier {
+    @Environment(Space.self) private var space
     /// The first panel takes several frames to build: it is built ahead, before any press.
     @State private var isReady = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { isReady = true }
+            .modifier(Drop(
+                animatableData: space.modelRise,
+                chip: space.modelChip,
+                // From the moment the finger is on the chip, so that the tap only has to move it.
+                isBuilt: space.choosesModel || space.pressesModelChip || !isReady
+            ) { space.shownModelRise = $0 })
+    }
+}
+
+private struct Drop: ViewModifier, Animatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 0 in the chip, 1 in place. The finger can hold it anywhere on the way.
+    var animatableData: CGFloat
+    let chip: CGRect
+    let isBuilt: Bool
+    let onMove: (CGFloat) -> Void
 
     func body(content: Content) -> some View {
         onMove(animatableData)
         let rise = reduceMotion ? 1 : animatableData, opacity = reduceMotion ? animatableData : 1
         return ZStack {
-            if animatableData > 0 || !isReady {
+            if animatableData > 0 || isBuilt {
                 content
                     .visualEffect { [chip] content, geometry in
                         let panel = geometry.frame(in: .global), drop = panel.drop(from: chip, rise: rise)
@@ -381,7 +426,6 @@ private struct GrowFromChip: ViewModifier, Animatable {
                     .opacity(opacity)
                     // On its way it passes over the chip, and a second tap there is for the chip.
                     .allowsHitTesting(animatableData > 0.9)
-                    .onAppear { isReady = true }
             }
         }
     }

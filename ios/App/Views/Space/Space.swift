@@ -18,9 +18,11 @@ final class Space {
     /// The thread being written, when there is one.
     var newThread: NewThread?
     /// 0 with the models in their chip, 1 with their panel open.
-    var modelRise: CGFloat = 0
-    /// Where that chip is on the screen.
+    var modelRise: CGFloat = 0 { didSet { choosesModel = modelRise > 0 } }
+    private(set) var choosesModel = false
+    /// Where that chip is on the screen, and whether a finger is on it.
     var modelChip = CGRect.zero
+    var pressesModelChip = false
     var gallery: Gallery?
     /// The last message that left the orb, or came to it.
     var flight: OrbFlight?
