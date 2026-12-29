@@ -15,7 +15,8 @@ that unlock used Face ID less than 10 seconds before; after an unlock with the p
 asks again.
 When a conversation already runs, starting again does nothing.
 
-- **In the app**: the "Parler" button.
+- **In the app**: open it, also when you come back to it from another one. After you end the
+  conversation, press the orb to start a new one.
 - **Siri**: say "Dis Siri, T3 Voix". "Dis Siri, parler à T3 Voix" works too. With Siri in
   English, say "Hey Siri, talk to T3 Voice".
 - **Control Center**: open Control Center, tap "+" (top left), then "Ajouter une commande",

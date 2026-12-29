@@ -27,6 +27,8 @@ struct T3VoiceApp: App {
     @UIApplicationDelegateAdaptor private var notifications: PushNotifications
     @StateObject private var model: AppModel
     @State private var threads: ThreadStore
+    @State private var isOpen = false
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var session = Services.session
     private let settings = Services.settings
 
@@ -60,6 +62,16 @@ struct T3VoiceApp: App {
             .environment(\.pictures, Services.pictures)
             .onChange(of: settings.keepsScreenOn && session.state != .idle) { _, on in
                 UIApplication.shared.isIdleTimerDisabled = on
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                switch phase {
+                case .background: isOpen = false
+                // Face ID and the Control Center make the app inactive, then active again.
+                case .active where !isOpen:
+                    isOpen = true
+                    Task { await session.start() }
+                default: break
+                }
             }
             .task(id: model.isPaired) {
                 if model.isPaired {
