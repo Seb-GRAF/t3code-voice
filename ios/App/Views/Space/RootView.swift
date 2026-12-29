@@ -27,6 +27,9 @@ struct RootView: View {
         .task(id: scenePhase == .background) {
             if scenePhase != .background { await store.follow() }
         }
+        .task(id: scenePhase == .background) {
+            if scenePhase != .background { await space.prepareThreads(of: store, during: session) }
+        }
         .onChange(of: session.state) { _, state in
             // The companion also says which thread another iPhone's call talks about.
             if state == .connecting || state == .idle { store.clearFocus() }
@@ -46,12 +49,8 @@ struct RootView: View {
                 .scaleEffect(1 - space.rise * 0.05)
                 .accessibilityHidden(space.rise > 0.5)
                 // The flying threads go behind the words.
-                .zIndex(space.dock == 0 ? 1 : 0)
+                .zIndex(space.dock == 0 && !space.coversOrb ? 1 : 0)
             ThreadsSheet(layout: layout)
-                .modifier(SlideIn(animatableData: space.rise, distance: CGSize(width: 0, height: layout.size.height)) {
-                    space.shownRise = $0
-                })
-                .accessibilityHidden(space.rise < 0.5)
             if let draft = space.newThread {
                 NewThreadView(draft: draft, layout: layout)
                     .transition(.opacity)

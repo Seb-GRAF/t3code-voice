@@ -79,6 +79,13 @@ final class OpenThread: Identifiable {
         }
     }
 
+    /// Reads the thread as it is now, without following it.
+    func read() async {
+        guard let events = try? await client.threadEvents(id) else { return }
+        var first = events.makeAsyncIterator()
+        if let snapshot = try? await first.next() { apply(snapshot) }
+    }
+
     func apply(_ event: ThreadEvent) {
         switch event {
         case let .snapshot(snapshot):

@@ -33,18 +33,13 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
         let height = layout.size.height * 0.62
         switch recognizer.state {
         case .began:
-            space.take(move)
-            context.coordinator.start = switch move {
-            case .rise: space.rise
-            case .back: space.depth
-            case .models: space.modelRise
-            }
+            context.coordinator.start = space.take(move)
         case .changed:
             let start = context.coordinator.start
             switch move {
-            case .rise: space.rise = Self.held(start - context.coordinator.direction * translation.y / height)
-            case .back: space.depth = Self.held(start - translation.x / layout.size.width)
-            case .models: space.modelRise = Self.held(start - translation.y / space.modelPull)
+            case .rise: space.follow(.rise, to: Self.held(start - context.coordinator.direction * translation.y / height))
+            case .back: space.follow(.back, to: Self.held(start - translation.x / layout.size.width))
+            case .models: space.follow(.models, to: Self.held(start - translation.y / space.modelPull))
             }
         case .ended, .cancelled, .failed:
             let speed = switch move {
@@ -81,7 +76,7 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             guard move != nil else { return false }
             if move == .back, scrolls(view.hitTest(start, with: nil), \.width) { return false }
             if move == .models, scrolls(view.hitTest(start, with: nil), \.height) { return false }
-            direction = drag.space.rise > 0.5 && velocity.y < 0 ? -1 : 1
+            direction = drag.space.rise > 0.5 && velocity.y < 0 && !drag.space.sheet.isMoving ? -1 : 1
             return true
         }
 
@@ -101,19 +96,5 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             }
             return false
         }
-    }
-}
-
-/// Brings a view in from `distance` away, and tells how far it is at each frame, also in the
-/// middle of an animation.
-struct SlideIn: ViewModifier, Animatable {
-    /// 0 away, 1 in place.
-    var animatableData: CGFloat
-    let distance: CGSize
-    let onMove: (CGFloat) -> Void
-
-    func body(content: Content) -> some View {
-        onMove(animatableData)
-        return content.offset(x: (1 - animatableData) * distance.width, y: (1 - animatableData) * distance.height)
     }
 }
