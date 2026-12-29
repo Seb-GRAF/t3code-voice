@@ -2,7 +2,7 @@
 # The .xcodeproj is not committed: project.yml is the source.
 name: T3Voice
 options:
-  bundleIdPrefix: co.joombo
+  bundleIdPrefix: com.sebgraf
   # The UI and the Siri phrases are in French.
   developmentLanguage: fr
   deploymentTarget:
@@ -46,7 +46,7 @@ targets:
         UIBackgroundModes: [audio]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: co.joombo.t3voice
+        PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice
   # The Live Activity (lock screen and Dynamic Island) with its Mute and End buttons, and
   # the Control Center control.
   T3VoiceWidget:
@@ -61,7 +61,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: co.joombo.t3voice.widget
+        PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice.widget
         # Shared/ code checks it to leave out what only the app has.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
   T3VoiceTests:
@@ -72,7 +72,7 @@ targets:
       - target: T3Voice
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: co.joombo.t3voice.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice.tests
         GENERATE_INFOPLIST_FILE: YES
 schemes:
   T3Voice:
