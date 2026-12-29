@@ -53,13 +53,15 @@ struct ModelPanel: View {
                     .scrollPosition($scroll)
                     .scrollBounceBehavior(.basedOnSize)
                 }
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, showsOlder ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                    }
+                }
                 .id(agent.id)
                 if older.contains(where: { $0.id != chosen }) {
-                    OlderButton(isOpen: showsOlder) {
-                        showsOlder.toggle()
-                        // The chosen model stays in sight.
-                        if let chosen { scroll.scrollTo(id: chosen, anchor: .center) }
-                    }
+                    OlderButton(isOpen: showsOlder) { showsOlder.toggle() }
                 }
             }
             if let choice, let model = catalog.model(of: choice), choice.instanceId == agent?.id, model.efforts.count > 1 {
@@ -71,6 +73,11 @@ struct ModelPanel: View {
                 .padding(.top, 8)
                 .transition(.opacity)
             }
+        }
+        .onChange(of: showsOlder) {
+            // The chosen model stays in sight, once its row is there.
+            guard let choice else { return }
+            Task { withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(id: choice.model, anchor: .center) } }
         }
         .animation(reduceMotion ? nil : .snappy, value: showsOlder)
         .animation(.snappy, value: agent?.id)
