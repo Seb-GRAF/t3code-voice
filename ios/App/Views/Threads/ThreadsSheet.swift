@@ -88,14 +88,12 @@ private struct ThreadsView: View {
             }
             .animation(Space.spring, value: store.threads.map(\.id))
         }
-        .contentMargins(.top, layout.top + 26, for: .scrollContent)
-        .contentMargins(.bottom, layout.barBottom + space.barHeight + 24, for: .scrollContent)
-        .contentMargins(.bottom, layout.barBottom + space.barHeight, for: .scrollIndicators)
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .goesUnder(top: layout.top + 4, bottom: layout.barBottom + space.barHeight) { handle }
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 1 } action: { _, atTop in
             space.listIsAtTop = atTop
         }
-        .overlay(alignment: .top) { top }
         .overlay {
             if store.status == .loading { ProgressView() }
         }
@@ -103,8 +101,8 @@ private struct ThreadsView: View {
         .task(id: space.search) { await store.search(space.search) }
     }
 
-    /// The handle to push the list away, over what scrolls under the clock.
-    private var top: some View {
+    /// To push the list away.
+    private var handle: some View {
         Button(action: space.showOrb) {
             Capsule()
                 .fill(Color.inkSoft.opacity(0.5))
@@ -114,14 +112,6 @@ private struct ThreadsView: View {
         }
         .accessibilityLabel("Revenir à l'orbe")
         .padding(.top, space.layout.top - 16)
-        .frame(maxWidth: .infinity)
-        .background(alignment: .top) {
-            VStack(spacing: 0) {
-                Color.ground.frame(height: space.layout.top + 12)
-                LinearGradient(colors: [.ground, .ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 24)
-            }
-            .allowsHitTesting(false)
-        }
     }
 
     @ViewBuilder
