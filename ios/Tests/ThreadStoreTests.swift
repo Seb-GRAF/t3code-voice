@@ -1,0 +1,341 @@
+// The list of threads and one open thread, kept up to date by the companion's events, and what
+// the user sends from them.
+
+import XCTest
+@testable import T3Voice
+
+@MainActor
+final class ThreadStoreTests: XCTestCase {
+    private let paired = CompanionConnection(
+        companionURL: URL(string: "https://voice.example.com")!,
+        token: "device-token-1"
+    )
+    private var transport: FakeTransport!
+    private var authenticator: FakeAuthenticator!
+    private var refused = false
+    private var store: ThreadStore!
+
+    override func setUp() async throws {
+        transport = FakeTransport()
+        authenticator = FakeAuthenticator()
+        store = ThreadStore(
+            client: CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)),
+            authenticator: authenticator,
+            onUnauthorized: { [unowned self] in refused = true },
+            sleep: { _ in }
+        )
+    }
+
+    private func item(
+        _ id: String,
+        _ state: ThreadState = .completed,
+        at minutes: Double = 0,
+        title: String = "Titre",
+        decisions: [String] = []
+    ) -> ThreadItem {
+        ThreadItem(
+            id: id,
+            title: title,
+            project: nil,
+            state: state,
+            updatedAt: Date(timeIntervalSince1970: 1_000_000 + minutes * 60),
+            model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
+            branch: nil,
+            decisions: decisions,
+            error: nil
+        )
+    }
+
+    private func message(_ id: String, _ text: String = "Bonjour", streaming: Bool = false) -> ThreadMessage {
+        ThreadMessage(id: id, role: .assistant, text: text, createdAt: Date(), streaming: streaming, attachments: [])
+    }
+
+    private func snapshot(
+        _ item: ThreadItem,
+        _ messages: [ThreadMessage] = [],
+        older: String? = nil,
+        request: AgentRequest? = nil
+    ) -> ThreadEvent {
+        .snapshot(.init(thread: item, messages: messages, older: older, request: request, doing: nil))
+    }
+
+    // MARK: The list
+
+    func testWhatWaitsComesFirstThenWhatRunsThenTheRestByDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let day = 24.0 * 60
+        let sections = ThreadSections(
+            [
+                item("old", at: 0), item("yesterday", .failed, at: 9 * day), item("asks", .waitingForInput, at: 1),
+                item("today", .idle, at: 10 * day), item("runs", .running, at: 2), item("permission", .waitingForApproval, at: 5),
+            ],
+            now: item("now", at: 10 * day + 1).updatedAt,
+            calendar: calendar
+        )
+
+        XCTAssertEqual(sections.waiting.map(\.id), ["permission", "asks"])
+        XCTAssertEqual(sections.running.map(\.id), ["runs"])
+        XCTAssertEqual(sections.days.map(\.title), ["Aujourd'hui", "Hier", "Plus ancien"])
+        XCTAssertEqual(sections.days.map { $0.threads.map(\.id) }, [["today"], ["yesterday"], ["old"]])
+    }
+
+    func testAChangedThreadMovesToItsPlaceAndARemovedOneGoes() {
+        store.apply(.thread(item("a", at: 1)))
+        store.apply(.thread(item("b", at: 2)))
+        XCTAssertEqual(store.threads.map(\.id), ["b", "a"])
+
+        store.apply(.thread(item("a", .running, at: 3)))
+        XCTAssertEqual(store.threads.map(\.id), ["a", "b"])
+        XCTAssertEqual(store.threads[0].state, .running)
+
+        store.apply(.removed(id: "a"))
+        XCTAssertEqual(store.threads.map(\.id), ["b"])
+    }
+
+    func testAnAgentThatStopsIsNews() {
+        store.apply(.thread(item("a", .running, at: 1)))
+        store.apply(.thread(item("b", at: 1)))
+        XCTAssertNil(store.news)
+
+        store.apply(.thread(item("a", .waitingForInput, at: 2)))
+        XCTAssertEqual(store.news?.id, "a")
+        store.apply(.thread(item("b", .running, at: 3)))
+        XCTAssertEqual(store.news?.id, "a")
+    }
+
+    func testTheEventsOpenBeforeTheListIsReadSoThatNoChangeIsMissed() async {
+        transport.streams = [["event: removed", #"data: {"id":"gone"}"#, ""]]
+        transport.responses = [
+            response(200, json: #"{"threads":[],"older":null}"#),
+            response(200, json: #"{"agents":[],"projects":[],"defaultModel":null}"#),
+        ]
+        let following = Task { await store.follow() }
+        while store.catalog == nil { await Task.yield() }
+        following.cancel()
+
+        XCTAssertEqual(transport.requests.map(\.url?.lastPathComponent), ["events", "threads", "models"])
+        XCTAssertEqual(store.status, .live)
+    }
+
+    func testARevokedIPhoneStopsFollowingAndSaysSo() async {
+        transport.streams = [[]]
+        transport.responses = [response(401)]
+
+        await store.follow()
+
+        XCTAssertTrue(refused)
+    }
+
+    func testASearchShowsTheLoadedThreadsFirstThenWhatTheCompanionFinds() async {
+        store.apply(.thread(item("a", title: "Menu mobile")))
+        store.apply(.thread(item("b", title: "Tests lents")))
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        transport.whileWaiting = { [unowned self] in XCTAssertEqual(store.found?.map(\.id), ["a"]) }
+
+        await store.search(" menu ")
+        XCTAssertEqual(store.found, [])
+
+        await store.search("")
+        XCTAssertNil(store.found)
+    }
+
+    // MARK: Server-sent events
+
+    func testEventsAreCutAtTheEmptyLinesAndCommentsAreIgnored() {
+        var parser = ServerEventParser()
+        let lines = [": ping", "", "event: thread", "data: {\"a\":", "data: 1}", "", "event:doing", "data:x", ""]
+
+        XCTAssertEqual(lines.compactMap { parser.read($0) }, [
+            ServerEvent(name: "thread", data: "{\"a\":\n1}"),
+            ServerEvent(name: "doing", data: "x"),
+        ])
+    }
+
+    func testEachKindOfRequestIsRead() throws {
+        let questions = try ThreadRoutesFixture.request(#"""
+        {"id":"r1","type":"questions","questions":[{"id":"q1","text":"Lequel ?","options":[{"label":"Le menu","value":"menu"}],
+         "multiSelect":false,"allowsFreeAnswer":true}]}
+        """#)
+        let permission = try ThreadRoutesFixture.request(
+            #"{"id":"r2","type":"permission","permission":"git push","prompt":null,"reason":"Publier"}"#
+        )
+
+        guard case let .questions("r1", list) = questions else { return XCTFail("questions expected") }
+        XCTAssertEqual(list.first?.options, [.init(label: "Le menu", value: "menu")])
+        XCTAssertEqual(permission, .permission(.init(id: "r2", permission: "git push", prompt: nil, reason: "Publier")))
+        XCTAssertEqual(try ThreadRoutesFixture.request(#"{"id":"r3","type":"answer_in_t3"}"#), .answerInT3(id: "r3"))
+    }
+
+    // MARK: An open thread
+
+    func testAStreamedMessageGrowsInPlace() {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .running), [message("m1")]))
+
+        thread.apply(.message(message("m2", "Je", streaming: true)))
+        thread.apply(.message(message("m2", "Je regarde", streaming: true)))
+
+        XCTAssertEqual(thread.messages.map(\.text), ["Bonjour", "Je regarde"])
+    }
+
+    func testAfterACutTheOlderMessagesAlreadyLoadedStay() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1"), [message("m2"), message("m3")], older: "c"))
+        transport.responses = [response(200, json: """
+        {"messages":[{"id":"m1","role":"user","text":"a","createdAt":"2026-10-26T10:00:00.000Z","streaming":false,"attachments":[]}],"older":null}
+        """)]
+        await thread.loadOlder()
+
+        thread.apply(snapshot(item("t1"), [message("m3"), message("m4")], older: "d"))
+
+        XCTAssertEqual(thread.messages.map(\.id), ["m1", "m2", "m3", "m4"])
+        XCTAssertNil(thread.older)
+    }
+
+    func testASentMessageShowsAtOnceUntilTheThreadHasIt() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .running)))
+        thread.draft = " Ajoute un test "
+        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        transport.whileWaiting = { XCTAssertEqual(thread.outgoing.map(\.waitsForTurn), [true]) }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "")
+        XCTAssertEqual(thread.outgoing.map(\.text), ["Ajoute un test"])
+        thread.apply(.message(message("m5")))
+        XCTAssertTrue(thread.outgoing.isEmpty)
+    }
+
+    func testAMessageThatCannotGoComesBackIntoTheField() async {
+        let thread = store.open("t1")
+        thread.draft = "Ajoute un test"
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "Ajoute un test")
+        XCTAssertTrue(thread.outgoing.isEmpty)
+        XCTAssertEqual(store.problem, "Le companion ne répond pas.")
+    }
+
+    func testANewModelGoesWithTheNextMessageOnly() async {
+        let thread = store.open("t1")
+        thread.nextModel = ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: "high")
+        thread.draft = "Continue"
+        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+
+        await thread.send(mode: .queue)
+
+        XCTAssertNil(thread.nextModel)
+    }
+
+    // MARK: Answering
+
+    func testTheAnswersToAnAgentGoOutTogetherAfterTheLastQuestion() async throws {
+        let first = AgentRequest.Question(id: "q1", text: "A ?", options: [], multiSelect: false, allowsFreeAnswer: true)
+        let second = AgentRequest.Question(id: "q2", text: "B ?", options: [], multiSelect: true, allowsFreeAnswer: false)
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput), request: .questions(id: "r1", [first, second])))
+
+        await thread.answer(first, with: ["oui"])
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertEqual(thread.answers?.next, second)
+
+        transport.responses = [response(204)]
+        await thread.answer(second, with: ["x", "y"])
+
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.url, URL(string: "https://voice.example.com/threads/t1/requests/r1"))
+        XCTAssertEqual(
+            try JSONSerialization.jsonObject(with: request.httpBody!) as? NSDictionary,
+            ["answers": ["q1": ["oui"], "q2": ["x", "y"]]]
+        )
+    }
+
+    func testAnswersThatCannotGoLeaveTheLastQuestionOnScreen() async {
+        let question = AgentRequest.Question(id: "q1", text: "A ?", options: [], multiSelect: false, allowsFreeAnswer: true)
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput), request: .questions(id: "r1", [question])))
+
+        await thread.answer(question, with: ["oui"])
+
+        XCTAssertEqual(thread.answers?.next, question)
+        XCTAssertNotNil(store.problem)
+    }
+
+    func testOpenDecisionsAreAnsweredOneByOneAndSentAsOneMessage() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["On garde le menu ?", "On publie ?"])))
+
+        await thread.answerDecision("Oui")
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertEqual(thread.decisions?.next, "On publie ?")
+
+        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        await thread.answerDecision("Pas encore")
+
+        XCTAssertNil(thread.decisions)
+        XCTAssertEqual(thread.outgoing.map(\.text), ["> On garde le menu ?\n\nOui\n\n> On publie ?\n\nPas encore"])
+    }
+
+    func testADecisionPutOffIsNotInTheMessage() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["On garde le menu ?", "Déverrouille ton iPhone."])))
+        await thread.answerDecision("Oui")
+        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+
+        await thread.putOffDecision()
+
+        XCTAssertNil(thread.decisions)
+        XCTAssertEqual(thread.outgoing.map(\.text), ["> On garde le menu ?\n\nOui"])
+    }
+
+    func testTheOnlyDecisionPutOffSendsNothing() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["Déverrouille ton iPhone."])))
+
+        await thread.putOffDecision()
+
+        XCTAssertNil(thread.decisions)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testAllowingAsksForFaceIDAndRefusingDoesNot() async throws {
+        let permission = AgentRequest.Permission(id: "r1", permission: "git push", prompt: nil, reason: nil)
+        let thread = store.open("t1")
+        authenticator.allows = false
+
+        await thread.decide(permission, allow: true)
+        XCTAssertTrue(transport.requests.isEmpty)
+
+        transport.responses = [response(204), response(204)]
+        await thread.decide(permission, allow: false)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(transport.jsonBody(of: transport.requests[0]), ["decision": "decline"])
+
+        authenticator.allows = true
+        await thread.decide(permission, allow: true)
+        XCTAssertEqual(transport.jsonBody(of: transport.requests[1]), ["decision": "accept"])
+    }
+
+    // MARK: Models
+
+    func testAnEffortStaysOnlyWhenTheNewModelHasIt() {
+        let low = ModelCatalog.Effort(value: "low", label: "Léger"), high = ModelCatalog.Effort(value: "high", label: "Élevé")
+        let big = ModelCatalog.Model(model: "big", name: "Big", older: false, efforts: [low, high], defaultEffort: "low")
+        let small = ModelCatalog.Model(model: "small", name: "Small", older: false, efforts: [low], defaultEffort: "low")
+        let agent = ModelCatalog.Agent(instanceId: "codex", driver: "codex", name: "Codex", models: [big, small])
+        let catalog = ModelCatalog(agents: [agent], projects: [], defaultModel: nil)
+        let current = ModelChoice(instanceId: "codex", model: "big", effort: "high")
+
+        XCTAssertEqual(catalog.choice(small, of: agent, keepingEffortOf: current).effort, nil)
+        XCTAssertEqual(catalog.choice(big, of: agent, keepingEffortOf: current).effort, "high")
+        XCTAssertEqual(catalog.effort(of: ModelChoice(instanceId: "codex", model: "big", effort: nil)), low)
+    }
+}
+
+private enum ThreadRoutesFixture {
+    static func request(_ json: String) throws -> AgentRequest {
+        try CompanionClient.decoder.decode(AgentRequest.self, from: Data(json.utf8))
+    }
+}

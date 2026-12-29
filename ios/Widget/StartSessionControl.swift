@@ -7,7 +7,7 @@ struct StartSessionControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "co.joombo.t3voice.start") {
             ControlWidgetButton(action: StartSessionIntent()) {
-                Label("Parler à T3", systemImage: "waveform")
+                Label("Parler à T3", image: "t3.ball")
             }
         }
         .displayName("Parler à T3")

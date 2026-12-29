@@ -1,0 +1,181 @@
+import SwiftUI
+
+/// The bar at the bottom of every screen. Its text field writes to what is on screen: the
+/// assistant, the search, the agent of a thread, or a new thread. The orb docks at its right.
+struct BottomArea: View {
+    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
+    let layout: SpaceLayout
+    @FocusState.Binding var writing: Bool
+
+    private var inCall: Bool { session.state != .idle }
+    private var atOrb: Bool { space.dock < 0.5 }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Spacer(minLength: 0)
+            if space.choosesModel, let catalog = store.catalog {
+                ModelPanel(catalog: catalog, choice: space.model(in: catalog), onChoose: space.choose)
+                    // It takes the place it needs before the empty space above it.
+                    .layoutPriority(1)
+                    .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+            }
+            VStack(spacing: 8) {
+                if inCall, !atOrb, !writing {
+                    CallStrip()
+                        .transition(.offset(y: 24).combined(with: .opacity))
+                }
+                bar
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { space.barHeight = $0 }
+        }
+        .padding(.horizontal, SpaceLayout.edge)
+        .padding(.bottom, layout.barBottom)
+        .background(alignment: .bottom) {
+            // What scrolls under the bar is gone before it reaches it.
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.ground.opacity(0), .ground], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                Color.ground.frame(height: layout.barBottom + space.barHeight)
+            }
+                .opacity(space.dock)
+                .allowsHitTesting(false)
+        }
+        .animation(Space.spring, value: writing)
+        .animation(Space.spring, value: inCall)
+        .animation(Space.spring, value: space.choosesModel)
+        .animation(Space.spring, value: space.field)
+    }
+
+    private var bar: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            if space.field != .thread {
+                leading.transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+            WritingField(writing: $writing)
+            trailing
+        }
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if inCall, space.field == .assistant {
+            BarButton(
+                title: "Haut-parleur",
+                symbol: session.speaker ? "speaker.wave.3.fill" : "speaker.fill",
+                color: session.speaker ? .theirs : .ink,
+                action: session.toggleSpeaker
+            )
+            .disabled(!session.state.isLive)
+            .accessibilityValue(session.speaker ? "Activé" : "Désactivé")
+        } else {
+            NewThreadButton(writing: $writing)
+        }
+    }
+
+    /// The place of the orb in its dock. In the middle, the button that ends the call has it.
+    @ViewBuilder
+    private var trailing: some View {
+        if inCall {
+            BarButton(title: "Terminer l'appel", symbol: "phone.down.fill", color: .broken) {
+                Task { await session.end() }
+            }
+            .opacity(1 - space.dock * 2.5)
+            .allowsHitTesting(atOrb)
+            .accessibilityHidden(!atOrb)
+        } else if space.dock > 0 {
+            Color.clear.frame(width: max(0, (SpaceLayout.bar + 10) * space.dock - 10), height: 1)
+        }
+    }
+}
+
+struct BarButton: View {
+    let title: String
+    let symbol: String
+    var color = Color.ink
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, systemImage: symbol, action: action)
+            .labelStyle(.iconOnly)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(color)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
+            .contentShape(.circle)
+            .glassEffect(.regular.interactive(), in: .circle)
+    }
+}
+
+/// Starts to write a new thread, and closes it again.
+private struct NewThreadButton: View {
+    @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
+    @FocusState.Binding var writing: Bool
+
+    var body: some View {
+        let isOpen = space.newThread != nil
+        Button {
+            if isOpen {
+                writing = false
+                space.closeWriting()
+            } else if let project = store.catalog?.projects.first {
+                space.write(NewThread(project: project))
+                writing = true
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.title3.weight(.medium))
+                .foregroundStyle(Color.ink)
+                .rotationEffect(.degrees(isOpen ? 45 : 0))
+                .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
+                .contentShape(.circle)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(isOpen ? "Fermer" : "Nouveau thread")
+        .disabled(store.catalog == nil)
+    }
+}
+
+/// During a call, what is said while the user is in the threads, over the bar and without one of its
+/// own. A press goes back to the orb.
+private struct CallStrip: View {
+    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(Space.self) private var space
+
+    var body: some View {
+        HStack(spacing: 10) {
+            // Away from the orb, which is what a thumb looks for during a call.
+            Button("Terminer l'appel", systemImage: "phone.down.fill") { Task { await session.end() } }
+                .labelStyle(.iconOnly)
+                .font(.body)
+                .foregroundStyle(Color.broken)
+                .frame(width: SpaceLayout.bar, height: 44)
+                .contentShape(.rect)
+            Button(action: space.showOrb) {
+                Text(text)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 18)
+                    .frame(height: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityHint("Revient à l'orbe")
+        }
+    }
+
+    private var text: String {
+        session.captions.last?.text ?? session.state.label ?? ""
+    }
+
+    private var color: Color {
+        switch session.captions.last?.speaker {
+        case .user: .yours
+        case .assistant: .ink
+        case nil: .inkSoft
+        }
+    }
+}

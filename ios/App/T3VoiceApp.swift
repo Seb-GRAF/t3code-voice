@@ -9,9 +9,11 @@ enum Services {
     static let store = KeychainConnectionStore()
     static let transport = URLSessionTransport()
     static let client = CompanionClient(transport: transport, store: store)
+    static let authenticator = FaceIDAuthenticator()
+    static let pictures = PictureLoader(client: client)
     static let session = VoiceSessionController(
         client: client,
-        authenticator: FaceIDAuthenticator(),
+        authenticator: authenticator,
         makeCall: { WebRTCCall() },
         feedback: LiveActivityFeedback(),
         timeZone: TimeZone.current.identifier
@@ -21,27 +23,44 @@ enum Services {
 @main
 struct T3VoiceApp: App {
     @UIApplicationDelegateAdaptor private var notifications: PushNotifications
-    @StateObject private var model = AppModel(
-        store: Services.store,
-        transport: Services.transport,
-        modelName: UIDevice.current.model,
-        endSession: { await Services.session.end() }
-    )
+    @StateObject private var model: AppModel
+    @State private var threads: ThreadStore
     @ObservedObject private var session = Services.session
+
+    init() {
+        let model = AppModel(
+            store: Services.store,
+            transport: Services.transport,
+            modelName: UIDevice.current.model,
+            endSession: { await Services.session.end() }
+        )
+        _model = StateObject(wrappedValue: model)
+        threads = ThreadStore(
+            client: Services.client,
+            authenticator: Services.authenticator,
+            onUnauthorized: { await model.forget() }
+        )
+    }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.isPaired {
-                    ActivityView()
-                } else {
-                    PairingView()
-                }
+                if model.isPaired { RootView() } else { PairingView() }
             }
+            .transition(.opacity)
+            .animation(.smooth(duration: 0.6), value: model.isPaired)
             .environmentObject(model)
             .environmentObject(session)
+            .environment(threads)
+            .environment(\.pictures, Services.pictures)
             .task(id: model.isPaired) {
-                if model.isPaired { await PushNotifications.start() } else { PushNotifications.stop() }
+                if model.isPaired {
+                    await PushNotifications.start()
+                } else {
+                    PushNotifications.stop()
+                    Services.pictures.forget()
+                    threads.forget()
+                }
             }
         }
     }

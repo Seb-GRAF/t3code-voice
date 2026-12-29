@@ -7,9 +7,17 @@ struct HTTPResponse {
     let body: Data
 }
 
+/// An HTTP answer whose lines come one by one, for as long as the connection is open.
+struct HTTPStream {
+    let status: Int
+    let headers: [String: String]
+    let lines: AsyncThrowingStream<String, Error>
+}
+
 /// Sends one HTTP request. The real one is URLSession; tests use a fake.
 protocol HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse
+    func stream(_ request: URLRequest) async throws -> HTTPStream
 }
 
 enum PairingResult: Equatable {
@@ -37,7 +45,26 @@ enum CompanionError: Error, Equatable {
     /// companion is down or out of reach.
     case unreachable
     case limited(retryAfterSeconds: Int?)
+    /// The agent's question was already answered, here or in T3.
+    case noLongerWaits
     case unexpected(status: Int)
+}
+
+/// What the screen says when a request to the companion fails.
+func companionMessage(for error: Error) -> String {
+    switch error as? CompanionError {
+    case .t3Unavailable?: "Le companion se reconnecte à T3. Réessaie dans un instant."
+    case let .limited(seconds)?: "Trop de requêtes. Réessaie dans \(waitingTime(seconds))."
+    case .noLongerWaits?: "C'est déjà réglé."
+    case let .unexpected(status)?: "Le companion a répondu une erreur (\(status))."
+    default: "Le companion ne répond pas."
+    }
+}
+
+func waitingTime(_ seconds: Int?) -> String {
+    guard let seconds else { return "quelques minutes" }
+    let minutes = max(1, (seconds + 59) / 60)
+    return minutes == 1 ? "1 minute" : "\(minutes) minutes"
 }
 
 /// The companion's HTTP API, as the app calls it (`companion/README.md`, "Routes").
@@ -68,18 +95,6 @@ struct CompanionClient {
             return .limited(retryAfterSeconds: retryAfter(response))
         default:
             throw CompanionError.unexpected(status: response.status)
-        }
-    }
-
-    func activity() async throws -> Activity {
-        let response = try await sendWithToken(method: "GET", path: "activity", connection: storedConnection())
-        switch response.status {
-        case 200:
-            return try JSONDecoder().decode(Activity.self, from: response.body)
-        case 503 where errorCode(response) == "t3_unavailable":
-            throw CompanionError.t3Unavailable
-        default:
-            throw commonError(response)
         }
     }
 
@@ -134,6 +149,21 @@ struct CompanionClient {
         }
     }
 
+    /// What the user types to the assistant, which answers aloud. False when the session is over.
+    func say(_ text: String, in session: OpenedSession) async throws -> Bool {
+        let response = try await sendWithToken(
+            method: "POST",
+            path: "sessions/\(session.id)/text",
+            body: JSONEncoder().encode(["text": text]),
+            connection: newestConnection(of: session)
+        )
+        switch response.status {
+        case 204: return true
+        case 404: return false
+        default: throw commonError(response)
+        }
+    }
+
     /// Where Apple's push service reaches this iPhone, for the news outside a conversation.
     func savePushAddress(token: String, topic: String) async throws {
         let body = try JSONEncoder().encode(["token": token, "topic": topic])
@@ -159,42 +189,62 @@ struct CompanionClient {
         return stored
     }
 
-    private func storedConnection() throws -> CompanionConnection {
+    func storedConnection() throws -> CompanionConnection {
         guard let connection = try store.load() else { throw CompanionError.notPaired }
         return connection
     }
 
     /// Sends a request with the device token, and stores the new token the companion may give.
-    private func sendWithToken(
+    func sendWithToken(
         method: String,
         path: String,
+        query: [URLQueryItem] = [],
         body: Data? = nil,
         connection: CompanionConnection
     ) async throws -> HTTPResponse {
-        var request = URLRequest(url: connection.companionURL.appending(path: path))
+        var request = request(path, query: query, on: connection)
         request.httpMethod = method
-        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
         let response = try await transport.send(request)
-        // A token 30 days old is replaced on use: the old one works until the new one is used.
-        // A connection forgotten or replaced while the request was out is left as it is.
-        if let replacement = response.headers["t3voice-token"], !replacement.isEmpty,
-           try store.load() == connection {
-            var rotated = connection
-            rotated.token = replacement
-            rotated.replacedToken = connection.token
-            try store.save(rotated)
-        }
+        try storeNewToken(response.headers, of: connection)
         return response
     }
 
+    /// A token 30 days old is replaced on use: the old one works until the new one is used.
+    /// A connection forgotten or replaced while the request was out is left as it is.
+    func storeNewToken(_ headers: [String: String], of connection: CompanionConnection) throws {
+        guard let replacement = headers["t3voice-token"], !replacement.isEmpty,
+              try store.load() == connection
+        else { return }
+        var rotated = connection
+        rotated.token = replacement
+        rotated.replacedToken = connection.token
+        try store.save(rotated)
+    }
+
+    /// The path is already percent-encoded.
+    func request(_ path: String, query: [URLQueryItem] = [], on connection: CompanionConnection) -> URLRequest {
+        var url = URLComponents(url: connection.companionURL, resolvingAgainstBaseURL: false)!
+        url.percentEncodedPath = (url.percentEncodedPath.hasSuffix("/") ? url.percentEncodedPath : url.percentEncodedPath + "/") + path
+        if !query.isEmpty {
+            url.queryItems = query
+            // A "+" in a query means a space for the companion, and URLComponents leaves it as is.
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacing("+", with: "%2B")
+        }
+        var request = URLRequest(url: url.url!)
+        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
     /// The answers every route with a device token can give.
-    private func commonError(_ response: HTTPResponse) -> CompanionError {
+    func commonError(_ response: HTTPResponse) -> CompanionError {
         switch response.status {
         case 401: .unauthorized
+        case 409: .noLongerWaits
+        case 503 where errorCode(response) == "t3_unavailable": .t3Unavailable
         case 429: .limited(retryAfterSeconds: retryAfter(response))
         // Gateway answers: the tunnel is up but nothing answers behind it (530: the tunnel
         // itself is down). The companion's own 502 and 503 carry an error code, checked above.
@@ -247,35 +297,4 @@ struct OpenedSession: Equatable {
     let id: String
     let answer: String
     let connection: CompanionConnection
-}
-
-/// What T3 runs now and what finished in the last 24 hours (`GET /activity`).
-struct Activity: Decodable, Equatable {
-    let running: [ActivityItem]
-    let finished: [ActivityItem]
-}
-
-struct ActivityItem: Decodable, Equatable, Identifiable {
-    let threadId: String
-    let title: String
-    /// Nil when T3 did not send the project.
-    let project: String?
-    /// T3's state name: see `label(for:)`.
-    let state: String
-    /// ISO date of the thread's last change.
-    let updatedAt: String
-
-    var id: String { threadId }
-
-    /// T3's state names, in French. A state from a newer T3 is shown as is.
-    static func label(for state: String) -> String {
-        switch state {
-        case "running": "en cours"
-        case "waiting_for_input": "attend ta réponse"
-        case "waiting_for_approval": "demande une autorisation"
-        case "completed": "terminée"
-        case "failed": "échouée"
-        default: state
-        }
-    }
 }

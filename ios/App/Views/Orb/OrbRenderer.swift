@@ -1,0 +1,61 @@
+import MetalKit
+
+/// Draws the four layers of the orb: see Orb.metal.
+@MainActor
+enum OrbRenderer {
+    static let device = MTLCreateSystemDefaultDevice()!
+    private static let queue = device.makeCommandQueue()!
+    private static let library = device.makeDefaultLibrary()!
+    private static let light = pipeline("orbCorner", "orbLight")
+    private static let threads = pipeline("orbThread", "orbThreadSilk")
+    private static let ball = pipeline("orbCorner", "orbBall")
+
+    private static func pipeline(_ vertex: String, _ fragment: String) -> MTLRenderPipelineState {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: vertex)
+        descriptor.fragmentFunction = library.makeFunction(name: fragment)
+        let color = descriptor.colorAttachments[0]!
+        color.pixelFormat = .bgra8Unorm
+        color.isBlendingEnabled = true
+        color.sourceRGBBlendFactor = .one
+        color.sourceAlphaBlendFactor = .one
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        return try! device.makeRenderPipelineState(descriptor: descriptor)
+    }
+
+    static func draw(_ motion: OrbMotion, in drawable: CAMetalDrawable) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var uniforms = motion.uniforms
+        var skeins = motion.skeins
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
+
+        func drawSquare(_ state: MTLRenderPipelineState, reach: Float) {
+            var reach = reach
+            encoder.setRenderPipelineState(state)
+            encoder.setVertexBytes(&reach, length: MemoryLayout<Float>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        func drawThreads(side: Float) {
+            var side = side
+            encoder.setRenderPipelineState(threads)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
+            encoder.setFragmentBytes(&side, length: MemoryLayout<Float>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 144, instanceCount: 98)
+        }
+        drawSquare(light, reach: Float(OrbView.margin))
+        drawThreads(side: -1)
+        encoder.setFragmentBytes(&skeins, length: MemoryLayout<OrbSkein>.stride * skeins.count, index: 1)
+        drawSquare(ball, reach: 1.6)
+        drawThreads(side: 1)
+        encoder.endEncoding()
+        commands.present(drawable)
+        commands.commit()
+    }
+}

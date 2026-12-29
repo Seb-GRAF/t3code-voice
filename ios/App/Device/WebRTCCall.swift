@@ -27,6 +27,9 @@ final class WebRTCCall: VoiceCall {
     /// Only the call that activated the audio session deactivates it.
     private var audioActive = false
     private var routeChangeObserver: NSObjectProtocol?
+    private var heard = VoiceMeter()
+    private var spoken = VoiceMeter()
+    private var levelsReadAt = Date.distantPast
 
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
@@ -97,6 +100,29 @@ final class WebRTCCall: VoiceCall {
         microphone?.isEnabled = !muted
         // Keeps the AirPods' own mute state, and the system's mute sound, in step.
         try? AVAudioApplication.shared.setInputMuted(muted)
+    }
+
+    /// WebRTC gives apps no sound samples, only a running total of the sound energy on each
+    /// side, which it computes again every 50 ms at most.
+    func levels() -> VoiceLevels {
+        if let peer, Date().timeIntervalSince(levelsReadAt) >= 0.05 {
+            levelsReadAt = Date()
+            peer.statistics { [weak self] report in
+                let totals = report.statistics.values.map(SoundTotal.init)
+                Task { @MainActor in self?.read(totals) }
+            }
+        }
+        return VoiceLevels(user: spoken.level, assistant: heard.level)
+    }
+
+    private func read(_ totals: [SoundTotal]) {
+        for total in totals {
+            switch total.type {
+            case "media-source": spoken.read(energy: total.energy, seconds: total.seconds)
+            case "inbound-rtp": heard.read(energy: total.energy, seconds: total.seconds)
+            default: break
+            }
+        }
     }
 
     /// Reports the AirPods taken out, and the stem pressed when iOS passes it to the app.
@@ -220,14 +246,13 @@ final class WebRTCCall: VoiceCall {
 
 /// WebRTC and the audio session call back on their own threads: this passes the events that
 /// matter to the main actor, in the order they came, and only the first one that ends the
-/// call (the data channel closes right after `session.closed`). It reads only the type of
-/// each data channel message and whose turn it is, never what was said.
+/// call (the data channel closes right after `session.closed`). What was said goes to the
+/// captions on screen, and nowhere else.
 private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     private let events: AsyncStream<VoiceCallEvent>.Continuation
     private let lock = NSLock()
     private var ended = false
-    /// The assistant's last turn: its words come one by one, in events that name only the turn.
-    private var assistantTurn: String?
+    private var reader = CallMessageReader()
 
     init(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
         let (stream, events) = AsyncStream.makeStream(of: VoiceCallEvent.self)
@@ -270,26 +295,7 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-        guard let message = try? JSONSerialization.jsonObject(with: buffer.data) as? [String: Any],
-              let type = message["type"] as? String
-        else { return }
-        switch type {
-        case "session.started": report(.sessionStarted)
-        case "session.closed": report(.sessionClosed)
-        case "delegation.created": report(.assistantActs)
-        case "session.context.appended": report(.assistantLearns)
-        case "turn.created":
-            let turn = message["turn"] as? [String: Any]
-            if turn?["role"] as? String == "user" {
-                report(.userSpeaks)
-            } else {
-                assistantTurn = turn?["id"] as? String
-                report(.assistantSpeaks)
-            }
-        case "turn.delta":
-            if message["turn_id"] as? String == assistantTurn { report(.assistantSpeaks) }
-        default: break
-        }
+        reader.read(buffer.data).forEach(report)
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {}
@@ -301,6 +307,19 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+}
+
+/// The sound of one side of the call since it started, in WebRTC's statistics.
+private struct SoundTotal: Sendable {
+    let type: String
+    let energy: Double
+    let seconds: Double
+
+    init(_ statistics: RTCStatistics) {
+        type = statistics.type
+        energy = statistics.values["totalAudioEnergy"] as? Double ?? 0
+        seconds = statistics.values["totalSamplesDuration"] as? Double ?? 0
+    }
 }
 
 private extension RTCPeerConnection {

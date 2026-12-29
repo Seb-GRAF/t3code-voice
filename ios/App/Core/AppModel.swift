@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the screens show: paired or not, the pairing in progress, the activity list.
+/// Whether the app is paired, and the pairing in progress.
 @MainActor
 final class AppModel: ObservableObject {
     enum PairingStatus: Equatable {
@@ -9,15 +9,8 @@ final class AppModel: ObservableObject {
         case failed(String)
     }
 
-    enum ActivityStatus: Equatable {
-        case loading
-        case loaded(Activity)
-        case failed(String)
-    }
-
     @Published private(set) var isPaired: Bool
     @Published private(set) var pairingStatus: PairingStatus = .scanning
-    @Published private(set) var activityStatus: ActivityStatus = .loading
     /// The name `t3-voice devices list` shows for this iPhone. iOS gives apps only the model
     /// name ("iPhone"), so the user can type a better one before scanning.
     @Published var deviceName: String
@@ -31,8 +24,6 @@ final class AppModel: ObservableObject {
     private let modelName: String
     /// Ends the voice conversation, if one runs.
     private let endSession: @MainActor () async -> Void
-    /// Goes up on each "Oublier": a refresh drops its answer if it went up meanwhile.
-    private var forgottenCount = 0
 
     init(
         store: ConnectionStore,
@@ -65,38 +56,10 @@ final class AppModel: ObservableObject {
             case .refused:
                 pairingStatus = .failed("Code refusé : il a déjà servi ou a expiré. Relance « t3-voice pair ».")
             case let .limited(seconds):
-                pairingStatus = .failed("Trop d'essais. Réessaie dans \(minutes(seconds)).")
+                pairingStatus = .failed("Trop d'essais. Réessaie dans \(waitingTime(seconds)).")
             }
         } catch {
             pairingStatus = .failed("Le companion ne répond pas. Vérifie son adresse et ta connexion.")
-        }
-    }
-
-    func refreshActivity() async {
-        let forgottenCountAtStart = forgottenCount
-        let result: Result<Activity, Error>
-        do {
-            result = .success(try await client.activity())
-        } catch {
-            result = .failure(error)
-        }
-        // "Oublier" ran while the request was out, and another companion may be paired now.
-        guard forgottenCountAtStart == forgottenCount else { return }
-        switch result {
-        case let .success(activity):
-            activityStatus = .loaded(activity)
-        case let .failure(error):
-            switch error as? CompanionError {
-            case .unauthorized?, .notPaired?:
-                // Revoked, reset, or the stored token is gone: nothing can reach the companion.
-                await forget()
-            case .t3Unavailable?:
-                activityStatus = .failed("Le companion se reconnecte à T3. Réessaie dans un instant.")
-            case let .limited(seconds)?:
-                activityStatus = .failed("Trop de requêtes. Réessaie dans \(minutes(seconds)).")
-            default:
-                activityStatus = .failed("Le companion ne répond pas.")
-            }
         }
     }
 
@@ -104,22 +67,14 @@ final class AppModel: ObservableObject {
     /// device on the server, run `t3-voice devices revoke` there. A running voice conversation
     /// ends too.
     func forget() async {
-        forgottenCount += 1
         await endSession()
         try? store.delete()
         isPaired = false
         pairingStatus = .scanning
-        activityStatus = .loading
     }
 
     func retryScanning() {
         pairingStatus = .scanning
         scanAttempt += 1
-    }
-
-    private func minutes(_ seconds: Int?) -> String {
-        guard let seconds else { return "quelques minutes" }
-        let minutes = max(1, (seconds + 59) / 60)
-        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 }

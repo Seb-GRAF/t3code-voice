@@ -1,4 +1,4 @@
-// What the screens show, through the app model with a fake network and a fake Keychain.
+// Pairing and forgetting the companion, through the app model with a fake network and a fake Keychain.
 
 import XCTest
 @testable import T3Voice
@@ -80,31 +80,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotEqual(model.scanAttempt, before)
     }
 
-    // MARK: Activity
-
-    func testARevokedDeviceGoesBackToPairing() async {
-        let transport = FakeTransport()
-        transport.responses = [response(401)]
-        let store = InMemoryConnectionStore(paired)
-        let model = AppModel(store: store, transport: transport, modelName: "iPhone")
-
-        await model.refreshActivity()
-
-        XCTAssertFalse(model.isPaired)
-        XCTAssertNil(store.connection)
-    }
-
-    func testALostConnectionGoesBackToPairing() async {
-        // For example, the Keychain lost the item: nothing can reach the companion any more.
-        let store = InMemoryConnectionStore(paired)
-        let model = AppModel(store: store, transport: FakeTransport(), modelName: "iPhone")
-        store.connection = nil
-
-        await model.refreshActivity()
-
-        XCTAssertFalse(model.isPaired)
-    }
-
     func testForgettingEndsTheVoiceSession() async {
         // Without it, the microphone and the Live Activity would stay on after "Oublier".
         let store = InMemoryConnectionStore(paired)
@@ -116,57 +91,5 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ended)
         XCTAssertNil(store.connection)
         XCTAssertFalse(model.isPaired)
-    }
-
-    func testForgettingDuringARefreshKeepsTheAppUnpaired() async {
-        let transport = FakeTransport()
-        let store = InMemoryConnectionStore(paired)
-        let model = AppModel(store: store, transport: transport, modelName: "iPhone")
-        transport.responses = [response(200, json: #"{"running":[],"finished":[]}"#)]
-        transport.whileWaiting = { await model.forget() }
-
-        await model.refreshActivity()
-
-        XCTAssertFalse(model.isPaired)
-        XCTAssertEqual(model.activityStatus, .loading)
-    }
-
-    func testALateAnswerOfAForgottenCompanionLeavesTheNewOneAlone() async {
-        // The answer to companion A arrives after the user forgot A and paired B.
-        let transport = FakeTransport()
-        let store = InMemoryConnectionStore(paired)
-        let model = AppModel(store: store, transport: transport, modelName: "iPhone")
-        let qrCodeB = "t3voice://pair?url=https%3A%2F%2Fvoice-b.example.com&code=code-b"
-        transport.responses = [response(200, json: #"{"token":"token-b","device":{"id":"d2","name":"iPhone"}}"#), response(401)]
-        transport.whileWaiting = { [unowned transport] in
-            transport.whileWaiting = nil
-            await model.forget()
-            await model.scanned(qrCodeB)
-        }
-
-        await model.refreshActivity()
-
-        XCTAssertTrue(model.isPaired)
-        XCTAssertEqual(store.connection?.token, "token-b")
-        XCTAssertEqual(model.activityStatus, .loading)
-    }
-
-    func testWhileT3ReconnectsTheActivitySaysSo() async {
-        let transport = FakeTransport()
-        transport.responses = [response(503, json: #"{"error":"t3_unavailable"}"#)]
-        let model = AppModel(store: InMemoryConnectionStore(paired), transport: transport, modelName: "iPhone")
-
-        await model.refreshActivity()
-
-        XCTAssertTrue(model.isPaired)
-        XCTAssertEqual(model.activityStatus, .failed("Le companion se reconnecte à T3. Réessaie dans un instant."))
-    }
-
-    // MARK: State labels
-
-    func testStatesAreShownInFrenchAndAnUnknownOneAsIs() {
-        XCTAssertEqual(ActivityItem.label(for: "waiting_for_approval"), "demande une autorisation")
-        XCTAssertEqual(ActivityItem.label(for: "completed"), "terminée")
-        XCTAssertEqual(ActivityItem.label(for: "paused_by_a_newer_t3"), "paused_by_a_newer_t3")
     }
 }

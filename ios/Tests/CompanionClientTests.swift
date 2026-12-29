@@ -52,35 +52,38 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(result, .limited(retryAfterSeconds: 420))
     }
 
-    // MARK: Activity
+    // MARK: Threads
 
-    func testActivitySendsTheDeviceTokenAndReadsBothLists() async throws {
+    func testTheThreadsAreAskedWithTheDeviceTokenAndRead() async throws {
         let transport = FakeTransport()
         transport.responses = [response(200, json: """
-        {"running":[{"threadId":"t1","title":"Fix the Reviews tests","project":"Joombo","state":"running","updatedAt":"2026-10-26T10:00:00.000Z"}],
-         "finished":[{"threadId":"t2","title":"Add dark mode","project":null,"state":"failed","updatedAt":"2026-10-26T09:00:00.000Z"}]}
+        {"threads":[{"id":"t1","title":"Fix the Reviews tests","project":{"id":"p1","title":"Joombo"},"state":"waiting_for_input",
+          "updatedAt":"2026-10-26T10:00:00.250Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},
+          "branch":null,"decisions":["On garde l'ancien menu ?"],"error":null,"newerField":1}],
+         "older":"cursor-1"}
         """)]
         let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
 
-        let activity = try await client.activity()
+        let page = try await client.threads()
 
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(request.httpMethod, "GET")
-        XCTAssertEqual(request.url, URL(string: "https://voice.example.com/activity"))
+        XCTAssertEqual(request.url, URL(string: "https://voice.example.com/threads"))
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-1")
-        XCTAssertEqual(activity.running.map(\.title), ["Fix the Reviews tests"])
-        XCTAssertEqual(activity.running.first?.project, "Joombo")
-        XCTAssertEqual(activity.finished.first?.state, "failed")
-        XCTAssertNil(activity.finished.first?.project)
+        let thread = try XCTUnwrap(page.threads.first)
+        XCTAssertEqual(thread.project?.title, "Joombo")
+        XCTAssertEqual(thread.state, .waitingForInput)
+        XCTAssertEqual(thread.updatedAt.timeIntervalSince1970, 1_793_008_800.25, accuracy: 0.001)
+        XCTAssertEqual(page.older, "cursor-1")
     }
 
     func testANewTokenFromTheCompanionReplacesTheStoredOne() async throws {
         // The companion replaces a token on use once it is 30 days old.
         let transport = FakeTransport()
-        transport.responses = [response(200, json: #"{"running":[],"finished":[]}"#, headers: ["t3voice-token": "device-token-2"])]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#, headers: ["t3voice-token": "device-token-2"])]
         let store = InMemoryConnectionStore(paired)
 
-        _ = try await CompanionClient(transport: transport, store: store).activity()
+        _ = try await CompanionClient(transport: transport, store: store).threads()
 
         XCTAssertEqual(store.connection?.token, "device-token-2")
         XCTAssertEqual(store.connection?.replacedToken, "device-token-1")
@@ -90,10 +93,10 @@ final class CompanionClientTests: XCTestCase {
     func testANewTokenIsNotStoredIfTheConnectionWasForgottenMeanwhile() async throws {
         let transport = FakeTransport()
         let store = InMemoryConnectionStore(paired)
-        transport.responses = [response(200, json: #"{"running":[],"finished":[]}"#, headers: ["t3voice-token": "device-token-2"])]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#, headers: ["t3voice-token": "device-token-2"])]
         transport.whileWaiting = { store.connection = nil }
 
-        _ = try await CompanionClient(transport: transport, store: store).activity()
+        _ = try await CompanionClient(transport: transport, store: store).threads()
 
         XCTAssertNil(store.connection)
     }
@@ -103,16 +106,16 @@ final class CompanionClientTests: XCTestCase {
         transport.responses = [response(401)]
 
         await assertThrows(CompanionError.unauthorized) {
-            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).activity()
+            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).threads()
         }
     }
 
-    func testWhileTheCompanionReconnectsToT3TheActivityIsUnavailable() async {
+    func testWhileTheCompanionReconnectsToT3TheThreadsAreUnavailable() async {
         let transport = FakeTransport()
         transport.responses = [response(503, json: #"{"error":"t3_unavailable"}"#)]
 
         await assertThrows(CompanionError.t3Unavailable) {
-            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).activity()
+            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).threads()
         }
     }
 
@@ -120,9 +123,70 @@ final class CompanionClientTests: XCTestCase {
         let transport = FakeTransport()
 
         await assertThrows(CompanionError.notPaired) {
-            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore()).activity()
+            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore()).threads()
         }
         XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testASearchWithSpecialCharactersReachesTheCompanionAsTyped() async throws {
+        let transport = FakeTransport()
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+
+        _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
+            .threads(search: "c++ & été", before: "a+b")
+
+        XCTAssertEqual(
+            transport.requests.first?.url?.absoluteString,
+            "https://voice.example.com/threads?q=c%2B%2B%20%26%20%C3%A9t%C3%A9&before=a%2Bb"
+        )
+    }
+
+    func testAMessageAlwaysSaysItsModelEvenWhenItKeepsTheThreadsOwn() async throws {
+        let transport = FakeTransport()
+        transport.responses = [response(202, json: #"{"messageId":"m9"}"#), response(202, json: #"{"messageId":"m10"}"#)]
+        let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
+        let opus = ModelChoice(instanceId: "claudeAgent", model: "claude-opus-5-6", effort: nil)
+
+        let id = try await client.send("Continue", to: "t1", mode: .steer, model: nil)
+        _ = try await client.send("Continue", to: "t1", mode: .queue, model: opus)
+
+        XCTAssertEqual(id, "m9")
+        XCTAssertEqual(transport.requests[0].url, URL(string: "https://voice.example.com/threads/t1/messages"))
+        let bodies = try transport.requests.map { try JSONSerialization.jsonObject(with: $0.httpBody!) as? NSDictionary }
+        XCTAssertEqual(bodies[0], ["text": "Continue", "mode": "steer", "model": NSNull()])
+        XCTAssertEqual(bodies[1], [
+            "text": "Continue",
+            "mode": "queue",
+            "model": ["instanceId": "claudeAgent", "model": "claude-opus-5-6", "effort": NSNull()],
+        ])
+    }
+
+    func testAnIdOfT3IsOnePartOfTheAddressEvenWithReservedCharacters() async throws {
+        let transport = FakeTransport()
+        transport.responses = [response(204)]
+
+        try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
+            .stop("thread:delegated-task:command%3Amcp%3A1")
+
+        XCTAssertEqual(
+            transport.requests.first?.url?.absoluteString,
+            "https://voice.example.com/threads/thread%3Adelegated-task%3Acommand%253Amcp%253A1/stop"
+        )
+    }
+
+    func testAPictureOfTheMacIsAskedToTheCompanionAndOneOfTheWebGetsNoToken() throws {
+        let client = CompanionClient(transport: FakeTransport(), store: InMemoryConnectionStore(paired))
+
+        let file = try client.request(for: PictureSource("/tmp/Écran 1+2.png", in: "t1"))
+        let web = try client.request(for: PictureSource("https://example.com/a.png", in: "t1"))
+
+        XCTAssertEqual(
+            file.url?.absoluteString,
+            "https://voice.example.com/threads/t1/image?path=/tmp/%C3%89cran%201%2B2.png"
+        )
+        XCTAssertEqual(file.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-1")
+        XCTAssertEqual(web.url, URL(string: "https://example.com/a.png"))
+        XCTAssertNil(web.value(forHTTPHeaderField: "Authorization"))
     }
 
     // MARK: Voice sessions
@@ -161,7 +225,7 @@ final class CompanionClientTests: XCTestCase {
     }
 
     func testClosingASessionAfterAnotherRequestGotANewTokenUsesTheNewToken() async throws {
-        // GET /activity received the new token while the session was open with the old one.
+        // GET /threads received the new token while the session was open with the old one.
         let transport = FakeTransport()
         transport.responses = [response(204)]
         var rotated = paired
@@ -218,7 +282,7 @@ final class CompanionClientTests: XCTestCase {
         transport.responses = [response(530, json: "error code: 1033")]
 
         await assertThrows(CompanionError.unreachable) {
-            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).activity()
+            _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)).threads()
         }
     }
 
