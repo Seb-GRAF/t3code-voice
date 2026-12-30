@@ -2,7 +2,7 @@ import AppIntents
 
 /// The Speaker button of the Live Activity. Like the End button, it runs in the app, which
 /// holds the call.
-struct SpeakerSessionIntent: LiveActivityIntent, AudioPlaybackIntent {
+struct SpeakerSessionIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Haut-parleur"
 
     init() {}
