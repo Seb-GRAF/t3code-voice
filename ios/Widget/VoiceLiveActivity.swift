@@ -107,9 +107,10 @@ private struct Card: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             } else {
+                let need = if case .asks = state.need { VoiceActivityAttributes.Need.hidden(untilUnlocked: true) } else { state.need }
                 HStack(spacing: 14) {
                     Orb(state: state).frame(width: 60, height: 60)
-                    Status(context: context, need: state.waits ? .hidden(untilUnlocked: true) : state.need)
+                    Status(context: context, need: need)
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
                         if state.live {
@@ -209,7 +210,11 @@ private struct Question: View {
                 .minimumScaleFactor(0.8)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 8) { answers }.frame(height: isSmall ? 34 : 40).buttonStyle(.plain)
+            HStack(spacing: 8) { answers }
+                .frame(height: isSmall ? 34 : 40)
+                // The round corners of the Dynamic Island cut what is lower.
+                .padding(.horizontal, isSmall ? 12 : 0)
+                .buttonStyle(.plain)
         }
     }
 
