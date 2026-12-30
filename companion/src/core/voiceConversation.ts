@@ -264,7 +264,7 @@ export const VOICE_TOOLS: VoiceTool[] = [
       'themselves said ("relis-moi son dernier message", "qu\'est-ce que je lui avais ' +
       'demandé ?"). Each message has who wrote it (user, agent or t3), its time and a short ' +
       "excerpt where code is named, not given. cut: the excerpt left the rest of the message " +
-      "out. older: pass it as before to read the messages just older, or null when none are left.",
+      "out. photos: how many pictures came with it. older: pass it as before to read the messages just older, or null when none are left.",
     parameters: {
       type: "object",
       properties: {

@@ -45,6 +45,7 @@ async function setup({ threads = [RUNNING] as Thread[] } = {}) {
       text: "Ajoute un test pour les notes vides",
       runId: "run-2",
       createdAt: "2026-10-26T10:10:00.000Z",
+      images: [{ id: "a1", name: "note.jpg" }],
     },
     {
       role: "assistant",
@@ -135,12 +136,14 @@ describe("get_recent_messages", () => {
           time: "2026-10-26T10:10:00.000Z",
           excerpt: "Ajoute un test pour les notes vides",
           cut: false,
+          photos: 1,
         },
         {
           from: "agent",
           time: "2026-10-26T10:11:00.000Z",
           excerpt: "J'écris le test.",
           cut: false,
+          photos: 0,
         },
       ],
       older: "m2",
@@ -207,6 +210,7 @@ describe("get_recent_messages", () => {
       time: "2026-10-26T10:11:00.000Z",
       excerpt: "Fait. J'ai modifié review.rb et review_spec.rb. (bloc de code) Voir la PR.",
       cut: false,
+      photos: 0,
     });
     const long = result.messages[1];
     assert.equal(long?.cut, true);

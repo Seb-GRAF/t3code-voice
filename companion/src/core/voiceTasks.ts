@@ -455,7 +455,8 @@ export class VoiceTasks {
       status: readingStatusOf(latest.threads.get(thread.id) ?? thread),
       messages: page.messages.map((message) => {
         const { excerpt, cut } = spokenExcerpt(message.text);
-        return { from: SPEAKERS[message.role], time: message.createdAt, excerpt, cut };
+        const photos = message.images.length;
+        return { from: SPEAKERS[message.role], time: message.createdAt, excerpt, cut, photos };
       }),
       older: page.olderCursor,
     };

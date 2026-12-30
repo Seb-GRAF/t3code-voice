@@ -221,8 +221,8 @@ During a session the companion answers the voice model's tools from T3's state:
 - `get_recent_messages` gives a task's last messages (3 by default, at most 10), oldest
   first, as short spoken excerpts: a code block is named "(bloc de code)", a path keeps its
   file name, a link keeps its words, and an excerpt stops at about 400 characters (`cut:
-  true`). `older` is a cursor: passed back as `before`, it reads the messages just older.
-  Tool calls and diffs are not messages;
+  true`). `photos` counts the pictures that came with a message. `older` is a cursor: passed
+  back as `before`, it reads the messages just older. Tool calls and diffs are not messages;
 - both reading tools take a followed task's spoken name, else the title of any thread,
   archived ones too when no active thread fits. A bare project name ("Joombo") finds its
   project's only archived thread, never a list of them. They
