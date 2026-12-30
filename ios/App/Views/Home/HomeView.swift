@@ -33,7 +33,7 @@ struct HomeView: View {
             .opacity(showsSettings ? 0 : 1)
         }
         .padding(.bottom, layout.barBottom + space.barHeight + 18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .top)
         .overlay(alignment: .top) { header }
         .animation(Space.spring, value: session.state == .idle)
         .animation(Space.spring, value: store.focusedThread?.id)
