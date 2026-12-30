@@ -86,7 +86,7 @@ private struct ThreadsView: View {
                     sections(ThreadSections(store.threads, now: Date()))
                 }
             }
-            .animation(Space.spring, value: store.threads.map(\.id))
+            .animation(Space.spring, value: store.threads.map { [$0.id] + $0.agents.map(\.id) })
         }
         .contentMargins(.bottom, 24, for: .scrollContent)
         .goesUnder(top: layout.top + 4, bottom: layout.barBottom + space.barHeight) { handle }
@@ -151,9 +151,25 @@ private struct ThreadsView: View {
     }
 
     private func row(_ thread: ThreadItem) -> some View {
-        Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
-            .buttonStyle(.row)
-            .contextMenu { ThreadActions(id: thread.id, state: thread.state) }
+        VStack(spacing: 0) {
+            Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
+                .buttonStyle(.row)
+                .contextMenu { ThreadActions(id: thread.id, state: thread.state) }
+                .background(alignment: .topLeading) {
+                    if !thread.agents.isEmpty {
+                        // From its knot down to its subagents.
+                        Color.strand
+                            .frame(width: 1.9)
+                            .padding(.leading, 39)
+                            .padding(.top, 30 + Knot.silk(of: thread.id, size: 32, toward: CGVector(dx: 0, dy: 1)))
+                    }
+                }
+            if !thread.agents.isEmpty {
+                SubagentTree(thread: thread, isInList: true)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 10)
+            }
+        }
     }
 }
 

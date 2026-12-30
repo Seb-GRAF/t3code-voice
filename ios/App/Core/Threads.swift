@@ -60,6 +60,71 @@ struct ThreadItem: Decodable, Hashable, Identifiable {
     var decisions: [String]
     /// Why the last run failed.
     var error: String?
+    /// The subagents at work for this thread, at any depth, the first started first.
+    var agents: [Subagent]
+    /// A subagent that takes no message: only the one it works for can write to it.
+    var readOnly: Bool
+
+    /// It stopped until the user answers, or one of its subagents did.
+    var needsUser: Bool { state.waitsForUser || agents.contains(where: \.state.waitsForUser) }
+
+    /// It works, or one of its subagents still does.
+    var isAtWork: Bool { state == .running || !agents.isEmpty }
+
+    /// The subagents, each one under the one that started it. Those that lead to the user come first.
+    var agentRows: [SubagentRow] { agentRows(under: id, lines: []) }
+
+    private func agentRows(under parentId: String, lines: [Bool]) -> [SubagentRow] {
+        var children = agents.filter { $0.parentId == parentId }
+        children = children.filter(needsUser) + children.filter { !needsUser($0) }
+        return children.flatMap { agent in
+            let lines = lines + [agent != children.last]
+            let below = agentRows(under: agent.id, lines: lines)
+            return [SubagentRow(agent: agent, lines: lines, hasChildren: !below.isEmpty)] + below
+        }
+    }
+
+    private func needsUser(_ agent: Subagent) -> Bool {
+        agent.state.waitsForUser || agents.contains { $0.parentId == agent.id && needsUser($0) }
+    }
+
+    /// What is known of a subagent before its own thread is read.
+    func item(of agent: Subagent) -> ThreadItem {
+        ThreadItem(
+            id: agent.id,
+            title: agent.title,
+            project: project,
+            state: agent.state,
+            updatedAt: updatedAt,
+            model: agent.model,
+            branch: nil,
+            decisions: [],
+            error: nil,
+            agents: [],
+            readOnly: false
+        )
+    }
+}
+
+/// An agent at work for a thread, that the thread or another subagent started.
+struct Subagent: Decodable, Hashable, Identifiable {
+    let id: String
+    /// Another subagent of the same thread, or the thread itself.
+    let parentId: String
+    var title: String
+    var state: ThreadState
+    var model: ModelChoice
+    var startedAt: Date?
+}
+
+/// A subagent in the tree of its thread.
+struct SubagentRow: Equatable, Identifiable {
+    let agent: Subagent
+    /// One for each level down to its own: whether another one follows at that level.
+    let lines: [Bool]
+    let hasChildren: Bool
+
+    var id: String { agent.id }
 }
 
 struct ThreadPage: Decodable {
@@ -87,10 +152,10 @@ struct ThreadSections: Equatable {
 
     init(_ threads: [ThreadItem], now: Date, calendar: Calendar = .current) {
         let newest = threads.sorted { $0.updatedAt > $1.updatedAt }
-        waiting = newest.filter(\.state.waitsForUser)
-        running = newest.filter { $0.state == .running }
+        waiting = newest.filter(\.needsUser)
+        running = newest.filter { !$0.needsUser && $0.isAtWork }
         var days: [(title: String, threads: [ThreadItem])] = []
-        for thread in newest where !thread.state.waitsForUser && thread.state != .running {
+        for thread in newest where !thread.needsUser && !thread.isAtWork {
             let title = Self.day(of: thread.updatedAt, now: now, calendar: calendar)
             if days.last?.title == title {
                 days[days.count - 1].threads.append(thread)

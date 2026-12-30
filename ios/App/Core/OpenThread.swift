@@ -17,6 +17,10 @@ final class OpenThread: Identifiable {
     }
 
     let id: String
+    /// The thread a subagent works for, or the subagent that started it.
+    let parent: OpenThread?
+    /// When a subagent started.
+    let startedAt: Date?
     private(set) var item: ThreadItem?
     /// Oldest first.
     private(set) var messages: [ThreadMessage] = []
@@ -40,9 +44,19 @@ final class OpenThread: Identifiable {
     private let authenticator: Authenticator
     private unowned let store: ThreadStore
 
-    init(id: String, item: ThreadItem?, client: CompanionClient, authenticator: Authenticator, store: ThreadStore) {
+    init(
+        id: String,
+        item: ThreadItem?,
+        parent: OpenThread? = nil,
+        startedAt: Date? = nil,
+        client: CompanionClient,
+        authenticator: Authenticator,
+        store: ThreadStore
+    ) {
         self.id = id
         self.item = item
+        self.parent = parent
+        self.startedAt = startedAt
         self.client = client
         self.authenticator = authenticator
         self.store = store

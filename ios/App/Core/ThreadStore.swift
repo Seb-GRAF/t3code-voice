@@ -175,12 +175,34 @@ final class ThreadStore {
         return thread
     }
 
-    /// The first thread in sight that has no page yet, or whose page is old. The one the user reads
-    /// follows its own events.
-    func nextToPrepare(besides open: String?, now: Date = Date(), isReady: (String) -> Bool) -> ThreadItem? {
-        threads.first {
-            onScreen.contains($0.id) && $0.id != open && (!isReady($0.id) || needsReading($0, now: now))
+    func open(_ agent: Subagent, of item: ThreadItem) -> OpenThread {
+        if let thread = opened[agent.id] { return thread }
+        let thread = OpenThread(
+            id: agent.id,
+            item: item.item(of: agent),
+            parent: item.agents.first { $0.id == agent.parentId }.map { open($0, of: item) } ?? open(item.id),
+            startedAt: agent.startedAt,
+            client: client,
+            authenticator: authenticator,
+            store: self
+        )
+        opened[agent.id] = thread
+        return thread
+    }
+
+    /// The first thread or subagent in sight that has no page yet, or whose page is old. The one the
+    /// user reads follows its own events.
+    func nextToPrepare(besides shown: String?, now: Date = Date(), isReady: (String) -> Bool) -> ThreadItem? {
+        func isNext(_ item: ThreadItem) -> Bool {
+            onScreen.contains(item.id) && item.id != shown && (!isReady(item.id) || needsReading(item, now: now))
         }
+        for thread in threads {
+            if isNext(thread) { return thread }
+            guard let agent = thread.agents.first(where: { isNext(thread.item(of: $0)) }) else { continue }
+            _ = open(agent, of: thread)
+            return thread.item(of: agent)
+        }
+        return nil
     }
 
     /// Reads a thread as it is now, before the user opens it.

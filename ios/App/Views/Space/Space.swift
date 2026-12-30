@@ -78,10 +78,12 @@ final class Space {
     func open(_ thread: OpenThread) {
         // From the orb, the thread itself rises, not the list first.
         if rise < 0.5 {
+            pages?.show(thread, over: nil, at: 1)
             page.put(at: 1)
             coversOrb = true
+        } else {
+            pages?.show(thread, over: showsThread ? self.thread : nil, at: 0)
         }
-        pages?.show(thread)
         sheet.move(to: 1, spring: Self.slide)
         page.move(to: 1, spring: Self.slide)
         afterSlideLeaves {
@@ -114,9 +116,32 @@ final class Space {
         }
     }
 
+    /// From a subagent, back to the one it works for.
     func closeThread() {
+        guard let thread else { return }
+        goBack(to: thread.parent)
+    }
+
+    /// Nil is the list.
+    func goBack(to under: OpenThread?) {
+        uncover(under)
         page.move(to: 0, spring: Self.slide)
-        afterSlideLeaves { withAnimation(Self.spring) { self.showsThread = false } }
+        afterSlideLeaves { withAnimation(Self.spring) { self.arrive(at: 0) } }
+    }
+
+    /// Puts what the open thread goes back to under it, where nobody sees it.
+    private func uncover(_ under: OpenThread?) {
+        guard let thread, let pages, pages.front !== thread || pages.under !== under else { return }
+        if let under { pages.build(under) }
+        pages.show(thread, over: under, at: 1)
+    }
+
+    private func arrive(at place: CGFloat) {
+        if let thread = place == 1 ? pages?.front : pages?.under {
+            (self.thread, showsThread) = (thread, true)
+        } else {
+            showsThread = false
+        }
     }
 
     /// To build what a slide brings in takes longer than a frame: the slide does not wait for it.
@@ -167,6 +192,7 @@ final class Space {
 
     /// Where the finger takes it, also on its way.
     func take(_ move: Move) -> CGFloat {
+        if move == .back, !page.isMoving { uncover(thread?.parent) }
         let place = switch move {
         case .rise: sheet.shown
         case .back: page.shown
@@ -201,7 +227,7 @@ final class Space {
             afterSlideLeaves { withAnimation(.interpolatingSpring(spring, initialVelocity: start)) { self.rise = target } }
         case .back:
             page.move(to: target, spring: spring, velocity: start * distance)
-            afterSlideLeaves { withAnimation(Self.spring) { self.showsThread = target == 1 } }
+            afterSlideLeaves { withAnimation(Self.spring) { self.arrive(at: target) } }
         case .models:
             withAnimation(.interpolatingSpring(spring, initialVelocity: start)) { modelRise = target }
         }

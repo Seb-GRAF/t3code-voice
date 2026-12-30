@@ -42,7 +42,11 @@ struct BottomArea: View {
     private var bar: some View {
         HStack(alignment: .bottom, spacing: SpaceLayout.gap) {
             if space.field != .thread { leading }
-            WritingField(writing: $writing)
+            if space.field == .thread, let thread = space.thread, thread.item?.readOnly == true, let parent = thread.parent {
+                ReadOnlyBar(parent: parent, writing: $writing)
+            } else {
+                WritingField(writing: $writing)
+            }
             trailing
         }
     }
@@ -78,6 +82,47 @@ struct BottomArea: View {
         } else if space.dock > 0 {
             Color.clear.frame(width: max(0, (SpaceLayout.bar + SpaceLayout.gap) * space.dock - SpaceLayout.gap), height: 1)
         }
+    }
+}
+
+/// Instead of the text field, for a subagent that takes no message: the way to the one that does.
+private struct ReadOnlyBar: View {
+    @Environment(Space.self) private var space
+    let parent: OpenThread
+    @FocusState.Binding var writing: Bool
+
+    var body: some View {
+        let reader = sequence(first: parent, next: \.parent).first { $0.item?.readOnly != true } ?? parent
+        Button {
+            space.goBack(to: reader)
+            writing = true
+        } label: {
+            HStack(spacing: 10) {
+                Knot(id: reader.id, state: reader.item?.state ?? .idle).frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Pas de message ici, écris à")
+                        .font(.caption)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .foregroundStyle(Color.inkSoft)
+                    Text(reader.item?.title ?? "")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.yours)
+                        .lineLimit(2)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "square.and.pencil")
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .foregroundStyle(Color.yours)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 8)
+            .frame(minHeight: SpaceLayout.bar)
+            .contentShape(.rect)
+        }
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
+        .accessibilityLabel("Écrire à \(reader.item?.title ?? "")")
+        .accessibilityHint("Ce sous-agent ne prend pas de message")
     }
 }
 

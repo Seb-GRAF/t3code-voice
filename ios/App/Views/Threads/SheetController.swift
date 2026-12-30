@@ -42,10 +42,12 @@ final class SheetController: UIViewController {
 
     private let space: Space
     private let list: UIHostingController<AnyView>
-    private let page: (OpenThread, _ bar: CGFloat) -> AnyView
+    private let content: (OpenThread, _ bar: CGFloat) -> AnyView
     /// The most recent is the last, and in front.
     private var pages: [Page] = []
     private weak var shown: Page?
+    /// The page that `shown` slides over. Without one, that is the list.
+    private weak var covered: Page?
     /// The height of the bar at the bottom over a page that opens.
     var bar = SpaceLayout.bar
     /// Has the shadow, and the corners cut what is inside.
@@ -56,7 +58,7 @@ final class SheetController: UIViewController {
     init(space: Space, list: AnyView, page: @escaping (OpenThread, _ bar: CGFloat) -> AnyView) {
         self.space = space
         self.list = UIHostingController(rootView: list)
-        self.page = page
+        content = page
         super.init(nibName: nil, bundle: nil)
         space.pages = self
     }
@@ -99,23 +101,30 @@ final class SheetController: UIViewController {
         space.sheet.parts = [.init(view: sheet, path: "transform.translation.y", start: view.bounds.height + 60, end: 0)]
     }
 
+    var front: OpenThread? { shown?.thread }
+    var under: OpenThread? { covered?.thread }
+
     func isReady(_ id: String) -> Bool {
         pages.contains { $0.thread.id == id && $0.bar == bar }
     }
 
-    /// Puts the page of a thread in front, for the slide to bring it in. It is empty until it is built.
-    func show(_ thread: OpenThread) {
-        let page = pages.first { $0.thread === thread } ?? add(thread)
-        guard page !== shown else { return }
-        shown?.paper.transform = CGAffineTransform(translationX: view.bounds.width, y: 0)
-        shown = page
+    /// Puts the page of a thread in front, over another page or over the list, for the slide to move it
+    /// from `place`. It is empty until it is built.
+    func show(_ thread: OpenThread, over under: OpenThread?, at place: CGFloat) {
+        let page = page(of: thread), under = under.map { self.page(of: $0) }, width = view.bounds.width
+        guard page !== shown || under !== covered else { return }
+        for old in [shown, covered] where old !== page && old !== under {
+            old?.paper.transform = CGAffineTransform(translationX: width, y: 0)
+        }
+        (shown, covered) = (page, under)
         pages.removeAll { $0 === page }
         pages.append(page)
-        corners.bringSubviewToFront(page.paper)
-        let width = view.bounds.width
+        for part in [under?.paper, shade, page.paper] { if let part { corners.bringSubviewToFront(part) } }
+        space.page.parts = []
+        space.page.put(at: place)
         space.page.parts = [
             .init(view: page.paper, path: "transform.translation.x", start: width, end: 0),
-            .init(view: list.view, path: "transform.translation.x", start: 0, end: -width * 0.28),
+            .init(view: under?.paper ?? list.view, path: "transform.translation.x", start: 0, end: -width * 0.28),
             .init(view: shade, path: "opacity", start: 0, end: 0.25),
         ]
     }
@@ -123,13 +132,13 @@ final class SheetController: UIViewController {
     /// Builds the page of a thread, when it can out of sight before the user opens it.
     func build(_ thread: OpenThread) {
         guard !isReady(thread.id) else { return }
-        let page = pages.first { $0.thread === thread } ?? add(thread)
+        let page = page(of: thread)
         page.bar = bar
         if let host = page.host {
-            host.rootView = self.page(thread, bar)
+            host.rootView = content(thread, bar)
             return
         }
-        let host = UIHostingController(rootView: self.page(thread, bar))
+        let host = UIHostingController(rootView: content(thread, bar))
         page.host = host
         add(host, to: page.paper)
         host.view.frame = page.paper.bounds
@@ -138,14 +147,15 @@ final class SheetController: UIViewController {
     /// Forgets the least recent page that is not in sight, when there are more than a screen needs.
     func makeRoom(onScreen: Set<String>) {
         guard pages.count >= Self.limit,
-              let old = pages.first(where: { $0 !== shown && !onScreen.contains($0.thread.id) }) else { return }
+              let old = pages.first(where: { $0 !== shown && $0 !== covered && !onScreen.contains($0.thread.id) }) else { return }
         old.host?.willMove(toParent: nil)
         old.paper.removeFromSuperview()
         old.host?.removeFromParent()
         pages.removeAll { $0 === old }
     }
 
-    private func add(_ thread: OpenThread) -> Page {
+    private func page(of thread: OpenThread) -> Page {
+        if let page = pages.first(where: { $0.thread === thread }) { return page }
         let page = Page(thread: thread)
         fill(page.paper)
         page.paper.transform = CGAffineTransform(translationX: view.bounds.width, y: 0)
