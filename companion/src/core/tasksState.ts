@@ -25,7 +25,7 @@ const STATES: Record<ActivityItem["state"], string> = {
 };
 
 const ASK_QUESTIONS =
-  "Les questions numérotées sont à poser à l'utilisateur, une par une, avec leur contexte. Quand il répond à l'une, pose toi-même la suivante tout de suite, sans déléguer. Délègue une seule fois, après sa dernière réponse ou s'il veut s'arrêter : fais envoyer à la tâche chaque question avec sa réponse. Quand tu fais le point, finis par la première.";
+  "Les questions numérotées sont à poser à l'utilisateur, une par une, avec leur contexte. Quand il répond à l'une, pose toi-même la suivante de la même tâche, sans déléguer. Quand il en passe une, pose la suivante, même d'une autre tâche. Délègue une seule fois, après sa dernière réponse ou s'il veut s'arrêter : fais envoyer à la tâche chaque question avec sa réponse. Quand tu fais le point, finis par la première.";
 
 /**
  * `shell` is null while T3 is away: the state told before must not be used any more. `requests`
@@ -52,7 +52,7 @@ export function tasksState(
   const asks = running.some((item) => asked(item).length > 0);
   return [
     "État actuel des tâches T3. Il remplace tout état reçu avant.",
-    "Quand l'utilisateur demande ce qui tourne, ce qui est terminé ou ce qui l'attend, réponds toi-même tout de suite à partir de cet état, sans déléguer et sans dire que tu regardes. Délègue pour agir, ou pour le détail d'une tâche.",
+    "Quand l'utilisateur demande ce qui tourne, ce qui est terminé ou ce qui l'attend, réponds toi-même à partir de cet état, lentement et en articulant, sans déléguer. Délègue pour agir, pour raccrocher quand il te dit au revoir, et pour tout ce que cet état ne dit pas, comme un détail ou un chiffre. En déléguant, dis au plus « Un instant. » : la réponse vient après.",
     "Quand il demande de faire le point, dis en 25 mots au plus, sans rien développer : le nom de ce qui a échoué, la dernière tâche terminée et son bilan, puis en chiffres les autres terminées et celles qui tournent, et enfin ce qui l'attend.",
     ...(asks ? [ASK_QUESTIONS] : []),
     tasks.length === 0
