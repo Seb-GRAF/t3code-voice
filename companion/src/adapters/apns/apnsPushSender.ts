@@ -46,7 +46,7 @@ export class ApnsPushSender implements PushSender {
     this.options = options;
   }
 
-  async send({ spokenName, project, state }: PushNotification): Promise<void> {
+  async send({ threadId, spokenName, project, state }: PushNotification): Promise<void> {
     const devices = await this.options.loadDevices();
     const addresses = devices.flatMap(({ revokedAt, push }) =>
       revokedAt === null && push !== undefined ? [push] : [],
@@ -55,6 +55,7 @@ export class ApnsPushSender implements PushSender {
     const title = project === null ? spokenName : `${spokenName} · ${project}`;
     const payload = JSON.stringify({
       aps: { alert: { title, body: STATES[state] }, sound: "default" },
+      threadId,
     });
     await Promise.all(addresses.map((address) => this.post(address, payload)));
   }

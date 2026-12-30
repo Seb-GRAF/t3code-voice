@@ -19,6 +19,8 @@ export interface ApiServerOptions {
   accountVoices: AccountVoices;
   isRevoked(deviceId: string): Promise<boolean>;
   savePushAddress(deviceId: string, address: PushAddress): Promise<void>;
+  /** Sends no notification before `until`. A date that is over ends the pause. */
+  pauseAlerts(deviceId: string, until: Date): Promise<void>;
 }
 
 export interface RunningApiServer {

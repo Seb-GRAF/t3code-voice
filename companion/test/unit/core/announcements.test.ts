@@ -1051,30 +1051,28 @@ describe("with the completed tasks off", () => {
       "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
     ]);
   });
-
-  test("the news kept back is pushed when the session ends", async () => {
-    const { session, push, wait } = await openQuiet();
-
-    session.emit({ type: "closed", reason: "closed" });
-    await wait(0);
-
-    assert.deepEqual(session.spoken, []);
-    assert.deepEqual(push.sent, [
-      { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "completed" },
-    ]);
-  });
 });
 
 describe("when no voice session can speak", () => {
   test("with no session open, the announcement is pushed at once and recorded", async () => {
     const { update, wait, push, registry } = setup();
 
+    update("t1", { status: "failed" });
+    await wait(0);
+
+    assert.deepEqual(push.sent, [
+      { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "failed" },
+    ]);
+    assert.equal(registry.followedTasks()[0]?.lastEventKey, "failed:run-1");
+  });
+
+  test("a completed task is recorded without an alert", async () => {
+    const { update, wait, push, registry } = setup();
+
     update("t1", { status: "completed" });
     await wait(5_000);
 
-    assert.deepEqual(push.sent, [
-      { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "completed" },
-    ]);
+    assert.deepEqual(push.sent, []);
     assert.equal(registry.followedTasks()[0]?.lastEventKey, "completed:run-1");
   });
 
@@ -1104,6 +1102,42 @@ describe("when no voice session can speak", () => {
     assert.deepEqual(push.sent, [
       { threadId: "t1", spokenName: "tests Reviews", project: "Joombo", state: "failed" },
     ]);
+  });
+
+  test("during a pause nothing is pushed; after it, only what is still true", async () => {
+    const { update, wait, push, queue, clock } = setup();
+    queue.pauseAlerts(clock.now() + 60 * 60_000);
+    update("t1", { status: "failed" });
+    update("t2", { status: "failed" });
+    await wait(30 * 60_000);
+    update("t2", { status: "running", latestRunId: "run-2" });
+    await wait(29 * 60_000);
+    assert.deepEqual(push.sent, []);
+
+    await wait(60_000);
+
+    assert.deepEqual(
+      push.sent.map(({ threadId }) => threadId),
+      ["t1"],
+    );
+  });
+
+  test("a pause ended early pushes at once, and a call during a pause leaves nothing to push", async () => {
+    const { update, wait, push, queue, clock, open } = setup();
+    queue.pauseAlerts(clock.now() + 60 * 60_000);
+    update("t1", { status: "failed" });
+    await wait(0);
+    queue.pauseAlerts(clock.now());
+    await wait(0);
+    assert.equal(push.sent.length, 1);
+
+    queue.pauseAlerts(clock.now() + 60 * 60_000);
+    update("t2", { status: "failed" });
+    await wait(0);
+    (await open()).emit({ type: "closed", reason: "closed" });
+    await wait(60 * 60_000);
+
+    assert.equal(push.sent.length, 1);
   });
 
   test("a push that fails is logged, without the task's name", async () => {
