@@ -46,8 +46,8 @@ struct BottomArea: View {
                 if let card = space.decisions?.cards.first, card.settled == nil, !writing {
                     LaterButton(isForTheMac: card.isForTheMac)
                 }
-            } else if space.field != .thread {
-                leading
+            } else if space.field != .thread, !(controlsCall && writing) {
+                NewThreadButton(writing: $writing)
             }
             if space.field == .decision, space.recipient?.takesAnswer != true {
                 Spacer(minLength: 0)
@@ -56,26 +56,24 @@ struct BottomArea: View {
             } else {
                 WritingField(writing: $writing)
             }
+            // The text needs its place.
+            if controlsCall, !writing {
+                BarButton(
+                    title: "Haut-parleur",
+                    symbol: session.speaker ? "speaker.wave.3.fill" : "speaker.fill",
+                    color: session.speaker ? .theirs : .ink,
+                    action: session.toggleSpeaker
+                )
+                .disabled(!session.state.isLive)
+                .accessibilityValue(session.speaker ? "Activé" : "Désactivé")
+            }
             trailing
         }
         .frame(minHeight: SpaceLayout.bar)
     }
 
-    @ViewBuilder
-    private var leading: some View {
-        if inCall, space.field == .assistant {
-            BarButton(
-                title: "Haut-parleur",
-                symbol: session.speaker ? "speaker.wave.3.fill" : "speaker.fill",
-                color: session.speaker ? .theirs : .ink,
-                action: session.toggleSpeaker
-            )
-            .disabled(!session.state.isLive)
-            .accessibilityValue(session.speaker ? "Activé" : "Désactivé")
-        } else {
-            NewThreadButton(writing: $writing)
-        }
-    }
+    /// On the home during a call, what the call needs is at the right of the text.
+    private var controlsCall: Bool { inCall && space.field == .assistant }
 
     /// The place of the orb in its dock. In the middle, the button that ends the call has it.
     @ViewBuilder
