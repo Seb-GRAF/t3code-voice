@@ -4,7 +4,8 @@
 import type { Activity, ActivityItem, ActivityState } from "../ports/apiServer.ts";
 import type { Thread } from "../ports/t3Backend.ts";
 import type { TaskRegistry } from "../ports/taskRegistry.ts";
-import { awarenessOf } from "./awareness.ts";
+import { causeOf } from "./announcementText.ts";
+import { awarenessOf, eventKeyOf } from "./awareness.ts";
 import type { ShellState } from "./shellState.ts";
 
 /** Threads per list, the latest first. */
@@ -42,6 +43,19 @@ export function activityStateOf(registry: Decisions, thread: Thread): ActivitySt
     openDecisions(registry, thread).length > 0
     ? "waiting_for_input"
     : awareness;
+}
+
+/** What the task's last run gave, in a few words, or null when no summary tells it. */
+export function resultOf(
+  shell: ShellState,
+  registry: Pick<TaskRegistry, "summaryOf">,
+  item: ActivityItem,
+): string | null {
+  const thread = shell.threads.get(item.threadId);
+  if (thread === undefined) return null;
+  if (item.state === "failed") return causeOf(thread.lastError);
+  const eventKey = eventKeyOf(thread);
+  return eventKey === null ? null : (registry.summaryOf(thread.id, eventKey)?.result ?? null);
 }
 
 /** Every top-level thread T3's awareness rule reports, the latest first, with no limit. */

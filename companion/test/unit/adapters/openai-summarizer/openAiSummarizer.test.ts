@@ -13,6 +13,7 @@ class FakeResponsesTransport implements ResponsesTransport {
   readonly bodies: WireJson[] = [];
   answer: { status: number; body: WireJson } = answerWith({
     short: "Les tests passent.",
+    result: "tests verts",
     decisions: ["On merge ?"],
     settled: [],
   });
@@ -64,12 +65,17 @@ describe("OpenAiSummarizer", () => {
     assert.match(body.input, /Corrige les tests des Reviews/);
     assert.match(body.input, /J'ai corrigé `reviews_test.rb`./);
     assert.equal(body.text.format.type, "json_schema");
-    assert.deepEqual(body.text.format.schema.required, ["short", "decisions", "settled"]);
+    assert.deepEqual(body.text.format.schema.required, ["short", "result", "decisions", "settled"]);
   });
 
   test("the open questions the run did not settle are kept word for word, before its own", async () => {
     const { transport, summarizer } = setup();
-    transport.answer = answerWith({ short: "Fait.", decisions: ["On déploie ?"], settled: [1] });
+    transport.answer = answerWith({
+      short: "Fait.",
+      result: "fait",
+      decisions: ["On déploie ?"],
+      settled: [1],
+    });
 
     const summary = await summarizer.summarize({
       ...REQUEST,
@@ -93,6 +99,7 @@ describe("OpenAiSummarizer", () => {
 
     assert.deepEqual(await summarizer.summarize(REQUEST), {
       short: "Les tests passent.",
+      result: "tests verts",
       decisions: ["On merge ?"],
     });
   });
@@ -114,8 +121,8 @@ describe("OpenAiSummarizer", () => {
     const { transport, summarizer } = setup();
     for (const answer of [
       answerWith({ long: "Seulement long." }),
-      answerWith({ short: " ", decisions: [], settled: [] }),
-      answerWith({ short: "Les tests passent." }),
+      answerWith({ short: " ", result: "fait", decisions: [], settled: [] }),
+      answerWith({ short: "Les tests passent.", result: "tests verts" }),
       { status: 200, body: { output: [] } },
       {
         status: 200,

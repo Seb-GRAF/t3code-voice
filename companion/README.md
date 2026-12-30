@@ -147,7 +147,8 @@ in its instructions has almost no effect. Failures, questions and permission req
 plain.
 
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
-time it changes, so it answers "qu'est-ce qui tourne ?" without a tool call.
+time it changes, so it answers "qu'est-ce qui tourne ?" or "fais-moi le point" without a tool
+call. The summary of each run holds a result of a few words for that.
 
 On Codex, what agents wrote reaches the voice model and the Codex thread between `<citation>`
 tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
@@ -157,7 +158,8 @@ During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;
 - `get_activity` with `scope` `running`, `today` (the device's calendar day) or `finished`
-  (the last 24 hours): the 10 latest tasks and the `total`;
+  (the last 24 hours): the 10 latest tasks, with what each run gave in a few words or why it
+  failed, and the `total`;
 - `start_task` starts a T3 thread at once and follows it under a short French spoken name
   (2 to 4 words, unique among followed tasks, never changed). When a name is taken, the
   project's name, then a number, is added to it. It uses the agent and model

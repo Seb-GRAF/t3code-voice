@@ -235,7 +235,7 @@ describe("the state of the tasks", () => {
     run.registry.saveSummary(
       "t1",
       "completed:run-1",
-      { short: "Tout passe.", decisions: ["On merge ?", "On déploie ?"] },
+      { short: "Tout passe.", result: "tests verts", decisions: ["On merge ?", "On déploie ?"] },
       done.lastUserMessageAt,
     );
     const asked = "«Tests» sur Joombo. 2 questions pour toi. La première : On merge ?";
@@ -304,6 +304,26 @@ describe("the state of the tasks", () => {
       engine.last.taskUpdates.at(-1) ?? "",
       /«Tag» sur Joombo : attend une autorisation .* 1\) Autoriser ceci, de type command : git tag v2 \?/,
     );
+  });
+
+  test("the voice model has what each finished task gave, or why it failed", async () => {
+    const failed = { message: "", failureClass: "usage_limit", resumesAt: null, autoResume: false };
+    const { engine, sessions, registry } = setup({
+      shell: shellWith(joombo, [
+        thread("t1", { title: "Login", status: "completed", latestRunId: "run-1" }),
+        thread("t2", { title: "Tag", status: "failed", lastError: failed }),
+        thread("t3", { title: "Base", status: "completed", latestRunId: "run-2" }),
+      ]),
+    });
+    const login = { short: "Le login marche.", result: "login corrigé, pas testé", decisions: [] };
+    registry.saveSummary("t1", "completed:run-1", login, null);
+    registry.saveSummary("t3", "completed:run-1", { ...login, result: "ancien run" }, null);
+    await openOne(sessions);
+
+    const { tasks } = engine.last.request;
+    assert.match(tasks, /«Login» sur Joombo : terminée\. Bilan : login corrigé, pas testé$/m);
+    assert.match(tasks, /«Tag» sur Joombo : a échoué\. Bilan : limite d'utilisation atteinte/);
+    assert.match(tasks, /«Base» sur Joombo : terminée(\n|<)/);
   });
 
   test("the voice model has it at the start, and again only when it changed", async () => {
@@ -397,12 +417,14 @@ describe("tools", () => {
           title: "Fix the Reviews tests",
           project: "Joombo",
           status: "running",
+          result: null,
           updatedAt: "2026-10-26T10:00:00.000Z",
         },
         {
           title: "Add dark mode",
           project: "Joombo",
           status: "waiting_for_approval",
+          result: null,
           updatedAt: "2026-10-26T09:00:00.000Z",
         },
       ],

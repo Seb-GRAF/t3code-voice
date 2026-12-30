@@ -513,6 +513,7 @@ export class FakeSummarizer implements Summarizer {
     }
     return {
       short: `Résumé de : ${request.output}`,
+      result: "fait",
       decisions: [...request.openDecisions, ...this.decisions],
     };
   }

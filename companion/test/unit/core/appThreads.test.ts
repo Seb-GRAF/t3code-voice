@@ -148,7 +148,7 @@ describe("the list of threads", () => {
     registry.saveSummary(
       "t1",
       "completed:r1",
-      { short: "Fini.", decisions: ["On publie ?"] },
+      { short: "Fini.", result: "fini", decisions: ["On publie ?"] },
       "2026-10-26T09:00:00.000Z",
     );
 

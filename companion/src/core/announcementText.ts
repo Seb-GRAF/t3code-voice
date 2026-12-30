@@ -89,11 +89,16 @@ export function spokenQuestion({ text, options }: RequestQuestion): string {
   return choices === "" ? text : `${text} Au choix : ${choices}.`;
 }
 
-function failureOf(error: ThreadError | null, timeZone: string, now: Date): string {
+/** Why a run failed, in a few words. */
+export function causeOf(error: ThreadError | null): string {
   const failureClass = error?.failureClass ?? "";
-  const cause = Object.hasOwn(FAILURE_CAUSES, failureClass)
-    ? FAILURE_CAUSES[failureClass]
+  return Object.hasOwn(FAILURE_CAUSES, failureClass)
+    ? (FAILURE_CAUSES[failureClass] as string)
     : "erreur inconnue";
+}
+
+function failureOf(error: ThreadError | null, timeZone: string, now: Date): string {
+  const cause = causeOf(error);
   if (error === null || error.resumesAt === null) return `${cause}.`;
   const when = spokenTime(new Date(error.resumesAt), timeZone, now);
   return error.autoResume

@@ -37,9 +37,10 @@ const SPOKEN_RULES = [
 const RUN_INSTRUCTIONS = [
   "You summarize what a coding agent did, for a developer who listens on earphones and cannot see a screen.",
   ...SPOKEN_RULES,
-  '"short": 1 or 2 sentences: the result of the last messages, then what is not done, not tested or must come first, then the next step the agent names. Link them as in speech, never as a form. Tell only those that the messages hold: never add that nothing else is left, said or asked.',
+  '"short": 1 or 2 sentences: the result of the last messages, then what is not done, not tested or must come first, then the next step the agent names. Link them as in speech, never as a form. Tell only those that the messages hold. When they hold only a result, stop after it: never say that there is nothing else.',
   "Keep each warning, even at the end of a long message. Leave out how it was done and every name taken from the code, such as a class, a table or a package: say what it is.",
   "The developer just heard the name of the task and that it is over: go on from there, never say either again. When something failed or is not done, say it first.",
+  '"result": what the run gave, in 8 words at most, said right after the task\'s name in a list of tasks, with what is missing or must come first: "login corrigé, pas testé", "export prêt, migration à lancer avant". Never a question.',
   '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 2 short sentences at most.',
   'Leave "decisions" empty when the agent asks nothing. An offer to help with anything else, advice, a next step, or a remark on what is missing is not a question. Never make one up, never repeat one in "short", and leave out the open questions of earlier runs.',
   '"settled": the numbers of the open questions that the last messages settle or make pointless. A question they do not mention is still open.',
@@ -57,10 +58,11 @@ const RUN_SCHEMA = {
   type: "object",
   properties: {
     short: { type: "string" },
+    result: { type: "string" },
     decisions: { type: "array", items: { type: "string" } },
     settled: { type: "array", items: { type: "integer" } },
   },
-  required: ["short", "decisions", "settled"],
+  required: ["short", "result", "decisions", "settled"],
   additionalProperties: false,
 };
 
@@ -102,11 +104,17 @@ export class OpenAiSummarizer implements Summarizer {
       RUN_SCHEMA,
     );
     const short = textIn(answer, "short");
-    if (short === null || !Array.isArray(answer.decisions) || !Array.isArray(answer.settled)) {
+    const result = textIn(answer, "result");
+    if (
+      short === null ||
+      result === null ||
+      !Array.isArray(answer.decisions) ||
+      !Array.isArray(answer.settled)
+    ) {
       throw new Error(UNEXPECTED_ANSWER);
     }
     const left = open.filter((_, index) => !answer.settled.includes(index + 1));
-    return { short, decisions: [...left, ...answer.decisions] };
+    return { short, result, decisions: [...left, ...answer.decisions] };
   }
 
   async summarizeConversation(request: ConversationSummaryRequest): Promise<string> {

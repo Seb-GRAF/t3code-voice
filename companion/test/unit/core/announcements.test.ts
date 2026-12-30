@@ -285,7 +285,7 @@ describe("a run that leaves decisions to the user", () => {
     ]);
     assert.match(
       session.taskUpdates.at(-1) ?? "",
-      /«Thread t1» sur Joombo : attend une réponse de l'utilisateur\. Ses questions, dans l'ordre : 1\) Le footer .* 2\) La branche est prête\. On merge \?/,
+      /«Thread t1» sur Joombo : attend une réponse de l'utilisateur\. Bilan : fait\. Ses questions, dans l'ordre : 1\) Le footer .* 2\) La branche est prête\. On merge \?/,
     );
   });
 
@@ -463,6 +463,7 @@ describe("a followed task that fails or needs the user", () => {
 
     assert.deepEqual(registry.summaryOf("t1", "completed:run-1"), {
       short: "Résumé de : J'ai corrigé les tests.",
+      result: "fait",
       decisions: [],
     });
   });

@@ -27,7 +27,8 @@ export const VOICE_TOOLS: VoiceTool[] = [
       "List the user's T3 Code tasks with their status, as T3 reports it. " +
       "scope: running = tasks an agent works on now or that wait for the user; " +
       "today = tasks finished (completed or failed) since midnight; " +
-      "finished = tasks finished in the last 24 hours.",
+      "finished = tasks finished in the last 24 hours. " +
+      "result = what the task gave, enough to say when the user asks where everything stands.",
     parameters: {
       type: "object",
       properties: { scope: { type: "string", enum: ["running", "today", "finished"] } },
