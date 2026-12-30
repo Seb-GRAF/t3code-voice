@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { AppThreads } from "../../../src/core/appThreads.ts";
+import { DecisionAnswers } from "../../../src/core/decisionAnswers.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
-import type { OpenThreadEvent, ThreadListEvent } from "../../../src/ports/apiServer.ts";
+import type { NewMessage, OpenThreadEvent, ThreadListEvent } from "../../../src/ports/apiServer.ts";
 import type { Project, Thread, ThreadMessage } from "../../../src/ports/t3Backend.ts";
 import { followedTask, project, provider, providerModel, thread } from "../builders.ts";
 import { FakeClock, FakeT3Backend, InMemoryTaskRegistry, settle } from "../fakePorts.ts";
@@ -41,11 +42,13 @@ function setup(threads: Thread[], projects: Project[] = [project("p1", "Joombo")
   const read: Array<[path: string, folder: string]> = [];
   let ids = 0;
   const newId = () => `id-${++ids}`;
+  const decisionAnswers = new DecisionAnswers(registry);
   const app = new AppThreads({
     backend,
     registry,
     shell: () => shell,
     launcher: new ThreadLauncher({ backend, clock: new FakeClock(), newId }),
+    decisionAnswers,
     imageFiles: {
       read: async (path, folder) => {
         read.push([path, folder]);
@@ -63,7 +66,7 @@ function setup(threads: Thread[], projects: Project[] = [project("p1", "Joombo")
     });
     app.threadChanged(id);
   };
-  return { app, shell, backend, registry, read, update };
+  return { app, shell, backend, registry, decisionAnswers, read, update };
 }
 
 function watchList(app: AppThreads) {
@@ -301,7 +304,7 @@ describe("an open thread", () => {
     update("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } });
     update("t1", { updatedAt: "2026-10-26T10:00:01.000Z" });
     await settle();
-    await app.answer("t1", "r1", { q1: ["blue"] });
+    await app.answer("t1", "r1", { q1: ["blue"] }, {});
     update("t1", { pendingRequest: null });
     await settle();
 
@@ -310,9 +313,36 @@ describe("an open thread", () => {
       [{ request: { id: "r1", type: "questions", questions: [question] } }, { request: null }],
     );
     assert.deepEqual(backend.commands, [
-      { type: "respond", threadId: "t1", requestId: "r1", response: { answers: { q1: "blue" } } },
+      {
+        type: "respond",
+        threadId: "t1",
+        requestId: "r1",
+        response: { answers: { q1: "blue" }, attachments: {} },
+      },
     ]);
     await assert.rejects(app.decide("t1", "r1", "accept"), { code: "no_longer_waits" });
+  });
+
+  test("a photo alone answers a question, and every question needs an answer", async () => {
+    const { app, backend } = setup([
+      thread("t1", { pendingRequest: { id: "r1", kind: "user_input", userOnly: false } }),
+    ]);
+    const question = { options: [], multiSelect: false, allowsFreeAnswer: true };
+    const questions = [
+      { ...question, id: "q1", text: "Quel écran ?" },
+      { ...question, id: "q2", text: "Quel navigateur ?" },
+    ];
+    backend.requests.set("r1", { type: "questions", questions });
+    const bytes = new Uint8Array([1]);
+    const photo = await app.attach("a.jpg", { contentType: "image/jpeg", bytes });
+
+    await assert.rejects(app.answer("t1", "r1", {}, { q1: [photo] }), { code: "invalid_answers" });
+    await app.answer("t1", "r1", { q2: ["Safari"] }, { q1: [photo] });
+
+    const response = { answers: { q2: "Safari" }, attachments: { q1: [photo] } };
+    assert.deepEqual(backend.commands, [
+      { type: "respond", threadId: "t1", requestId: "r1", response },
+    ]);
   });
 
   test("a secret can only be answered in T3", async () => {
@@ -372,7 +402,14 @@ describe("the model the user picks", () => {
       }),
     ]);
     const send = (model: Parameters<AppThreads["send"]>[1]["model"]) =>
-      app.send("t1", { text: "Continue", mode: "queue", model });
+      app.send("t1", {
+        commandId: null,
+        text: "Continue",
+        attachments: [],
+        mode: "queue",
+        model,
+        decisions: [],
+      });
 
     await send({ ...opus, effort: "xhigh" });
     await send({ instanceId: "claudeAgent", model: "claude-haiku-5-5", effort: null });
@@ -419,7 +456,14 @@ describe("the model the user picks", () => {
   test("one T3 does not offer sends nothing", async () => {
     const { app, backend } = setup([thread("t1")]);
     const send = (model: { instanceId: string; model: string; effort: string | null }) =>
-      app.send("t1", { text: "Continue", mode: "queue", model });
+      app.send("t1", {
+        commandId: null,
+        text: "Continue",
+        attachments: [],
+        mode: "queue",
+        model,
+        decisions: [],
+      });
 
     await assert.rejects(send({ instanceId: "codex", model: "gpt-6", effort: null }), {
       code: "unknown_model",
@@ -436,7 +480,13 @@ describe("the model the user picks", () => {
     };
     const { app, backend } = setup([], [project("p1", "Joombo", { defaultModel })]);
 
-    await app.start("p1", "Corrige les tests", null);
+    await app.start({
+      commandId: null,
+      projectId: "p1",
+      text: "Corrige les tests",
+      attachments: [],
+      model: null,
+    });
 
     const [launch] = backend.commands;
     assert.ok(launch?.type === "launch");
@@ -446,5 +496,91 @@ describe("the model the user picks", () => {
     });
     assert.deepEqual(launch.effort, { id: "effort", value: "xhigh" });
     assert.deepEqual(launch.workspace, { type: "project_folder" });
+  });
+});
+
+describe("a command id chosen by the app", () => {
+  test("goes to T3 as it is, and names the message: a retry gives the same answer", async () => {
+    const { app, backend } = setup([thread("t1")]);
+    const message: NewMessage = {
+      commandId: "c1",
+      text: "Continue",
+      attachments: [],
+      mode: "queue",
+      model: null,
+      decisions: [],
+    };
+
+    assert.deepEqual(await app.send("t1", message), { messageId: "c1" });
+    assert.deepEqual(await app.send("t1", message), { messageId: "c1" });
+
+    const model = { instanceId: "claudeAgent", model: "claude-opus-5-6", effort: null };
+    await app.start({
+      commandId: "c2",
+      projectId: "p1",
+      text: "Corrige les tests",
+      attachments: [],
+      model,
+    });
+    assert.deepEqual(
+      backend.commands.map((command) => command.type !== "respond" && command.commandId),
+      ["c1", "c1", "c2"],
+    );
+  });
+});
+
+describe("the answer to a thread's decisions", () => {
+  const waiting = thread("t1", { status: "completed", latestRunId: "r1" });
+  const answer = (commandId: string, decisions = ["On publie ?"]): NewMessage => ({
+    commandId,
+    text: "Oui",
+    attachments: [],
+    mode: "queue",
+    model: null,
+    decisions,
+  });
+
+  function withDecision() {
+    const all = setup([waiting]);
+    const summary = { short: "Fini.", result: "fini", decisions: ["On publie ?", "Quand ?"] };
+    all.registry.saveSummary("t1", "completed:r1", summary, waiting.lastUserMessageAt);
+    return all;
+  }
+
+  test("goes once, from the app or by voice, also before T3 shows it", async () => {
+    const { app, backend, decisionAnswers, update } = withDecision();
+    const late = { code: "no_longer_waits" };
+
+    await app.send("t1", answer("c1"));
+
+    assert.equal(decisionAnswers.take("voice", waiting), false);
+    await assert.rejects(app.send("t1", answer("c2")), late);
+    update("t1", { lastUserMessageAt: "2026-10-26T11:00:00.000Z" });
+    await assert.rejects(app.send("t1", answer("c2")), late);
+    // The app did not hear the first answer, and tries again.
+    assert.deepEqual(await app.send("t1", answer("c1")), { messageId: "c1" });
+    await app.send("t1", answer("c3", []));
+    assert.deepEqual(
+      backend.commands.map((command) => command.type === "send" && command.commandId),
+      ["c1", "c1", "c3"],
+    );
+  });
+
+  test("one to a decision the agent did not leave sends nothing", async () => {
+    const { app, backend } = withDecision();
+
+    await assert.rejects(app.send("t1", answer("c1", ["On publie ?", "On merge ?"])), {
+      code: "no_longer_waits",
+    });
+    assert.deepEqual(backend.commands, []);
+  });
+
+  test("one T3 refused leaves the decisions open", async () => {
+    const { app, backend, decisionAnswers } = withDecision();
+    backend.failNextCommand = "send";
+
+    await assert.rejects(app.send("t1", answer("c1")));
+
+    assert.equal(decisionAnswers.take("voice", waiting), true);
   });
 });

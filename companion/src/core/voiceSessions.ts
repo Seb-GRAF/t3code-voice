@@ -26,7 +26,7 @@ import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
 import { briefing, tasksState } from "./tasksState.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
-import type { ToolOutcome, Undo, VoiceTasks } from "./voiceTasks.ts";
+import { ResultWithPhoto, type ToolOutcome, type Undo, type VoiceTasks } from "./voiceTasks.ts";
 
 /** A voice engine that draws from a plan's quota instead of the API key (#56). */
 export interface PlanVoice {
@@ -618,7 +618,11 @@ export class VoiceSessionManager implements VoiceSessions {
       this.options.log(`t3-voice: tool ${name} failed (${errorKind(error)}).`);
       result = { error: "internal_error" };
     }
-    session.engineSession.resolveToolCall(callId, result);
+    if (result instanceof ResultWithPhoto) {
+      session.engineSession.resolveToolCall(callId, result.result, result.photo);
+    } else {
+      session.engineSession.resolveToolCall(callId, result);
+    }
   }
 
   private async runTool(session: ActiveSession, name: string, args: unknown): Promise<unknown> {

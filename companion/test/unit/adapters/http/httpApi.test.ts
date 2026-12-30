@@ -8,6 +8,7 @@ import { revokeDevice } from "../../../../src/adapters/cli/devices.ts";
 import { OpaqueTokenAuth } from "../../../../src/adapters/device-auth/opaqueTokenAuth.ts";
 import { type HttpApiOptions, startHttpApi } from "../../../../src/adapters/http/httpApi.ts";
 import { AppThreads } from "../../../../src/core/appThreads.ts";
+import { DecisionAnswers } from "../../../../src/core/decisionAnswers.ts";
 import { DevicePairing, openPairingWindow } from "../../../../src/core/pairing.ts";
 import { ShellState } from "../../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../../src/core/threadLauncher.ts";
@@ -51,6 +52,8 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/threads/t1/settle"],
   ["POST", "/threads/t1/requests/r1"],
   ["GET", "/threads/t1/image"],
+  ["POST", "/attachments"],
+  ["DELETE", "/attachments/a1"],
 ];
 
 let stopServer: (() => Promise<void>) | null = null;
@@ -75,6 +78,7 @@ function appThreads(threads: Thread[] | null = []) {
     registry: new InMemoryTaskRegistry(),
     shell: () => (threads === null ? null : shell),
     launcher: new ThreadLauncher({ backend, clock: new FakeClock(), newId: () => "id" }),
+    decisionAnswers: new DecisionAnswers(new InMemoryTaskRegistry()),
     imageFiles: {
       read: async () => ({ contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) }),
     },
@@ -308,8 +312,19 @@ describe("T3's threads", () => {
         headers: { authorization: "Bearer phone-1" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    return { backend, request };
+    const sendPhoto = (bytes: Uint8Array, contentType = "image/jpeg") =>
+      fetch(`${url}/attachments?name=${encodeURIComponent("été.jpg")}`, {
+        method: "POST",
+        headers: { authorization: "Bearer phone-1", "content-type": contentType },
+        body: bytes,
+      });
+    return { backend, request, sendPhoto };
   }
+
+  const errorOf = async (response: Response) => [
+    response.status,
+    ((await response.json()) as { error: string }).error,
+  ];
 
   /** Reads the events of a stream one by one; null once it ended. */
   function eventsOf(response: Response) {
@@ -386,10 +401,6 @@ describe("T3's threads", () => {
 
   test("what cannot be done answers with a code the app can tell the user", async () => {
     const { backend, request } = await threadsApi([thread("t1")]);
-    const errorOf = async (response: Response) => [
-      response.status,
-      ((await response.json()) as { error: string }).error,
-    ];
     const message = { text: "Continue", mode: "queue", model: null };
 
     assert.deepEqual(await errorOf(await request("POST", "/threads/nope/messages", message)), [
@@ -422,6 +433,50 @@ describe("T3's threads", () => {
     await stopServer?.();
     const away = await threadsApi(null);
     assert.deepEqual(await errorOf(await away.request("GET", "/threads")), [503, "t3_unavailable"]);
+  });
+
+  test("a photo goes to T3, then with a message that needs no words, until it is dropped", async () => {
+    const { backend, request, sendPhoto } = await threadsApi([thread("t1")]);
+    const message = { text: "", mode: "queue", model: null };
+
+    const response = await sendPhoto(new Uint8Array([1, 2, 3]));
+
+    assert.equal(response.status, 201);
+    const photo = (await response.json()) as { id: string };
+    const { id } = photo;
+    assert.deepEqual(photo, {
+      type: "image",
+      id,
+      name: "été.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 3,
+    });
+    const withPhoto = { ...message, attachments: [photo] };
+    assert.equal((await request("POST", "/threads/t1/messages", withPhoto)).status, 202);
+    const [sent] = backend.commands;
+    assert.deepEqual(sent?.type === "send" && sent.attachments, [photo]);
+    assert.deepEqual(await errorOf(await request("POST", "/threads/t1/messages", message)), [
+      400,
+      "invalid_message",
+    ]);
+    assert.equal((await request("DELETE", `/attachments/${id}`)).status, 204);
+    assert.deepEqual(await errorOf(await request("POST", "/threads/t1/messages", withPhoto)), [
+      400,
+      "invalid_attachment",
+    ]);
+  });
+
+  test("only a JPEG of 10 MiB at most is taken", async () => {
+    const { backend, sendPhoto } = await threadsApi();
+    const limit = 10 * 1024 * 1024;
+
+    assert.equal((await sendPhoto(new Uint8Array(limit))).status, 201);
+    assert.deepEqual(await errorOf(await sendPhoto(new Uint8Array(limit + 1))), [413, "too_large"]);
+    assert.deepEqual(await errorOf(await sendPhoto(new Uint8Array([1]), "image/png")), [
+      400,
+      "invalid_attachment",
+    ]);
+    assert.equal(backend.uploads.size, 1);
   });
 
   test("a picture a message shows is served, and no other file", async () => {

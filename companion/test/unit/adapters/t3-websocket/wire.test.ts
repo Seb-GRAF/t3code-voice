@@ -302,9 +302,14 @@ describe("toAgentRequest", () => {
 });
 
 test("toRequestResponse sends the answers, or the decision, as T3's respond command", () => {
-  const command = toRequestResponse("c1", "t1", "r1", { answers: { q1: "Postgres" } });
+  const attachments = {
+    q2: [{ type: "image", id: "a1", name: "a.jpg", mimeType: "image/jpeg", sizeBytes: 3 } as const],
+  };
+  const answers = { q1: "Postgres" };
+  const command = toRequestResponse("c1", "t1", "r1", { answers, attachments });
   assert.equal(command.type, "runtime-request.respond");
   assert.equal(command.requestId, "r1");
   assert.deepEqual(command.answers, { q1: "Postgres" });
+  assert.deepEqual(command.attachmentsByQuestionId, attachments);
   assert.equal(toRequestResponse("c2", "t1", "r1", { decision: "decline" }).decision, "decline");
 });

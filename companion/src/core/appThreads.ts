@@ -8,6 +8,7 @@ import {
   type ModelChoice,
   type ModelList,
   type NewMessage,
+  type NewThread,
   type OpenThreadEvent,
   type PendingAgentRequest,
   type Subagent,
@@ -19,22 +20,25 @@ import {
   type ThreadWatcher,
 } from "../ports/apiServer.ts";
 import type { ImageFiles } from "../ports/imageFiles.ts";
-import type {
-  AgentRequest,
-  ImageFile,
-  LaunchThreadRequest,
-  ModelOption,
-  ModelSelection,
-  ModelSettings,
-  RequestAnswers,
-  T3Backend,
-  T3Config,
-  Thread,
-  ThreadEvent,
-  ThreadMessage,
+import {
+  type AgentRequest,
+  type Attachment,
+  type ImageFile,
+  InvalidAttachmentError,
+  type LaunchThreadRequest,
+  type ModelOption,
+  type ModelSelection,
+  type ModelSettings,
+  type RequestAnswers,
+  type T3Backend,
+  type T3Config,
+  type Thread,
+  type ThreadEvent,
+  type ThreadMessage,
 } from "../ports/t3Backend.ts";
 import { activityStateOf, type Decisions, openDecisions } from "./activity.ts";
 import { readingStatusOf } from "./awareness.ts";
+import type { DecisionAnswers } from "./decisionAnswers.ts";
 import type { ShellState } from "./shellState.ts";
 import { keyOf } from "./spokenNames.ts";
 import type { ThreadLauncher } from "./threadLauncher.ts";
@@ -45,6 +49,7 @@ export interface AppThreadsOptions {
   /** The current T3 state, or null while the companion is not connected to T3. */
   shell(): ShellState | null;
   launcher: ThreadLauncher;
+  decisionAnswers: DecisionAnswers;
   imageFiles: ImageFiles;
   /** What the threads that wait ask, by request id: null until T3 gives it. */
   requests(): ReadonlyMap<string, AgentRequest | null>;
@@ -272,28 +277,35 @@ export class AppThreads implements Threads {
   }
 
   async send(threadId: string, message: NewMessage): Promise<{ messageId: string }> {
-    const { backend, newId } = this.options;
+    const { backend, decisionAnswers, newId } = this.options;
     const thread = this.thread(threadId);
-    const { text, mode, model } = message;
+    const { text, attachments, mode, model, decisions } = message;
     const settings = model === null ? null : settingsFor(await backend.getConfig(), model, thread);
-    const messageId = newId();
-    await backend.sendMessage({
-      commandId: newId(),
-      threadId,
-      messageId,
-      text,
-      mode,
-      model: settings,
-    });
+    const messageId = message.commandId ?? newId();
+    const answers = decisions.length > 0;
+    if (answers && !decisionAnswers.take(messageId, this.thread(threadId), decisions)) {
+      throw new ThreadsError("no_longer_waits");
+    }
+    try {
+      await backend.sendMessage({
+        commandId: messageId,
+        threadId,
+        messageId,
+        text,
+        attachments,
+        mode,
+        model: settings,
+      });
+    } catch (error) {
+      if (answers) decisionAnswers.release(threadId);
+      orInvalidAttachment(error);
+    }
     return { messageId };
   }
 
-  async start(
-    projectId: string,
-    text: string,
-    model: ModelChoice | null,
-  ): Promise<{ threadId: string }> {
-    const { backend, launcher } = this.options;
+  async start(thread: NewThread): Promise<{ threadId: string }> {
+    const { backend, launcher, newId } = this.options;
+    const { projectId, text, attachments, model } = thread;
     const shell = this.shell();
     const project = shell.projects.get(projectId);
     if (project === undefined) throw new ThreadsError("not_found");
@@ -305,9 +317,16 @@ export class AppThreads implements Threads {
       ...pickModel(config, choice),
       runtimeMode: config.defaultRuntimeMode,
       prompt: text,
+      attachments,
     };
     const place = await launcher.chooseWorkspace(shell, project, null);
-    return launcher.launch(launch, place.kind === "ok" ? place : launcher.shareFolder(project));
+    return launcher
+      .launch(
+        launch,
+        place.kind === "ok" ? place : launcher.shareFolder(project),
+        thread.commandId ?? newId(),
+      )
+      .catch(orInvalidAttachment);
   }
 
   async stop(threadId: string): Promise<void> {
@@ -322,6 +341,7 @@ export class AppThreads implements Threads {
     threadId: string,
     requestId: string,
     answers: Record<string, string[]>,
+    attachments: Record<string, Attachment[]>,
   ): Promise<void> {
     const thread = this.waitingThread(threadId, requestId);
     const request = await this.options.backend.readRequest(thread.id, requestId);
@@ -330,12 +350,13 @@ export class AppThreads implements Threads {
     for (const { id, multiSelect } of request.questions) {
       const said = answers[id] ?? [];
       const [first] = said;
-      if (first === undefined) throw new ThreadsError("invalid_answers");
-      byQuestion[id] = multiSelect ? said : first;
+      if (first !== undefined) byQuestion[id] = multiSelect ? said : first;
+      else if (!attachments[id]?.length) throw new ThreadsError("invalid_answers");
     }
-    await this.options.backend.respondToRequest(this.options.newId(), threadId, requestId, {
-      answers: byQuestion,
-    });
+    const { backend, newId } = this.options;
+    await backend
+      .respondToRequest(newId(), threadId, requestId, { answers: byQuestion, attachments })
+      .catch(orInvalidAttachment);
   }
 
   async decide(threadId: string, requestId: string, decision: "accept" | "decline"): Promise<void> {
@@ -388,6 +409,16 @@ export class AppThreads implements Threads {
   async attachedImage(id: string): Promise<ImageFile> {
     this.shell();
     return found(await this.options.backend.readAttachedImage(id));
+  }
+
+  async attach(name: string, image: ImageFile): Promise<Attachment> {
+    this.shell();
+    return this.options.backend.uploadImage(name, image);
+  }
+
+  async detach(id: string): Promise<void> {
+    this.shell();
+    await this.options.backend.deleteUpload(id);
   }
 
   private shell(): ShellState {
@@ -464,6 +495,10 @@ export class AppThreads implements Threads {
 function found<T>(value: T | null): T {
   if (value === null) throw new ThreadsError("not_found");
   return value;
+}
+
+function orInvalidAttachment(error: unknown): never {
+  throw error instanceof InvalidAttachmentError ? new ThreadsError("invalid_attachment") : error;
 }
 
 /** A running thread's date moves all the time: alone, it is not worth an event. */

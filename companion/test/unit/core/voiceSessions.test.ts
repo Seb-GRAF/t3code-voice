@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { DecisionAnswers } from "../../../src/core/decisionAnswers.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
@@ -47,6 +48,7 @@ function setup({
       shell: () => connectedShell,
       summaries: unusedSummaries(clock),
       launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+      decisionAnswers: new DecisionAnswers(registry),
       focus: () => {},
       onRequestRead: () => {},
       clock,

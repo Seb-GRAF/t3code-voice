@@ -182,6 +182,10 @@ static float3 display(float3 light) {
 
 struct Colour { float3 base, shade, tip; };
 
+// The wool under the assistant's voice, whatever the colour of the character: its silence looks the
+// same on all of them.
+constant Colour quiet = {float3(0.619, 0.488, 1.000), float3(0.128, 0.048, 0.488), float3(1)};
+
 // The voices dye the wool: the user's comes up from the ground, the assistant's down from the top,
 // and hides it.
 static Colour dyed(Wool wool, constant OrbUniforms& u, constant Character& c) {
@@ -189,9 +193,9 @@ static Colour dyed(Wool wool, constant OrbUniforms& u, constant Character& c) {
     float down = smoothstep(0.0, .5, u.assistant * 1.5 - 1 + wool.up);
     float user = saturate(near * (.88 + .5 * wool.voice.x)) * smoothstep(0.0, .5, u.user * 1.5 - wool.up) * (1 - down);
     float assistant = saturate((.42 + .80 * wool.voice.y + .12 * u.acting) * (1.15 - .35 * wool.high)) * down;
-    return {mix(mix(c.base.rgb, float3(1.0, .34, .05), user), float3(.07, .74, .60), assistant),
-            mix(mix(c.shade.rgb, float3(.46, .07, .01), user), float3(.005, .20, .22), assistant),
-            mix(mix(c.tip.rgb, float3(1.0, .72, .40), user), float3(.65, 1.0, .92), assistant)};
+    return {mix(mix(mix(c.base.rgb, quiet.base, down), float3(1.0, .34, .05), user), float3(.07, .74, .60), assistant),
+            mix(mix(mix(c.shade.rgb, quiet.shade, down), float3(.46, .07, .01), user), float3(.005, .20, .22), assistant),
+            mix(mix(mix(c.tip.rgb, quiet.tip, down), float3(1.0, .72, .40), user), float3(.65, 1.0, .92), assistant)};
 }
 
 static float3 lit(Wool wool, Colour of, constant OrbUniforms& u) {

@@ -19,6 +19,32 @@ enum OrbMatter: String, CaseIterable {
     case character
 }
 
+/// The wool of the character.
+enum CharacterColour: String, CaseIterable {
+    case violet
+    case pink
+    case ecru
+    case grey
+}
+
+enum CharacterEyes: String, CaseIterable {
+    case round
+    case small
+    case large
+}
+
+/// How often the character looks around.
+enum CharacterTemper: String, CaseIterable {
+    case steady
+    case curious
+}
+
+struct CharacterStyle: Hashable {
+    var colour = CharacterColour.violet
+    var eyes = CharacterEyes.round
+    var temper = CharacterTemper.steady
+}
+
 /// What the user chose, kept on this iPhone.
 @MainActor
 @Observable
@@ -53,6 +79,13 @@ final class AppSettings {
     var orbMatter: OrbMatter {
         didSet { defaults.set(orbMatter.rawValue, forKey: "orbMatter") }
     }
+    var character: CharacterStyle {
+        didSet {
+            defaults.set(character.colour.rawValue, forKey: "characterColour")
+            defaults.set(character.eyes.rawValue, forKey: "characterEyes")
+            defaults.set(character.temper.rawValue, forKey: "characterTemper")
+        }
+    }
     /// The threads that run and those that wait turn around the orb.
     var showsThreadsAround: Bool {
         didSet { defaults.set(showsThreadsAround, forKey: "showsThreadsAround") }
@@ -86,6 +119,11 @@ final class AppSettings {
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")
         orbMatter = defaults.string(forKey: "orbMatter").flatMap(OrbMatter.init) ?? .silk
+        character = CharacterStyle(
+            colour: defaults.string(forKey: "characterColour").flatMap(CharacterColour.init) ?? .violet,
+            eyes: defaults.string(forKey: "characterEyes").flatMap(CharacterEyes.init) ?? .round,
+            temper: defaults.string(forKey: "characterTemper").flatMap(CharacterTemper.init) ?? .steady
+        )
         showsThreadsAround = defaults.bool(forKey: "showsThreadsAround")
         isCalm = defaults.bool(forKey: "isCalm")
         vibrates = defaults.bool(forKey: "vibrates")

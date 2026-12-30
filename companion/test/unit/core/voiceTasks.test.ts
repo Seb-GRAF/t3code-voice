@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ANSWER_QUIET_MS, TRANSCRIPT_WAIT_MS } from "../../../src/core/confirmations.ts";
+import { DecisionAnswers } from "../../../src/core/decisionAnswers.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../../src/core/voiceSessions.ts";
@@ -65,12 +66,14 @@ async function setup({
   const logs: string[] = [];
   let ids = 0;
   const newId = () => `id-${++ids}`;
+  const decisionAnswers = new DecisionAnswers(registry);
   const tasks = new VoiceTasks({
     backend,
     registry,
     shell: () => (connected ? shell : null),
     summaries: unusedSummaries(clock, registry),
     launcher: new ThreadLauncher({ backend, clock, newId }),
+    decisionAnswers,
     focus: () => {},
     onRequestRead: () => {},
     clock,
@@ -139,6 +142,7 @@ async function setup({
     backend,
     shell,
     registry,
+    decisionAnswers,
     engine,
     clock,
     logs,
@@ -184,6 +188,7 @@ describe("start_task", () => {
         effort: null,
         runtimeMode: "auto-accept-edits",
         prompt: "Corriger les tests des Reviews",
+        attachments: [],
         workspace: { type: "project_folder" },
       },
     ]);
@@ -785,6 +790,7 @@ describe("send_message", () => {
         threadId: "t1",
         messageId: "id-2",
         text: "Ajoute un test pour le cas vide",
+        attachments: [],
         mode: "queue",
         model: null,
       },
@@ -1076,6 +1082,35 @@ describe("the agents' questions and permission requests", () => {
     assert.deepEqual(backend.commands, []);
   });
 
+  test("send_message answers decisions the app did not answer, and can correct its answer", async () => {
+    const done = thread("t1", { projectId: "p1", title: "Footer", status: "completed" });
+    const { backend, registry, shell, decisionAnswers, call } = await setup({ threads: [done] });
+    const summary = { short: "Footer refait.", result: "footer refait", decisions: ["On merge ?"] };
+    const answer = { task: "footer", message: "Oui, merge.", answers_decisions: true };
+    const statusOf = async (args: object) =>
+      ((await call("send_message", args)) as { status: string }).status;
+    const answered = (at: string) =>
+      shell.apply({
+        type: "thread.updated",
+        sequence: 2,
+        thread: { ...done, lastUserMessageAt: at },
+      });
+    registry.saveSummary("t1", "completed:run-1", summary, done.lastUserMessageAt);
+
+    assert.equal(await statusOf(answer), "sent");
+    answered("2026-10-26T11:00:00.000Z");
+    assert.equal(await statusOf({ ...answer, message: "Non, attends demain." }), "sent");
+
+    registry.saveSummary("t1", "completed:run-2", summary, "2026-10-26T11:00:00.000Z");
+    decisionAnswers.take("c1", shell.threads.get("t1") as Thread);
+    const refused = { error: "no_longer_waits", task: "Footer" };
+    assert.deepEqual(await call("send_message", answer), refused);
+    answered("2026-10-26T12:00:00.000Z");
+    assert.deepEqual(await call("send_message", answer), refused);
+    assert.equal(await statusOf({ ...answer, answers_decisions: false }), "sent");
+    assert.equal(backend.commands.length, 3);
+  });
+
   test("an answer comes back with what the next waiting task asks", async () => {
     const done = thread("t2", { projectId: "p1", title: "Footer", status: "completed" });
     const { backend, registry, call } = await setup({ threads: [asking, done] });
@@ -1114,7 +1149,12 @@ describe("the agents' questions and permission requests", () => {
       answers: [["sqlite"]],
     });
     assert.deepEqual(backend.commands, [
-      { type: "respond", threadId: "t1", requestId: "r1", response: { answers: { q1: "lite" } } },
+      {
+        type: "respond",
+        threadId: "t1",
+        requestId: "r1",
+        response: { answers: { q1: "lite" }, attachments: {} },
+      },
     ]);
   });
 
@@ -1128,7 +1168,7 @@ describe("the agents' questions and permission requests", () => {
         type: "respond",
         threadId: "t1",
         requestId: "r1",
-        response: { answers: { q1: "MySQL", q2: ["pg", "lite"] } },
+        response: { answers: { q1: "MySQL", q2: ["pg", "lite"] }, attachments: {} },
       },
     ]);
   });

@@ -1,6 +1,7 @@
 // In-memory implementations of the ports, to test the core and the CLI without T3 or files.
 
 import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
+import { DecisionAnswers } from "../../src/core/decisionAnswers.ts";
 import { TaskSummaries } from "../../src/core/taskSummaries.ts";
 import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
@@ -26,7 +27,9 @@ import type {
 } from "../../src/ports/summarizer.ts";
 import {
   type AgentRequest,
+  type Attachment,
   type ImageFile,
+  InvalidAttachmentError,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -191,6 +194,20 @@ export class FakeT3Backend implements T3Backend {
   async readAttachedImage(id: string) {
     return this.attachedImages.get(id) ?? null;
   }
+  /** Pictures no message took yet, by id. */
+  readonly uploads = new Map<string, ImageFile>();
+  async uploadImage(name: string, image: ImageFile): Promise<Attachment> {
+    const id = `pending-${this.uploads.size}`;
+    this.uploads.set(id, image);
+    const { contentType, bytes } = image;
+    return { type: "image", id, name, mimeType: contentType, sizeBytes: bytes.length };
+  }
+  async deleteUpload(id: string) {
+    this.uploads.delete(id);
+  }
+  private checkUploads(attachments: Attachment[]) {
+    if (!attachments.every(({ id }) => this.uploads.has(id))) throw new InvalidAttachmentError();
+  }
   /** What pending requests ask, by request id. */
   readonly requests = new Map<string, AgentRequest>();
   async readRequest(_threadId: string, requestId: string) {
@@ -206,11 +223,13 @@ export class FakeT3Backend implements T3Backend {
   }
   async launchThread(request: LaunchThreadRequest) {
     if (this.launchGate !== null) await this.launchGate;
+    this.checkUploads(request.attachments);
     this.record({ type: "launch", ...request });
     this.launched++;
     return { threadId: `launched-${this.launched}` };
   }
   async sendMessage(request: SendMessageRequest) {
+    this.checkUploads(request.attachments);
     this.record({ type: "send", ...request });
   }
   async cancelQueuedMessage(commandId: string, threadId: string, messageId: string) {
@@ -328,7 +347,7 @@ export class FakeDeviceAuth implements DeviceAuth {
 /** A voice session the fake engine opened: what the core sent to it. */
 export interface FakeVoiceSession extends VoiceSession {
   readonly request: VoiceSessionRequest;
-  readonly toolResults: Array<{ callId: string; result: unknown }>;
+  readonly toolResults: Array<{ callId: string; result: unknown; photo?: ImageFile }>;
   /** What the core asked the engine to say, in order. */
   readonly spoken: string[];
   /** What the user typed, in order. */
@@ -386,8 +405,8 @@ export class FakeVoiceEngine implements VoiceEngine {
       updateTasks: (tasks) => {
         session.taskUpdates.push(tasks);
       },
-      resolveToolCall: (callId, result) => {
-        session.toolResults.push({ callId, result });
+      resolveToolCall: (callId, result, photo) => {
+        session.toolResults.push(photo ? { callId, result, photo } : { callId, result });
       },
       close: async () => {
         if (session.closed) return;
@@ -626,6 +645,7 @@ export function unusedVoiceTasks(clock: Clock = new FakeClock()): VoiceTasks {
     shell: () => null,
     summaries: unusedSummaries(clock),
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    decisionAnswers: new DecisionAnswers(new InMemoryTaskRegistry()),
     focus: () => {},
     onRequestRead: () => {},
     clock,

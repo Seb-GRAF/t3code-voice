@@ -131,10 +131,22 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   `{"instanceId", "model", "effort"}`, or null for the project's own. It answers `201`
   `{"threadId"}`. When another agent works in the project folder, the thread gets its own
   worktree, or shares the folder when the project is not a git repository.
+- `POST /attachments?name=` takes a photo, for a message, a new thread or an answer to come.
+  The body is the JPEG itself, 10 MiB at most, with `content-type: image/jpeg`. The companion
+  hands it to T3 and keeps nothing. It answers `201` with the attachment to send back as it is:
+  `{"type": "image", "id", "name", "mimeType", "sizeBytes"}`; `413` `too_large`, or `400`
+  `invalid_attachment` for another type. `DELETE /attachments/:id` drops one that was not sent.
 - `POST /threads/:id/messages` writes to a thread. Body `{"text", "mode", "model"}`: `mode` is
   `queue` or `steer`, and a `model` that is not null is the thread's from then on.
+  `decisions` can hold the open decisions of the thread that the text answers: `409`
+  `no_longer_waits`, with nothing sent, when one of them was answered meanwhile, by voice too.
+- Both of these can hold a `commandId`, a new UUID the app keeps to try again: the same one
+  starts one thread or sends one message, and gets the same answer. They can also hold
+  `attachments`, a list, and `text` may then be empty. `400` `invalid_attachment` when T3 no
+  longer has one: it drops those that wait too long.
 - `POST /threads/:id/requests/:requestId` answers what the agent asks: `{"answers":
-  {"<question id>": ["..."]}}` or `{"decision": "accept" | "decline"}`. `409`
+  {"<question id>": ["..."]}, "attachments": {"<question id>": [...]}}`, where a question with
+  attachments needs no answer, or `{"decision": "accept" | "decline"}`. `409`
   `no_longer_waits` when it was answered elsewhere.
 - `POST /threads/:id/stop` stops the agent; `POST /threads/:id/settle` puts the thread away.
 
@@ -181,7 +193,8 @@ During a session the companion answers the voice model's tools from T3's state:
   model;
 - `send_message` sends a follow-up to any task, in its thread. A task is named by its spoken
   name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
-  after the agent's current turn, `steer` into it;
+  after the agent's current turn, `steer` into it. An answer to decisions the app already
+  answered is not sent (`no_longer_waits`);
 - `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
   started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
   a waiting message is taken back from the queue, a message that started an idle thread
@@ -208,8 +221,10 @@ During a session the companion answers the voice model's tools from T3's state:
 - `get_recent_messages` gives a task's last messages (3 by default, at most 10), oldest
   first, as short spoken excerpts: a code block is named "(bloc de code)", a path keeps its
   file name, a link keeps its words, and an excerpt stops at about 400 characters (`cut:
-  true`). `older` is a cursor: passed back as `before`, it reads the messages just older.
-  Tool calls and diffs are not messages;
+  true`). `photos` counts the pictures that came with a message. `older` is a cursor: passed
+  back as `before`, it reads the messages just older. Tool calls and diffs are not messages.
+  On Codex, `look_at_photo` adds the last picture of these messages, so the assistant can
+  describe it;
 - both reading tools take a followed task's spoken name, else the title of any thread,
   archived ones too when no active thread fits. A bare project name ("Joombo") finds its
   project's only archived thread, never a list of them. They
