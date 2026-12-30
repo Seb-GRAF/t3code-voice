@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// When the microphone is open, drawn as the thread of a call from its start to its end.
@@ -25,6 +26,24 @@ struct MicrophoneModes: View {
                 .buttonStyle(.row)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
+            Button { AVCaptureDevice.showSystemUserInterface(.microphoneModes) } label: {
+                HStack(spacing: 16) {
+                    Image(systemName: "waveform.and.person.filled")
+                        .font(.title3)
+                        .foregroundStyle(Color.inkSoft)
+                        .frame(width: 52)
+                    SettingsLabel(
+                        title: "Isolement de la voix",
+                        detail: "Pour que T3 n'entende que toi. iOS le propose pendant un appel, et garde ton choix."
+                    )
+                }
+                .scenePadding(.horizontal)
+                .padding(.vertical, 10)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.row)
+            .disabled(!session.state.isLive)
+            .opacity(session.state.isLive ? 1 : 0.5)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Quand T3 parle, touche l'orbe pour lui couper la parole.")
                 if settings.microphone == .hold {

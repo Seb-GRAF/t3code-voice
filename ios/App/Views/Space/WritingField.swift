@@ -13,6 +13,8 @@ struct WritingField: View {
     @State private var origin: AddPhotos.Origin?
     /// The new thread on its way. Its photos can take a while.
     @State private var starting: Task<Void, Never>?
+    /// A double tap on "Envoyer" must not press the button that takes its place.
+    @State private var hasJustSent = false
     @ScaledMetric private var line: CGFloat = 22
 
     var body: some View {
@@ -54,7 +56,7 @@ struct WritingField: View {
                     }
                     if let button {
                         button
-                            .disabled(starting != nil)
+                            .disabled(starting != nil || hasJustSent || store.catalog == nil && space.field == .assistant && isEmpty)
                             .opacity(starting == nil ? 1 : 0.4)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     }
@@ -84,7 +86,7 @@ struct WritingField: View {
         .animation(Space.spring, value: photos.wrappedValue)
         .modifier(PhotoOrigins(photos: photos, opened: $origin))
         // Back to what they were writing.
-        .onChange(of: origin) { old, new in if old != nil, new == nil { writing = true } }
+        .onChange(of: origin) { old, new in if old != nil, new == nil, space.field != .assistant { writing = true } }
         .onChange(of: space.newThread == nil) { _, isClosed in if isClosed { starting?.cancel() } }
         .onChange(of: text.wrappedValue) { _, new in
             if space.choosesModel { space.showModels(false) }
@@ -128,7 +130,12 @@ struct WritingField: View {
 
     private var photos: Binding<[Photo]> {
         switch space.field {
-        case .assistant, .search: return .constant([])
+        case .assistant:
+            // A photo from the home starts a thread.
+            return Binding { [] } set: { photos in
+                if let project = store.catalog?.projects.first { space.write(NewThread(project: project, photos: photos)) }
+            }
+        case .search: return .constant([])
         case .newThread: return Binding { space.newThread?.photos ?? [] } set: { space.newThread?.photos = $0 }
         case .thread, .decision:
             guard let thread = space.recipient else { return .constant([]) }
@@ -176,6 +183,9 @@ struct WritingField: View {
         if !isEmpty {
             return FieldButton(title: "Envoyer", symbol: "arrow.up", strong: true, action: send)
         }
+        if space.field == .assistant {
+            return FieldButton(title: "Prendre une photo", symbol: "camera.fill", strong: false) { origin = .camera }
+        }
         if space.field == .thread, let thread = space.thread, thread.isRunning {
             return FieldButton(title: "Arrêter l'agent", symbol: "stop.fill", strong: false) {
                 Task { await store.stop(thread.id) }
@@ -204,6 +214,11 @@ struct WritingField: View {
     private func send() {
         let words = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isEmpty else { return }
+        hasJustSent = true
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            hasJustSent = false
+        }
         switch space.field {
         case .search: break
         case .assistant:
