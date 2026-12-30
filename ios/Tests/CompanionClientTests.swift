@@ -59,7 +59,9 @@ final class CompanionClientTests: XCTestCase {
         transport.responses = [response(200, json: """
         {"threads":[{"id":"t1","title":"Fix the Reviews tests","project":{"id":"p1","title":"Joombo"},"state":"waiting_for_input",
           "updatedAt":"2026-10-26T10:00:00.250Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},
-          "branch":null,"decisions":["On garde l'ancien menu ?"],"error":null,"newerField":1}],
+          "branch":null,"decisions":["On garde l'ancien menu ?"],"error":null,"readOnly":false,"newerField":1,
+          "agents":[{"id":"t2","parentId":"t1","title":"Read the tests","state":"running",
+            "model":{"instanceId":"claude","model":"haiku-5.5","effort":null},"startedAt":"2026-10-26T09:59:00.000Z"}]}],
          "older":"cursor-1"}
         """)]
         let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
@@ -74,6 +76,7 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(thread.project?.title, "Joombo")
         XCTAssertEqual(thread.state, .waitingForInput)
         XCTAssertEqual(thread.updatedAt.timeIntervalSince1970, 1_793_008_800.25, accuracy: 0.001)
+        XCTAssertEqual(thread.agents.map(\.title), ["Read the tests"])
         XCTAssertEqual(page.older, "cursor-1")
     }
 

@@ -3,7 +3,7 @@
 The iPhone app of t3code-voice: it pairs with a `t3-voice` companion and starts voice
 conversations behind Face ID. See the spec in issue #15.
 
-Swift / SwiftUI, iOS 18 or later. Build it on a Mac with Xcode and
+Swift / SwiftUI, iOS 26 or later. Build it on a Mac with Xcode and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen): see "iOS app" in `AGENTS.md`.
 
 ## Start a conversation
