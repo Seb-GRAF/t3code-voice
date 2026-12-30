@@ -217,7 +217,7 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
     float3 behind;
     float3 way = refract(float3(0, 0, -1), N, 1 / 1.34);
     if (share > .5) {
-        behind = depth(from * .8 + way * .5, h, u) * .9 + h.mid * .55 + h.high * .10;
+        behind = depth(from * .8 + way * .5, h, u) * .8 + mix(h.mid, h.high, .5) * .60;
     } else {
         // The user's veil is in every call, and wide while their microphone is open.
         Hues belt = hues(max(u.live, u.user), 0, u);
@@ -240,7 +240,7 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
         behind += h.low * film * u.unwind * .42 * exp(-dot(from.xy, from.xy) * 2.6);
         behind *= 1 + .5 * u.flash;
     }
-    behind = mix(behind, float3(dot(behind, float3(.3, .5, .2))) * .32, u.slack * .92 * (1 - share));
+    behind = mix(behind, float3(dot(behind, float3(.3, .5, .2))) * mix(.75, .32, u.dark), u.slack * .92 * (1 - share));
 
     float3 key = lightFrom(u), shine = room(reflect(float3(0, 0, -1), N), key) * (1 - .55 * u.slack);
     // Where the glass bends the most, it is bright towards the lamp and across from it.
@@ -255,7 +255,7 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
     } else {
         // By day it is clear: its light is a colour in the glass, not a lamp in the dark.
         float strength = max3(behind.r, behind.g, behind.b), much = 1 - exp(-strength * 2.3);
-        float3 tint = pow(mix(behind / max(strength, 1e-3), float3(1), .06), float3(1 / 1.75));
+        float3 tint = pow(mix(behind / max(strength, 1e-3), float3(1), .06), float3(1 / 1.75)) * (1 - .30 * u.slack);
         // It bends the ground near its edge: dark on the side away from the lamp.
         float bends = exp((edge + .01) * 13) * (.10 + .26 * smoothstep(.5, -.9, lean)) * smoothstep(0.0, -.02, edge);
         float3 color = mix(float3(.945, .950, .955) * (1 - bends * float3(1.0, .92, .80)), tint, much * .94);

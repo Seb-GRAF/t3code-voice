@@ -26,6 +26,7 @@ struct Skein {
 
 // How far the drawing goes around the ball: `OrbView.margin`.
 constant float margin = 2.4;
+
 static float hash(float n) { return fract(sin(n * 127.1 + 3.7) * 43758.5453); }
 
 // Light to screen. The colour of a thin edge, not its share of the pixel, goes through the curve.
@@ -51,17 +52,6 @@ static float2 voices(float r, constant OrbUniforms& u) {
 static float shock(float r, constant OrbUniforms& u) {
     float off = (r - u.shockAge * 3.4) * 4.2;
     return exp(-off * off) * exp(-u.shockAge * 2.6) * u.motion;
-}
-
-// How much larger the ball is in this direction.
-static float bulge(float2 p, float2 voice, constant OrbUniforms& u) {
-    float angle = atan2(p.y, p.x), t = u.flow;
-    float slow = .5 + .3 * sin(angle * 2 + t * .7) + .2 * sin(angle * 3 - t * 1.1 + 2);
-    float fast = sin(angle * 5 + t * 1.6) * .5 + sin(angle * 8 - t * 2.3 + 1) * .5;
-    // A thread that waits for the user pulls the ball towards it.
-    float pulled = max(0.0, dot(p, u.tug)) / max(length(p), .2);
-    return u.swell + (.017 * sin(u.time * 1.5) + pulled * pulled) * u.motion
-        + u.motion * (voice.y * (.115 * slow + .010 * fast) + voice.x * (.052 * slow + .007 * fast - .012));
 }
 
 // The light turns slowly, and with the phone, so that the silk always shines somewhere new.

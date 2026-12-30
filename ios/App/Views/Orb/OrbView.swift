@@ -4,7 +4,7 @@ import SwiftUI
 /// The orb: what the app wants of it, and the finger on it. `OrbDrawing` moves and draws it, so
 /// SwiftUI has nothing to do meanwhile.
 struct OrbView: UIViewRepresentable {
-    /// How far threads and light go around the ball, in radiuses: `margin` in Orb.metal.
+    /// How far threads and light go around the ball, in radiuses: `margin` in Orb.h.
     static let margin: CGFloat = 2.4
 
     var mood: OrbMood
@@ -130,12 +130,15 @@ final class OrbLayerView: UIView {
     private func listenOrNot() {
         listening?.invalidate()
         listening = levels.map { _ in
-            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, let levels = self.levels?() else { return }
                     self.drawing.with { $0.levels = levels }
                 }
             }
+            // Also while a finger scrolls the words.
+            RunLoop.main.add(timer, forMode: .common)
+            return timer
         }
         drawing.with { $0.levels = VoiceLevels() }
     }

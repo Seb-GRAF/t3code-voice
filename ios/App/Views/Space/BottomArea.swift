@@ -136,6 +136,7 @@ struct BarButton: View {
         Button(title, systemImage: symbol, action: action)
             .labelStyle(.iconOnly)
             .font(.title3.weight(.medium))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(color)
             .contentTransition(.symbolEffect(.replace))
             .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
@@ -163,6 +164,7 @@ private struct NewThreadButton: View {
         } label: {
             Image(systemName: "plus")
                 .font(.title3.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(Color.ink)
                 .rotationEffect(.degrees(isOpen ? 45 : 0))
                 .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
