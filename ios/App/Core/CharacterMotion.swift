@@ -87,6 +87,11 @@ struct CharacterMotion {
     private var lobes = Spring<SIMD2<Float>>()
     private var sad: Float = 0
 
+    /// Neither its eyes nor its head move.
+    var isStill: Bool {
+        blinkAge > 0.3 && length(eyes.velocity) < 0.03 && length(head.velocity) < 0.03 && length(spin.velocity) < 0.03
+    }
+
     mutating func advance(_ seconds: Float, with orb: OrbMotion) {
         let motion = orb.uniforms.motion, time = orb.uniforms.time
         let user = orb.uniforms.userVoice[0], assistant = orb.uniforms.assistantVoice[0]

@@ -170,6 +170,17 @@ final class OrbMotionTests: XCTestCase {
         XCTAssertEqual(motion.character.feeling, .listening)
     }
 
+    func testTheCharacterAsksForMoreFramesOnlyWhileItLooksOrBlinks() {
+        run(2)
+        let frames = (0..<60 * 120).map { _ in
+            run(1 / 120)
+            return motion.character.isStill
+        }
+        let still = frames.filter { $0 }.count
+        XCTAssertGreaterThan(still, frames.count / 2)
+        XCTAssertLessThan(still, frames.count)
+    }
+
     func testTheCharacterGoesAroundWithTheFingerThenFacesTheUserAgain() {
         motion.press(at: SIMD2(0, 0))
         for step in 1...20 {

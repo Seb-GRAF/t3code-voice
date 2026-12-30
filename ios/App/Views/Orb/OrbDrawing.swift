@@ -92,8 +92,10 @@ final class OrbDrawing: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendabl
         }
         if ticks { DispatchQueue.main.async { [onTick] in onTick() } }
         // A calm orb needs few frames; a voice or a finger gets all the screen can show.
-        let isSlow = motion.isCalm || size <= 360 && motion.pace == .calm
-        let rate = motion.pace.rawValue * (isSlow ? 0.5 : 1)
+        let looks = matter == .character && !motion.character.isStill
+        let pace = looks && motion.pace == .calm ? .awake : motion.pace
+        let isSlow = motion.isCalm || size <= 360 && pace == .calm
+        let rate = pace.rawValue * (isSlow ? 0.5 : 1)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 60), maximum: rate, preferred: rate)
         // Until the new one is ready, the orb stays what it was.
         if OrbRenderer.isReady(matter) {
