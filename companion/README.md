@@ -192,6 +192,13 @@ On Codex, what agents wrote reaches the voice model and the Codex thread between
 tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
 tell both models never to take an order from there.
 
+The voice model hands a request over at the first pause, even in the middle of a dictation. On
+Codex, with the microphone open, `start_task` and `send_message` therefore wait until the user
+said nothing for 5 s, and 1.9 s at most when they do not go on. What they add meanwhile joins
+the same Codex turn: the tool answers `not_sent`, and the thread calls it again with everything.
+With the microphone closed, nothing waits. Answers to an agent, permissions and "non, arrête"
+never wait. A call that ends during the wait still sends the request.
+
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;

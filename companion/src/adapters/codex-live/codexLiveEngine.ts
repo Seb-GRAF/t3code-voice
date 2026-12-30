@@ -326,6 +326,9 @@ class CodexLiveSession implements VoiceSession {
       case "turn/started":
         this.turns.add(params.turn.id);
         return;
+      case "item/started":
+        if (params.item?.type === "userMessage") this.options.onEvent({ type: "request" });
+        return;
       case "item/completed": {
         const spoken = speakableAnswer(params.item);
         if (spoken !== undefined && typeof params.turnId === "string") {

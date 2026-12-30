@@ -117,6 +117,8 @@ async function setup({
   /** The user sets the model of their new threads in the app. */
   const setUsualModel = (newThreadModel: ModelChoice | null) =>
     sessions.setPreferences("d1", opened.sessionId, { announceFinished: true, newThreadModel });
+  /** The user opens or closes the microphone. */
+  const press = (event: "mute" | "unmute") => sessions.handleEvent("d1", opened.sessionId, event);
   /** The user types `text` in the app. */
   const type = (text: string) => sessions.handleText("d1", opened.sessionId, text);
   /**
@@ -152,8 +154,10 @@ async function setup({
     say,
     setUsualModel,
     type,
+    press,
     confirm,
     sessions,
+    sessionId: opened.sessionId,
     disconnectT3: () => {
       connected = false;
     },
@@ -902,6 +906,140 @@ describe("follow_thread and unfollow_thread", () => {
     });
     assert.deepEqual(registry.followedTasks(), []);
     assert.equal(registry.isSilenced("t1"), true);
+  });
+});
+
+describe("a request with pauses", () => {
+  const FIRST = { ...startArgs, prompt: "Une page de retours" };
+  const WHOLE = { ...startArgs, prompt: "Une page de retours, avec un motif obligatoire" };
+
+  /** The user spoke with the microphone open, and the voice model handed their request over. */
+  async function asked(words = "Lance une page de retours") {
+    const run = await setup();
+    const say = async (text: string) => {
+      run.clock.advance(100);
+      await run.say(text);
+    };
+    const hand = async (text: string) => {
+      await say(text);
+      run.engine.last.emit({ type: "request" });
+      await settle();
+    };
+    run.press("unmute");
+    await hand(words);
+    return { ...run, say, hand };
+  }
+
+  test("what the user adds after a pause leaves with the rest, in one start", async () => {
+    const { backend, clock, call, say, hand } = await asked();
+    clock.advance(3_000);
+
+    assert.equal(await call("start_task", FIRST), undefined);
+    clock.advance(1_000);
+    await say("avec un motif");
+    clock.advance(4_000);
+    await hand("obligatoire");
+    assert.equal(backend.commands.length, 0);
+
+    clock.advance(4_000);
+    await call("start_task", WHOLE);
+    clock.advance(1_000);
+    await settle();
+    assert.deepEqual(
+      backend.commands.map((command) => (command.type === "launch" ? command.prompt : null)),
+      [WHOLE.prompt],
+    );
+  });
+
+  test("a complete request leaves 5 s after its last word, and never waits 2 s", async () => {
+    for (const [silent, waited] of [
+      [2_300, 1_900],
+      [4_000, 1_000],
+      [6_000, 0],
+    ] as const) {
+      const { backend, clock, call } = await asked();
+      clock.advance(silent);
+      await call("start_task", FIRST);
+      if (waited > 0) {
+        clock.advance(waited - 1);
+        await settle();
+        assert.equal(backend.commands.length, 0);
+        clock.advance(1);
+        await settle();
+      }
+      assert.equal(backend.commands.length, 1);
+      assert.equal(clock.pendingTimers(), (await setup()).clock.pendingTimers());
+    }
+  });
+
+  test("with the microphone closed, a request leaves at once", async () => {
+    const before = await asked();
+    before.press("mute");
+    await before.call("start_task", FIRST);
+    assert.equal(before.backend.commands.length, 1);
+
+    const meanwhile = await asked();
+    await meanwhile.call("start_task", FIRST);
+    meanwhile.press("mute");
+    await settle();
+    assert.equal(meanwhile.backend.commands.length, 1);
+  });
+
+  test("words said just before the microphone closes are waited for", async () => {
+    const { backend, call, say, hand, press } = await asked();
+    await call("start_task", FIRST);
+    await say("avec un motif");
+    press("mute");
+    await settle();
+    assert.equal(backend.commands.length, 0);
+
+    await hand("obligatoire");
+    await call("start_task", WHOLE);
+    assert.equal(backend.commands.length, 1);
+  });
+
+  test("words that ask for nothing do not stop the request, nor the same one handed over again", async () => {
+    const { backend, engine, clock, call, say } = await asked();
+    await call("start_task", FIRST);
+    engine.last.emit({ type: "request" });
+    await settle();
+    assert.equal(engine.last.toolResults.length, 0);
+
+    await say("euh");
+    clock.advance(4_999);
+    await settle();
+    assert.equal(backend.commands.length, 0);
+    clock.advance(1);
+    await settle();
+    assert.equal(backend.commands.length, 1);
+  });
+
+  test("a call that ends during the wait still sends the request", async () => {
+    const { backend, sessions, sessionId, call } = await asked();
+    await call("start_task", FIRST);
+
+    await sessions.close("d1", sessionId);
+    await settle();
+    assert.equal(backend.commands.length, 1);
+  });
+
+  test("« non, arrête » during the wait: nothing leaves, and the action before stays", async () => {
+    const { backend, clock, call, hand } = await asked();
+    clock.advance(6_000);
+    await call("start_task", FIRST);
+    await hand("Lance aussi le logo");
+    await call("start_task", { ...startArgs, spoken_name: "logo" });
+
+    await hand("Non, arrête");
+    assert.deepEqual(await call("cancel_last_action"), { error: "nothing_to_cancel" });
+    assert.equal(backend.commands.length, 1);
+  });
+
+  test("the answers to an agent never wait", async () => {
+    const { call } = await asked("Point-virgule");
+    const answers = { task: "Export CSV", message: "Point-virgule", answers_decisions: true };
+
+    assert.notEqual(await call("send_message", answers), undefined);
   });
 });
 

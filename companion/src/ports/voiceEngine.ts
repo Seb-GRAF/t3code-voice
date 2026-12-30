@@ -35,6 +35,11 @@ export type VoiceEvent =
   | { type: "speech"; speaker: "user"; text: string }
   | { type: "speech"; speaker: "assistant" }
   /**
+   * What the user asked, or added to it, reached the model that calls the tools. Its calls until
+   * now did not know of it. Only Codex says so.
+   */
+  | { type: "request" }
+  /**
    * The engine gave up on what the user asked, and says nothing of it. The tools it called before
    * did their work.
    */

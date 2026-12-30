@@ -103,6 +103,12 @@ interface ActiveSession {
   lastActivityAt: number;
   /** Whether the app says its microphone is off: the silence warning then says how to go on. */
   muted: boolean;
+  /** Clock time of the user's last words, said or typed. */
+  lastWordsAt: number;
+  /** Clock time the user's last request reached the tools, or null when the engine never says it. */
+  requestedAt: number | null;
+  /** Ends the wait of each action held until the user is done: whether they asked for more. */
+  held: Set<(askedMore: boolean) => void>;
   /** Clock time of the "je coupe dans 30 secondes" warning, or null since the last activity. */
   idleWarnedAt: number | null;
   /** Whether the session already heard the 80 % warning. */
@@ -142,6 +148,21 @@ const PAUSE_MS = 30_000;
 
 /** How long "non, arrête" can still cancel a start or a message after its read-back. */
 const CANCEL_WINDOW_MS = 60_000;
+
+/**
+ * With the microphone open, an action waits this long for the user to go on. Real calls
+ * (2026-12-30): after a pause of 3 to 4 s in a request, their next words came 1.1 s after the
+ * call of the tool at most.
+ */
+const GO_ON_MS = 1_900;
+
+/** After this silence, the user said all they wanted: a pause of 4 s is heard as 4.8 s. */
+const DONE_MS = 5_000;
+
+const UNFINISHED = {
+  status: "not_sent",
+  why: "The user went on speaking. Call this tool again, once, with everything they asked.",
+};
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -264,6 +285,7 @@ export class VoiceSessionManager implements VoiceSessions {
       return true;
     }
     session.muted = event === "mute";
+    if (session.muted && !goesOn(session)) release(session, false);
     if (event === "unmute") this.markActivity(session);
     return true;
   }
@@ -301,6 +323,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     this.userReacted(session);
+    session.lastWordsAt = this.options.clock.now();
     session.engineSession.userTyped(text);
     session.confirmations.heard(text);
     this.markActivity(session);
@@ -465,6 +488,9 @@ export class VoiceSessionManager implements VoiceSessions {
       day: this.dayOf(openedAt),
       usageSavedAt: openedAt,
       lastActivityAt: openedAt,
+      lastWordsAt: Number.NEGATIVE_INFINITY,
+      requestedAt: null,
+      held: new Set(),
       // The app starts every session with the microphone closed.
       muted: true,
       idleWarnedAt: null,
@@ -505,6 +531,8 @@ export class VoiceSessionManager implements VoiceSessions {
   private forget(session: ActiveSession) {
     session.cancelEnd?.();
     session.cancelPause?.();
+    // What they asked is done: the next call can tell it, not that it was lost.
+    release(session, false);
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
     // Else the call can have dropped during its first words: the next one tells their news again.
@@ -732,6 +760,7 @@ export class VoiceSessionManager implements VoiceSessions {
         this.markActivity(session);
         // The engine writes a noise as a space.
         if (event.text.trim() !== "") {
+          session.lastWordsAt = this.options.clock.now();
           this.userReacted(session);
           this.options.tasks.userSpoke();
           this.options.announcements.userSpoke(session.id);
@@ -740,6 +769,13 @@ export class VoiceSessionManager implements VoiceSessions {
         session.confirmations.assistantSpoke();
       }
       this.options.announcements.heardSpeech(session.id);
+      return;
+    }
+    if (event.type === "request") {
+      // The voice model hands the same request over again when the answer is late.
+      const askedMore = goesOn(session);
+      session.requestedAt = this.options.clock.now();
+      if (askedMore) release(session, true);
       return;
     }
     if (event.type === "request_failed") {
@@ -786,6 +822,12 @@ export class VoiceSessionManager implements VoiceSessions {
     name: string,
     args: unknown,
   ) {
+    if (canBeCut(name, args) && (await this.askedMore(session))) {
+      // "Non, arrête" is about what was not sent, never about the action before.
+      this.lastActions.delete(session.deviceId);
+      session.engineSession.resolveToolCall(callId, UNFINISHED);
+      return;
+    }
     // Checked on every call: a revoked phone must not hear one more thing about T3.
     if (await this.revoked(session.deviceId)) {
       session.engineSession.resolveToolCall(callId, { error: "device_revoked" });
@@ -805,6 +847,33 @@ export class VoiceSessionManager implements VoiceSessions {
     } else {
       session.engineSession.resolveToolCall(callId, result);
     }
+  }
+
+  /**
+   * Holds an action until the user is done, and says whether they asked for more. The voice model
+   * hands a request over at the first pause: the rest would leave as a second message.
+   */
+  private askedMore(session: ActiveSession): Promise<boolean> {
+    const { clock } = this.options;
+    const calledAt = clock.now();
+    return new Promise((resolve) => {
+      let cancel = () => {};
+      const settle = (askedMore: boolean) => {
+        cancel();
+        session.held.delete(settle);
+        resolve(askedMore);
+      };
+      const wait = () => {
+        const doneAt = session.lastWordsAt + DONE_MS;
+        const until = goesOn(session) ? doneAt : Math.min(doneAt, calledAt + GO_ON_MS);
+        const left = until - clock.now();
+        if (session.requestedAt === null || (session.muted && !goesOn(session)) || left <= 0) {
+          settle(false);
+        } else cancel = clock.schedule(left, wait);
+      };
+      session.held.add(settle);
+      wait();
+    });
   }
 
   private async runTool(session: ActiveSession, name: string, args: unknown): Promise<unknown> {
@@ -939,6 +1008,24 @@ export class VoiceSessionManager implements VoiceSessions {
     const shell = this.options.shell();
     return shell === null ? [] : projectNamesOf(shell);
   }
+}
+
+/** Whether a pause can cut the request an action comes from. An answer or a "oui" is short. */
+function canBeCut(tool: string, args: unknown): boolean {
+  const { confirmation, answers_decisions } = (args ?? {}) as Record<string, unknown>;
+  return (
+    (tool === "start_task" && confirmation === undefined) ||
+    (tool === "send_message" && answers_decisions !== true)
+  );
+}
+
+/** Whether the user spoke after what the tools know of. */
+function goesOn(session: ActiveSession): boolean {
+  return session.requestedAt !== null && session.lastWordsAt > session.requestedAt;
+}
+
+function release(session: ActiveSession, askedMore: boolean) {
+  for (const settle of session.held) settle(askedMore);
 }
 
 function messageOf(error: unknown): string {
