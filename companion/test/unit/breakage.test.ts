@@ -237,6 +237,25 @@ describe("the call drops", () => {
     assert.doesNotMatch((await reconnect(run)).join(), /Juste avant/);
   });
 
+  test("after 5 minutes the user hears the last news, and how many others there are", async () => {
+    const threads = ["t1", "t2", "t3"].map((id) => ({ ...RUNNING, id, title: `Page ${id}` }));
+    const { engine, sessions, update, open, wait } = setup(threads);
+    await open();
+    for (const { id } of threads) {
+      update(id, { status: "failed" });
+      await wait(5_000);
+    }
+    await wait(285_000);
+
+    const { sessionId } = (await open()) as { sessionId: string };
+    sessions.handleReconnected("d1", sessionId, 315);
+
+    assert.equal(
+      engine.last.spoken.at(-1),
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «Page t3» a échoué : erreur inconnue. Et 2 autres nouvelles, si tu les veux.",
+    );
+  });
+
   test("the news told to a phone that was gone comes with the next call", {
     todo: true,
   }, async () => {

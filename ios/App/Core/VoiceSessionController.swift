@@ -475,8 +475,9 @@ final class VoiceSessionController {
         return true
     }
 
-    /// Tries for a minute, without Face ID: it is the same conversation. The companion closes
-    /// the old session when it opens the new one.
+    /// Tries for 5 minutes, without Face ID: it is the same conversation. The companion closes
+    /// the old session when it opens the new one. Only the loss and the end of the tries make a
+    /// sound.
     private func reconnect(_ call: VoiceCall) async {
         let lostAt = now()
         self.lostAt = lostAt
@@ -488,7 +489,7 @@ final class VoiceSessionController {
         feedback.play(.lost)
         var failure = SessionFailure.lost
         // The call can be back, and even lost again, after each wait.
-        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 60 {
+        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 5 * 60 {
             do {
                 let offer = try await call.reconnect()
                 let session = try await client.openSession(offer: offer, timeZone: timeZone)

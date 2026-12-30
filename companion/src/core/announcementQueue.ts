@@ -55,8 +55,8 @@ const QUIET_MS = 2_000;
 /** How long a user who cut the assistant has to say something before announcements go on. */
 const FLOOR_MS = 15_000;
 
-/** How long what was told can be told again to a phone that lost its call meanwhile. */
-const TOLD_AGAIN_MS = 3 * 60_000;
+/** How long what was told can be told again to a phone that lost its call meanwhile. The app tries for 5 minutes. */
+const TOLD_AGAIN_MS = 6 * 60_000;
 
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;

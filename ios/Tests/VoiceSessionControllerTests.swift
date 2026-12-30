@@ -796,7 +796,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertFalse(call.hungUp)
     }
 
-    func testALostCallGivesUpAfterAMinuteWithASound() async {
+    func testALostCallGivesUpAfterFiveMinutesWithASound() async {
         await startLiveSession()
 
         await call.emit(.lost)
@@ -804,7 +804,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .idle)
         XCTAssertEqual(controller.lastFailure, .network(.cannotConnectToHost))
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(call.reconnections, 30)
+        XCTAssertEqual(call.reconnections, 150)
         XCTAssertEqual(feedback.sounds, [.start, .lost, .gaveUp])
         XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
     }

@@ -81,8 +81,8 @@ final class BreakageTests: XCTestCase {
 
         await call.emit(.lost)
 
-        XCTExpectFailure("The app gives up after a minute.")
         XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(feedback.sounds, [.start, .lost, .start])
     }
 
     func testACallLostWithTheQuotaDoesNotBlameTheConnection() async {

@@ -149,6 +149,9 @@ const BUDGET_WARNING_SHARE = 0.8;
 /** T3 gives a question in a few milliseconds. A slower T3 must not hold the first words. */
 const READ_REQUEST_MS = 500;
 
+/** More news than this after a drop would be a long speech: only the last one is told. */
+const MISSED_NEWS_MAX = 2;
+
 /** A request takes less than this, from the user's words to its answer. */
 const REQUEST_MS = 60_000;
 
@@ -242,13 +245,17 @@ export class VoiceSessionManager implements VoiceSessions {
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
+    const words = [RECONNECTED];
     // The call can drop before the user hears what was done.
     const last = this.lastActionSince(deviceId, lostAt);
     if (last !== null) {
-      missed.unshift(`Juste avant, ${doneIn(last)}`);
+      words.push(`Juste avant, ${doneIn(last)}`);
       last.until = this.options.clock.now() + CANCEL_WINDOW_MS;
     }
-    this.say(session, [RECONNECTED, ...missed].join(" "));
+    if (missed.length <= MISSED_NEWS_MAX) words.push(...missed);
+    else
+      words.push(...missed.slice(-1), `Et ${missed.length - 1} autres nouvelles, si tu les veux.`);
+    this.say(session, words.join(" "));
     return true;
   }
 
