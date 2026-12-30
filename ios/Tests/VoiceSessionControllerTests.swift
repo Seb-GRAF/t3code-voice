@@ -653,18 +653,33 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.user), .idle])
     }
 
-    func testSayingFinEndsTheSessionWithoutAskingTheCompanionAgain() async {
+    func testSayingFinEndsTheSessionWithoutASound() async {
         // "fin" or "c'est bon, merci": the voice model calls end_session and the companion
         // closes the session itself.
         await startLiveSession()
+        transport.responses = [response(200, json: #"{"problem":null}"#)]
 
         await call.emit(.sessionClosed)
 
         XCTAssertEqual(controller.state, .idle)
+        XCTAssertNil(controller.lastFailure)
         XCTAssertTrue(call.hungUp)
-        // The opening and the "connected" event, but no DELETE.
-        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST"])
+        // The opening, the "connected" event and why it ended, but no DELETE.
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST", "GET"])
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.voice), .idle])
+        XCTAssertEqual(feedback.sounds, [.start])
+    }
+
+    func testTheAppSaysThatTheCompanionStoppedWhenItIsAlreadyGone() async {
+        await startLiveSession()
+        transport.responses = [response(502)]
+
+        await call.emit(.sessionClosed)
+
+        XCTAssertEqual(
+            controller.lastFailure,
+            .companion(.voiceUnavailable(CallProblem(reason: .stopping, backAt: nil)))
+        )
     }
 
     func testACallLostBeforeItIsLiveEndsTheSessionAndClosesItOnTheCompanion() async {

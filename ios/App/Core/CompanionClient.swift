@@ -183,6 +183,17 @@ struct CompanionClient {
         }
     }
 
+    /// Why the companion or the voice engine ended the conversation. Nil when the user did.
+    func problem(of session: OpenedSession) async throws -> CallProblem? {
+        let response = try await sendWithToken(
+            method: "GET",
+            path: "sessions/\(session.id)",
+            connection: newestConnection(of: session)
+        )
+        guard response.status == 200 else { throw commonError(response) }
+        return try Self.decoder.decode(EndAnswer.self, from: response.body).problem
+    }
+
     /// Ends the conversation on the companion. A session it no longer has is already ended.
     func closeSession(_ session: OpenedSession) async throws {
         let connection = newestConnection(of: session)
@@ -359,6 +370,10 @@ private struct EventBody: Encodable {
 private struct SessionAnswer: Decodable {
     let sessionId: String
     let sdp: String
+}
+
+private struct EndAnswer: Decodable {
+    let problem: CallProblem?
 }
 
 /// What the app tells the companion about its session (`POST /sessions/:id/events`).

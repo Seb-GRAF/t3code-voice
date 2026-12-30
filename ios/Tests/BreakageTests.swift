@@ -56,13 +56,12 @@ final class BreakageTests: XCTestCase {
 
     func testACallTheCompanionClosesIsHeard() async {
         await startLiveSession()
-        let sounds = feedback.sounds
+        transport.responses = [response(200, json: #"{"problem":{"reason":"quota","backAt":null}}"#)]
 
-        // The service stops, T3 refuses its token, or the voice engine ends the call.
         await call.emit(.sessionClosed)
 
-        XCTExpectFailure("The app takes it for a \"fin\" of the user.")
-        XCTAssertNotEqual(feedback.sounds, sounds)
+        XCTAssertEqual(feedback.sounds, [.start, .gaveUp])
+        XCTAssertEqual(controller.lastFailure, .companion(.voiceUnavailable(CallProblem(reason: .quota, backAt: nil))))
     }
 
     func testACallComesBackAfterATunnelOfTwoMinutes() async {

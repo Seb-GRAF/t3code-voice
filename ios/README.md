@@ -53,8 +53,8 @@ When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling bee
 Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
 back, with the news you missed (the last one, when there are more than two). It no longer knows what you said before. The microphone is
 open again if you had left it open. If the network does not come back, three falling beeps
-say that the conversation is over. You hear them also when a conversation does not start, and the
-app shows why.
+say that the conversation is over. You hear them also when a conversation does not start, or
+ends without you, and the app shows why.
 
 ## Settings
 

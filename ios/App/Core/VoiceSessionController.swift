@@ -35,10 +35,10 @@ enum SessionState: Equatable {
 enum EndReason: Equatable {
     /// The End button, in the app or on the Live Activity.
     case user
-    /// `session.closed` arrived: the companion closed it. Most often the voice model ended it
+    /// `session.closed` arrived, and nothing went wrong. Most often the voice model ended it
     /// ("fin", "c'est bon, merci"), but the companion also closes it after a silence, at the
-    /// daily budget, when the device is revoked, when `serve` stops, or when a newer session
-    /// replaces it. The phone cannot tell these apart: the assistant says why first.
+    /// daily budget, when the device is revoked, or when a newer session replaces it: the
+    /// assistant says why first.
     case voice
     case error(SessionFailure)
 }
@@ -425,7 +425,7 @@ final class VoiceSessionController {
             if microphoneOpen { try? await client.send(.unmute, in: session) }
             if let text = waitingText, await deliver(text) { waitingText = nil }
         case .sessionClosed:
-            await finish(.voice)
+            await sessionClosed(call)
         case .userSpeaks:
             stopActing()
         case .assistantActs:
@@ -464,6 +464,28 @@ final class VoiceSessionController {
             captions.hear(text)
         case .word(.user, _, _, _):
             break
+        }
+    }
+
+    /// The user said "fin", or something went wrong: only the companion knows.
+    private func sessionClosed(_ call: VoiceCall) async {
+        guard let session else { return }
+        show(.ending(.voice))
+        call.setMuted(true)
+        lostAt = nil
+        stopActing()
+        var problem: CallProblem?
+        do {
+            problem = try await client.problem(of: session)
+        } catch CompanionError.unreachable {
+            // It stopped just after it closed the session.
+            problem = CallProblem(reason: .stopping, backAt: nil)
+        } catch {}
+        guard call === self.call else { return }
+        if let problem {
+            await giveUp(call, .companion(.voiceUnavailable(problem)))
+        } else {
+            await finish(.voice)
         }
     }
 
@@ -570,11 +592,11 @@ final class VoiceSessionController {
     /// Closes the microphone at once, then the session on the companion if it has one.
     /// While the companion is still opening it, `start()` closes it when its answer arrives.
     private func finish(_ reason: EndReason) async {
-        guard state == .connecting || state == .reconnecting || state.isLive else { return }
+        guard let call else { return }
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
-        call?.hangUp()
-        call = nil
+        call.hangUp()
+        self.call = nil
         lostAt = nil
         cut = nil
         stopActing()
