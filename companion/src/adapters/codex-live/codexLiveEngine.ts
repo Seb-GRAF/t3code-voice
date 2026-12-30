@@ -139,6 +139,10 @@ class CodexLiveSession implements VoiceSession {
   private readonly pendingCalls = new Map<string, (result: WireJson) => void>();
   /** The last answer worth speaking in each running turn of the thread, by turn id. */
   private readonly answers = new Map<string, string>();
+  /** The turns of the thread under way: the user waits for their answer. */
+  private readonly turns = new Set<string>();
+  /** The state of the tasks that changed during a turn, or null. */
+  private heldTasks: string | null = null;
   private resolveSdp: (sdp: string) => void = () => {};
   private rejectSdp: (error: Error) => void = () => {};
   private ended = false;
@@ -167,6 +171,8 @@ class CodexLiveSession implements VoiceSession {
       transport: { type: "webrtc", sdp: request.sdpOffer },
       version: "v3",
       clientManagedHandoffs: true,
+      // By default the voice model announces each request it hands over, then says it again.
+      delegationAckFiller: false,
       includeStartupContext: false,
       // Replaces Codex's own voice prompt (a coding companion) with ours.
       prompt: request.instructions,
@@ -209,8 +215,13 @@ class CodexLiveSession implements VoiceSession {
     );
   }
 
+  /**
+   * The voice model tells a state that changes while it waits for an answer, then mixes both:
+   * "Pour «Migration», j'ai répondu oui", when the yes went to another task.
+   */
   updateTasks(tasks: string): void {
-    this.instruct(tasks);
+    if (this.turns.size > 0) this.heldTasks = tasks;
+    else this.instruct(tasks);
   }
 
   /**
@@ -295,6 +306,9 @@ class CodexLiveSession implements VoiceSession {
             : { type: "speech", speaker: "assistant" },
         );
         return;
+      case "turn/started":
+        this.turns.add(params.turn.id);
+        return;
       case "item/completed": {
         const spoken = speakableAnswer(params.item);
         if (spoken !== undefined && typeof params.turnId === "string") {
@@ -306,6 +320,11 @@ class CodexLiveSession implements VoiceSession {
         const turnId = params.turn?.id;
         const answer = this.answers.get(turnId);
         this.answers.delete(turnId);
+        this.turns.delete(turnId);
+        if (this.turns.size === 0 && this.heldTasks !== null) {
+          this.instruct(this.heldTasks);
+          this.heldTasks = null;
+        }
         if (answer !== undefined) this.speak(answer);
         return;
       }

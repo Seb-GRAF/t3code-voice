@@ -170,7 +170,8 @@ plain.
 
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
 time it changes, so it answers "qu'est-ce qui tourne ?" or "fais-moi le point" without a tool
-call. The summary of each run holds a result of a few words for that.
+call. A change that comes while the user waits for an answer is told just before that answer.
+The summary of each run holds a result of a few words for that.
 
 On Codex, what agents wrote reaches the voice model and the Codex thread between `<citation>`
 tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
