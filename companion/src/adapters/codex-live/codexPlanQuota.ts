@@ -1,12 +1,18 @@
 // PlanQuota adapter: reads the ChatGPT plan's quota with `account/rateLimits/read`, on a
 // short-lived `codex app-server` (#56).
 
-import { type PlanQuota, PlanQuotaError, type PlanQuotaReading } from "../../ports/planQuota.ts";
+import {
+  type CodexProblem,
+  type PlanQuota,
+  PlanQuotaError,
+  type PlanQuotaReading,
+} from "../../ports/planQuota.ts";
 import {
   ANSWER_TIMEOUT_MS,
   type CodexAppServerOptions,
   type CodexRpc,
   CodexRpcError,
+  CodexVersionError,
   startPinnedCodex,
   type WireJson,
   withTimeout,
@@ -15,6 +21,9 @@ import {
 /** Lengths of the plan's windows, in minutes. */
 const FIVE_HOURS = 300;
 const WEEK = 10_080;
+
+/** JSON-RPC's "invalid request": Codex answers it to a quota read without a ChatGPT login. */
+const INVALID_REQUEST = -32600;
 
 export class CodexPlanQuota implements PlanQuota {
   private readonly options: CodexAppServerOptions;
@@ -38,11 +47,20 @@ export class CodexPlanQuota implements PlanQuota {
       const message = error instanceof Error ? error.message : String(error);
       // Codex starts without a login, then refuses the read with a code only.
       const hint = error instanceof CodexRpcError ? "; is `codex login` done for this user?" : "";
-      throw new PlanQuotaError(`Codex cannot read the plan's quota: ${message}${hint}`);
+      throw new PlanQuotaError(
+        `Codex cannot read the plan's quota: ${message}${hint}`,
+        problemOf(error),
+      );
     } finally {
       rpc?.close();
     }
   }
+}
+
+function problemOf(error: unknown): CodexProblem {
+  if (error instanceof CodexVersionError) return "codex_version";
+  if (error instanceof CodexRpcError && error.code === INVALID_REQUEST) return "codex_login";
+  return "codex_silent";
 }
 
 function readingOf(limits: WireJson): PlanQuotaReading {
@@ -55,6 +73,8 @@ function readingOf(limits: WireJson): PlanQuotaReading {
   return {
     fiveHourPercentLeft: percentLeft(windowOf(FIVE_HOURS)),
     weekPercentLeft: percentLeft(windowOf(WEEK)),
+    fiveHourBackAt: backAt(windowOf(FIVE_HOURS)),
+    weekBackAt: backAt(windowOf(WEEK)),
     // Codex says null means "unknown": only an explicit true lets voice draw from the plan.
     limitReached:
       limits?.ordinaryUsageAllowed !== true || (reachedType !== null && reachedType !== undefined),
@@ -64,4 +84,9 @@ function readingOf(limits: WireJson): PlanQuotaReading {
 function percentLeft(window: WireJson): number | null {
   if (typeof window?.usedPercent !== "number") return null;
   return Math.min(100, Math.max(0, 100 - window.usedPercent));
+}
+
+function backAt(window: WireJson): string | null {
+  if (typeof window?.resetsAt !== "number") return null;
+  return new Date(window.resetsAt * 1_000).toISOString();
 }

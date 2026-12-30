@@ -2,6 +2,7 @@
 
 import type { AccountVoices } from "./accountVoices.ts";
 import type { PushAddress } from "./deviceAuth.ts";
+import type { CodexProblem } from "./planQuota.ts";
 import type { AgentRequest, AttachedImage, Attachment, ImageFile } from "./t3Backend.ts";
 
 export interface ApiServerOptions {
@@ -67,6 +68,8 @@ export interface VoiceSessions {
   open(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult>;
   /** Ends the device's session. False when the device has no session with this id. */
   close(deviceId: string, sessionId: string): Promise<boolean>;
+  /** Why this session of the device ended, or null when the user or a limit ended it. */
+  problemOf(deviceId: string, sessionId: string): CallProblem | null;
   /** An event from the app about its session. False when the device has no session with this id. */
   handleEvent(deviceId: string, sessionId: string, event: SessionEvent): boolean;
   /**
@@ -102,10 +105,21 @@ export interface OpenSessionRequest {
   timeZone: string | null;
 }
 
+/**
+ * Why the companion opens no session, or ended one the user did not end, for the app to say what
+ * they can do. `stopping` is `serve` that stops, `engine_closed` the voice engine that ended the
+ * session by itself.
+ */
+export interface CallProblem {
+  reason: "quota" | CodexProblem | "stopping" | "engine_closed";
+  /** When enough of the plan's quota is back (ISO date), or null when it is not known. */
+  backAt: string | null;
+}
+
 export type OpenSessionResult =
   | { status: "opened"; sessionId: string; sdpAnswer: string }
-  /** No voice engine is configured (no OpenAI key). */
-  | { status: "unavailable" }
+  /** No engine can be used now. */
+  | { status: "unavailable"; problem: CallProblem }
   /** The engine refused or could not be reached. */
   | { status: "failed" }
   /** Today's voice sessions already cost the daily budget. */

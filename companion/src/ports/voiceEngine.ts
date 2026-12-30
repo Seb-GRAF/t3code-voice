@@ -34,6 +34,11 @@ export type VoiceEvent =
    */
   | { type: "speech"; speaker: "user"; text: string }
   | { type: "speech"; speaker: "assistant" }
+  /**
+   * The engine gave up on what the user asked, and says nothing of it. The tools it called before
+   * did their work.
+   */
+  | { type: "request_failed"; cause: "quota" | "codex_login" | "other" }
   /** The session ended, by the companion, the phone or the engine. Sent once. */
   | { type: "closed"; reason: "closed" | "failed" };
 

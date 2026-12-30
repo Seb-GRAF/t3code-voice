@@ -39,7 +39,7 @@ The microphone is closed when a conversation starts, unless you chose another mo
 
 It stays open until you close it: anything said near you can then reach the assistant. Only
 taking out the AirPods closes it for you, so that the iPhone's own microphone does not take
-over. A short high beep says that it is open, a short low one that it is closed. For a press on
+over. When you put them back, the low beep says that it is still closed. A short high beep says that it is open, a short low one that it is closed. For a press on
 the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
 microphone is closed.
 
@@ -48,10 +48,13 @@ for 10 seconds at most. They stop when the assistant tells it. A task that runs 
 sound.
 
 When the network drops (a tunnel, or from Wi-Fi to 5G), you hear two falling beeps about
-9 seconds later, and the Live Activity shows "Reconnexion…". The app tries again for a minute.
+9 seconds later, and the Live Activity shows "Reconnexion…". The app tries again for
+5 minutes, without a sound.
 Once it is back, without Face ID, you hear the start sound, and the assistant says that it is
-back, with the news you missed. It no longer knows what you said before. The microphone is
-open again if you had left it open. If the network does not come back, three falling beeps say that the conversation is over.
+back, with the news you missed (the last one, when there are more than two). It no longer knows what you said before. The microphone is
+open again if you had left it open. If the network does not come back, three falling beeps
+say that the conversation is over. You hear them also when a conversation does not start, or
+ends without you, and the app shows why.
 
 ## Settings
 

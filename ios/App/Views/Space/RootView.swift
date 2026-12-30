@@ -101,7 +101,7 @@ private struct CallEffects: View {
                 // The companion also says which thread another iPhone's call talks about.
                 if state == .connecting || state == .idle { store.clearFocus() }
                 guard state == .idle else { return }
-                if session.lastFailure == .companionUnreachable { Task { await store.retry() } }
+                if session.lastFailure?.isUnreachable == true { Task { await store.retry() } }
                 if let text = session.takeWaitingText() { space.callText = text }
             }
             .onChange(of: store.focus) { _, focus in

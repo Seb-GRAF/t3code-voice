@@ -22,6 +22,9 @@
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <!-- In seconds. The assistant says that it stops, then its call closes: 5 s, the default, is too short. -->
+  <key>ExitTimeOut</key>
+  <integer>15</integer>
   <!-- Files the companion creates are private to the user (077 in octal). -->
   <key>Umask</key>
   <integer>63</integer>

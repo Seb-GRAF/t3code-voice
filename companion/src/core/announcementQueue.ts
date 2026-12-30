@@ -26,7 +26,8 @@ export interface AnnouncementQueueOptions {
 
 /** What the queue needs from a voice session. */
 export interface SpeakingSession {
-  speak(text: string): void;
+  /** Says the news of these threads. */
+  speak(text: string, threadIds: string[]): void;
   /** IANA time zone of the device, for the times an announcement says. */
   timeZone: string;
 }
@@ -55,8 +56,8 @@ const QUIET_MS = 2_000;
 /** How long a user who cut the assistant has to say something before announcements go on. */
 const FLOOR_MS = 15_000;
 
-/** How long what was told can be told again to a phone that lost its call meanwhile. */
-const TOLD_AGAIN_MS = 3 * 60_000;
+/** How long what was told can be told again to a phone that lost its call meanwhile. The app tries for 5 minutes. */
+const TOLD_AGAIN_MS = 6 * 60_000;
 
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;
@@ -239,6 +240,7 @@ export class AnnouncementQueue {
     const nowDate = new Date(now);
     session.speak(
       items.map((item) => spokenAnnouncement(item, session.timeZone, nowDate)).join(" "),
+      items.map((item) => item.threadId),
     );
     session.lastSpeechAt = now;
     for (const item of items) this.recordTold(item);

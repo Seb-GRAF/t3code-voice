@@ -193,9 +193,12 @@ describe("the state of the tasks", () => {
       threads: [
         { ...running, status: "completed", updatedAt },
         thread("t3", { projectId: "p1", title: "CI", status: "failed", updatedAt }),
+        thread("t4", { projectId: "p1", title: "Docs", status: "completed", updatedAt }),
         asks("t2", "Base", "user_input"),
       ],
     });
+    const summary = { result: "corrigés", short: "Les tests passent.", decisions: [] };
+    run.registry.saveSummary("t1", `completed:${updatedAt}`, summary, null);
     run.backend.requests.set("request of t2", {
       type: "questions",
       questions: [
@@ -213,7 +216,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Bon, depuis ton dernier appel, «Tests», c'est plié. «CI» a échoué. «Base» te demande : Quelle base ? Au choix : Postgres ou SQLite.",
+      "Salut ! Bon, depuis ton dernier appel, «Tests», c'est plié. «Docs» a fini, mais je n'ai pas pu lire sa réponse. «CI» a échoué. «Base» te demande : Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 
@@ -664,7 +667,7 @@ describe("ending a session", () => {
 
 describe("stopping the companion", () => {
   test("a session still opening when the companion stops is closed too, and no new one opens", async () => {
-    const { engine, sessions } = setup();
+    const { engine, sessions, clock } = setup();
     let answer = () => {};
     engine.answerGate = new Promise((resolve) => {
       answer = resolve;
@@ -675,22 +678,27 @@ describe("stopping the companion", () => {
     const stopping = sessions.closeAll();
     answer();
     await opening;
+    await settle();
+    clock.advance(5_000);
     await stopping;
 
     assert.equal(engine.last.closed, true);
     engine.answerGate = null;
     assert.deepEqual(await sessions.open("d2", { sdpOffer: "v=0 offer", timeZone: null }), {
-      status: "unavailable",
+      status: "failed",
     });
     assert.equal(engine.sessions.length, 1);
   });
 
   test("closeAll ends every open session, so none keeps costing", async () => {
-    const { engine, sessions } = setup();
+    const { engine, sessions, clock } = setup();
     await openOne(sessions, { deviceId: "d1" });
     await openOne(sessions, { deviceId: "d2" });
 
-    await sessions.closeAll();
+    const stopping = sessions.closeAll();
+    await settle();
+    clock.advance(5_000);
+    await stopping;
 
     assert.deepEqual(
       engine.sessions.map((session) => session.closed),
@@ -771,7 +779,7 @@ describe("failures and logs", () => {
     ]);
   });
 
-  test("with no engine configured, sessions are unavailable", async () => {
+  test("with no engine configured, no session opens", async () => {
     const sessions = new VoiceSessionManager({
       engine: null,
       shell: () => null,
@@ -785,7 +793,7 @@ describe("failures and logs", () => {
     });
 
     assert.deepEqual(await sessions.open("d1", { sdpOffer: "v=0", timeZone: null }), {
-      status: "unavailable",
+      status: "failed",
     });
   });
 

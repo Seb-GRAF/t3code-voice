@@ -72,14 +72,19 @@ Routes:
   has one session at most: a new `POST /sessions` closes the one it still had. Errors:
   `400` `invalid_offer`, `403` `budget_reached` (today's API sessions cost the daily
   budget, and Codex cannot be used), `502` `voice_engine_failed` (OpenAI refused or cannot
-  be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
+  be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used). The last one
+  says why: `reason` is `quota` (too little of the plan is left; `backAt` is when enough is
+  back, or null), `codex_login` (Codex is not logged in to ChatGPT), `codex_version` (Codex is
+  not a tested version) or `codex_silent` (Codex does not answer, or cannot reach OpenAI).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
-  its first words: what finished since the last call, how much runs, and what waits. When
+  its first words: what finished since the last call, how much runs, and what waits; and once a
+  day, from 7 days before, that the token of T3 expires. When
   one task waits, it reads its question with the options, or what its permission request
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
   connection dropped (the assistant then says that it is back, and tells again the news
-  it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
+  it told to nobody in these last seconds, the last one only when there are more than two, and
+  names the task it started or wrote to meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
   the assistant: the app plays nothing more of the answer, the voice model drops it, and the
   news wait until the user spoke, 15 s at most. It answers `204`, `400`
@@ -114,6 +119,10 @@ Routes:
   date>"}`; a date that is over ends the pause. It answers `204`, or `400` `invalid_date`. When
   the pause ends, the threads that still wait or that failed meanwhile are sent, unless a voice
   session told them.
+- `GET /sessions/:id` tells the app why its session ended: `{"problem": null}` when the user or
+  one of the limits below ended it, or `{"problem": {"reason", "backAt"}}`, with the reasons of
+  `POST /sessions`, `stopping` (the companion stops) or `engine_closed` (the voice engine ended it
+  by itself).
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
@@ -208,8 +217,9 @@ During a session the companion answers the voice model's tools from T3's state:
   name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
   after the agent's current turn, `steer` into it. An answer to decisions the app already
   answered is not sent (`no_longer_waits`);
-- `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
-  started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
+- `cancel_last_action` undoes the last start or message, within 60 s, or 60 s after a call
+  that dropped is back ("non, arrête"): a started thread is stopped (its run interrupted, its
+  queued runs cancelled) and archived,
   a waiting message is taken back from the queue, a message that started an idle thread
   interrupts its run. An undo that failed can be asked again within the 60 s. A steered message, or
   one the agent already took, answers `too_late`;
@@ -222,7 +232,8 @@ During a session the companion answers the voice model's tools from T3's state:
   sign-in answers `answer_in_t3`;
 - `answer_request` sends the user's answers, one list per question: options by their label,
   or the user's own words where the question takes them. An answer that fits no option sends
-  nothing (`unknown_option`);
+  nothing (`unknown_option`). So does one to a question that changed since the user heard it
+  (`question_changed`): the assistant reads the new one;
 - `decide_permission` refuses a permission at once, or allows that one request after a "oui";
 - `unfollow_thread` silences a task: its news is no longer announced. `follow_thread`
   announces it again. Two threads with one title are offered as "<title> sur <project>";
@@ -310,13 +321,16 @@ thread, by voice or in T3, or dismisses it there.
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:
 the companion checks the device before each tool call and every 30 s, and closes the
 session of a revoked one. When `serve` stops, it closes every session, those still opening
-included. If the companion's control channel to GPT-Live drops, it attaches again (after
+included, 5 s after the assistant said so. If the companion's control channel to GPT-Live drops, it attaches again (after
 1, 2 and 4 s) before it gives up. A new channel is usable once it has stayed up 10 s; until
 then, tool results wait, and a drop counts as a failed attach. While a session closes, a
 channel is used as soon as it attaches: the queued events go out on the first new channel,
 then the close; the close is sent again on each new channel until OpenAI confirms it, 20 s
 at most after the first close sent. The logs say when a session opens and ends, and what it
 cost, never what was said, asked or answered.
+
+When Codex fails a request, the assistant says so, after the task it had started for it. When the
+plan's quota is gone or Codex is logged out, the session then ends.
 
 A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 20 minutes
 (`voice.idleMinutesWhileTasksRun`) while a task runs. While T3 is away, the limit
@@ -366,7 +380,8 @@ reports, the 5-hour window and the week; some plans have the week only:
 
 The log line of each choice gives the reason, for example
 `t3-voice: no plan engine for device d1: 15 % of the plan's quota is left, under 20 %.`
-Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`: set a low
+Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`, or `502`
+`voice_engine_failed` when Codex fails to open the session: set a low
 `voice.minPlanQuotaPercent` to keep voice until the quota is nearly used up.
 
 Codex is a server requirement for voice on the plan: install it (`npm install -g

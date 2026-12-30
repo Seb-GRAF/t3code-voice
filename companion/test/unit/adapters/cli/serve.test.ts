@@ -30,6 +30,7 @@ import {
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
+  planQuota,
   settle,
 } from "../../fakePorts.ts";
 
@@ -141,7 +142,11 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     listenOptions,
     activity,
     done,
-    stop: () => stop(),
+    /** Also lets the goodbye of the open sessions pass. */
+    stop: () => {
+      stop();
+      settle().then(() => clock.advance(5_000));
+    },
     isClosed: () => closed,
   };
 }
@@ -519,7 +524,7 @@ describe("voice sessions", () => {
       voice: { codexModel: "gpt-5.6-sol", acceptedCodexVersions: ["0.164.0"] },
     };
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 50, limitReached: false };
+    run.planQuota.reading = planQuota(50, 50);
     await settle();
 
     const result = await run.started[0]?.voiceSessions.open("d1", {
@@ -540,7 +545,7 @@ describe("voice sessions", () => {
     const store = setUpStore();
     store.config = { t3: { baseUrl: "http://127.0.0.1:3773" }, voice: { minPlanQuotaPercent: 60 } };
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 90, limitReached: false };
+    run.planQuota.reading = planQuota(50, 90);
     await settle();
 
     await run.started[0]?.voiceSessions.open("d1", { sdpOffer: "v=0", timeZone: null });
@@ -555,7 +560,7 @@ describe("voice sessions", () => {
     const store = setUpStore();
     store.openAiKey = null;
     const run = serve(store);
-    run.planQuota.reading = { fiveHourPercentLeft: 50, weekPercentLeft: 50, limitReached: false };
+    run.planQuota.reading = planQuota(50, 50);
     await settle();
 
     const result = await run.started[0]?.voiceSessions.open("d1", {
@@ -574,11 +579,7 @@ describe("voice sessions", () => {
       const store = setUpStore();
       store.openAiKey = openAiKey;
       const run = serve(store);
-      run.planQuota.reading = {
-        fiveHourPercentLeft: null,
-        weekPercentLeft: 63,
-        limitReached: false,
-      };
+      run.planQuota.reading = planQuota(null, 63);
       await settle();
       const left = await run.started[0]?.planQuota();
       run.stop();
@@ -603,7 +604,10 @@ describe("voice sessions", () => {
       timeZone: null,
     });
 
-    assert.deepEqual(result, { status: "unavailable" });
+    assert.deepEqual(result, {
+      status: "unavailable",
+      problem: { reason: "codex_silent", backAt: null },
+    });
     assert.deepEqual(run.summarizers, []);
     assert.ok(
       run.lines.includes(

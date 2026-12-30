@@ -59,7 +59,7 @@ final class AppModel: ObservableObject {
                 pairingStatus = .failed("Trop d'essais. Réessaie dans \(waitingTime(seconds)).")
             }
         } catch {
-            pairingStatus = .failed("Le companion ne répond pas. Vérifie son adresse et ta connexion.")
+            pairingStatus = .failed(companionMessage(for: error))
         }
     }
 

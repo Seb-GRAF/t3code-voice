@@ -35,56 +35,54 @@ enum SessionState: Equatable {
 enum EndReason: Equatable {
     /// The End button, in the app or on the Live Activity.
     case user
-    /// `session.closed` arrived: the companion closed it. Most often the voice model ended it
+    /// `session.closed` arrived, and nothing went wrong. Most often the voice model ended it
     /// ("fin", "c'est bon, merci"), but the companion also closes it after a silence, at the
-    /// daily budget, when the device is revoked, when `serve` stops, or when a newer session
-    /// replaces it. The phone cannot tell these apart: the assistant says why first.
+    /// daily budget, when the device is revoked, or when a newer session replaces it: the
+    /// assistant says why first.
     case voice
     case error(SessionFailure)
 }
 
 enum SessionFailure: Equatable {
     case microphoneDenied
-    case unauthorized
-    case limited
-    case voiceUnavailable
-    case voiceEngineFailed
-    /// Today's sessions cost the companion's daily budget.
-    case budgetReached
-    case companionUnreachable
-    /// The companion answered with a status the app does not expect.
-    case companionRefused(status: Int)
+    case companion(CompanionError)
+    /// No answer came from the companion.
+    case network(URLError.Code)
     /// WebRTC could not make the offer or apply the answer.
     case callFailed
-    /// The connection to the voice engine dropped.
+    /// The connection to the voice engine dropped, or none could be made.
     case lost
 
     var message: String {
         switch self {
-        case .microphoneDenied: "Autorise le micro dans Réglages > T3 Voice."
-        case .unauthorized: "Le companion a refusé cet iPhone. Appaire-le de nouveau."
-        case .limited: "Trop de requêtes. Réessaie dans un instant."
-        case .voiceUnavailable: "La voix est désactivée sur le companion : il n'a pas de clé OpenAI."
-        case .voiceEngineFailed: "OpenAI n'a pas ouvert la session. Réessaie dans un instant."
-        case .budgetReached: "Le budget voix du jour est atteint. Réessaie demain."
-        case .companionUnreachable: "Le companion ne répond pas."
-        case let .companionRefused(status): "Le companion a répondu une erreur (\(status))."
-        case .callFailed: "La connexion audio n'a pas pu s'établir."
-        case .lost: "La connexion audio a été coupée."
+        case .microphoneDenied: "Autorise le micro dans Réglages > Apps > T3 Voice."
+        case let .companion(error): companionMessage(for: error)
+        case let .network(code): companionMessage(for: URLError(code))
+        case .callFailed: "Le son n'a pas démarré. Si un autre appel est en cours, termine-le, puis réessaie."
+        case .lost: "Le son ne passe pas sur ce réseau. Change de réseau, puis rappelle."
         }
+    }
+
+    /// Another try would get the same answer.
+    var isFinal: Bool {
+        switch self {
+        case .companion(.notPaired), .companion(.unauthorized), .companion(.budgetReached): true
+        case let .companion(.voiceUnavailable(problem)): problem.reason != .codexSilent
+        default: false
+        }
+    }
+
+    var isUnreachable: Bool {
+        if case .network = self { true } else { self == .companion(.unreachable) }
     }
 
     init(_ error: Error) {
         switch error {
         case VoiceCallError.microphoneDenied: self = .microphoneDenied
         case VoiceCallError.failed: self = .callFailed
-        case CompanionError.unauthorized, CompanionError.notPaired: self = .unauthorized
-        case CompanionError.limited: self = .limited
-        case CompanionError.voiceUnavailable: self = .voiceUnavailable
-        case CompanionError.voiceEngineFailed: self = .voiceEngineFailed
-        case CompanionError.budgetReached: self = .budgetReached
-        case let CompanionError.unexpected(status): self = .companionRefused(status: status)
-        default: self = .companionUnreachable
+        case let error as CompanionError: self = .companion(error)
+        case let error as URLError: self = .network(error.code)
+        default: self = .companion(.unreachable)
         }
     }
 }
@@ -161,7 +159,7 @@ enum SessionSound {
     case microphoneClosed
     /// The connection dropped, and the app tries to get it back.
     case lost
-    /// The app could not get the connection back.
+    /// The call did not start, or ended without the user.
     case gaveUp
 }
 
@@ -218,6 +216,8 @@ final class VoiceSessionController {
     private var session: OpenedSession?
     /// What the user last asked for. A call that comes back after a network loss finds it again.
     private var microphoneOpen = false
+    /// The headset went away with the microphone open: nobody heard the sound that says it closed.
+    private var closedByHeadset = false
     /// What the user typed before the call could take it.
     private var waitingText: String?
     private var resultArrived = false
@@ -282,7 +282,7 @@ final class VoiceSessionController {
         } catch {
             // Once ended, `finish` already closed what it could.
             guard isCurrent(call) else { return }
-            await finish(.error(SessionFailure(error)))
+            await giveUp(call, SessionFailure(error))
         }
     }
 
@@ -427,7 +427,7 @@ final class VoiceSessionController {
             if microphoneOpen { try? await client.send(.unmute, in: session) }
             if let text = waitingText, await deliver(text) { waitingText = nil }
         case .sessionClosed:
-            await finish(.voice)
+            await sessionClosed(call)
         case .userSpeaks:
             stopActing()
         case .assistantActs:
@@ -446,14 +446,21 @@ final class VoiceSessionController {
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
             output = call.output
             if output != .speaker { showSpeaker(false) }
+            if closedByHeadset, output == .airPods || output == .headset {
+                closedByHeadset = false
+                feedback.play(.microphoneClosed)
+            }
         case .lost:
             if state.isLive {
                 await reconnect(call)
             } else if state == .connecting {
-                await finish(.error(.lost))
+                await giveUp(call, .lost)
             }
         case .headsetLost:
-            // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
+            // Muted rather than going on with the phone's own microphone (spec #15, "Audio"), also
+            // when a lost call comes back.
+            closedByHeadset = microphoneOpen
+            microphoneOpen = false
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)
@@ -469,6 +476,28 @@ final class VoiceSessionController {
         }
     }
 
+    /// The user said "fin", or something went wrong: only the companion knows.
+    private func sessionClosed(_ call: VoiceCall) async {
+        guard let session else { return }
+        show(.ending(.voice))
+        call.setMuted(true)
+        lostAt = nil
+        stopActing()
+        var problem: CallProblem?
+        do {
+            problem = try await client.problem(of: session)
+        } catch CompanionError.unreachable {
+            // It stopped just after it closed the session.
+            problem = CallProblem(reason: .stopping, backAt: nil)
+        } catch {}
+        guard call === self.call else { return }
+        if let problem {
+            await giveUp(call, .companion(.voiceUnavailable(problem)))
+        } else {
+            await finish(.voice)
+        }
+    }
+
     private func deliver(_ text: String) async -> Bool {
         if cutAssistant() { await tellCut() }
         guard let session, (try? await client.say(text, in: session)) == true else { return false }
@@ -477,8 +506,9 @@ final class VoiceSessionController {
         return true
     }
 
-    /// Tries for a minute, without Face ID: it is the same conversation. The companion closes
-    /// the old session when it opens the new one.
+    /// Tries for 5 minutes, without Face ID: it is the same conversation. The companion closes
+    /// the old session when it opens the new one. Only the loss and the end of the tries make a
+    /// sound.
     private func reconnect(_ call: VoiceCall) async {
         let lostAt = now()
         self.lostAt = lostAt
@@ -488,8 +518,9 @@ final class VoiceSessionController {
         call.setMuted(true)
         show(.reconnecting)
         feedback.play(.lost)
+        var failure = SessionFailure.lost
         // The call can be back, and even lost again, after each wait.
-        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 60 {
+        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 5 * 60 {
             do {
                 let offer = try await call.reconnect()
                 let session = try await client.openSession(offer: offer, timeZone: timeZone)
@@ -499,15 +530,24 @@ final class VoiceSessionController {
                 }
                 self.session = session
                 try await call.accept(answer: session.answer)
+                failure = .lost
                 await sleep(10)
             } catch {
+                failure = SessionFailure(error)
+                if failure.isFinal { break }
                 await sleep(2)
             }
         }
         guard self.lostAt == lostAt else { return }
+        await giveUp(call, failure)
+    }
+
+    /// The iPhone can be in a pocket: the user hears that there is no call, then sees why.
+    private func giveUp(_ call: VoiceCall, _ failure: SessionFailure) async {
         feedback.play(.gaveUp)
         await sleep(1)
-        await finish(.error(.lost))
+        guard call === self.call else { return }
+        await finish(.error(failure))
     }
 
     private func playActingSound() {
@@ -525,7 +565,10 @@ final class VoiceSessionController {
         guard case let .live(current) = state, current != muted, let call else { return }
         microphoneOpen = !muted
         let cuts = !muted && cutAssistant()
-        if !muted { stopActing() }
+        if !muted {
+            closedByHeadset = false
+            stopActing()
+        }
         call.setMuted(muted)
         show(.live(muted: muted))
         // iOS plays its own sound for a press on the AirPods.
@@ -561,12 +604,13 @@ final class VoiceSessionController {
     /// Closes the microphone at once, then the session on the companion if it has one.
     /// While the companion is still opening it, `start()` closes it when its answer arrives.
     private func finish(_ reason: EndReason) async {
-        guard state == .connecting || state == .reconnecting || state.isLive else { return }
+        guard let call else { return }
         if case let .error(failure) = reason { lastFailure = failure }
         show(.ending(reason))
-        call?.hangUp()
-        call = nil
+        call.hangUp()
+        self.call = nil
         lostAt = nil
+        closedByHeadset = false
         cut = nil
         stopActing()
         showSpeaker(false)

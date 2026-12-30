@@ -5,6 +5,7 @@
 import type {
   ActivityItem,
   CallPreferences,
+  CallProblem,
   ModelChoice,
   OpenSessionRequest,
   OpenSessionResult,
@@ -13,7 +14,7 @@ import type {
 } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type { SessionLimits } from "../ports/configStore.ts";
-import type { PlanQuota } from "../ports/planQuota.ts";
+import { type PlanQuota, PlanQuotaError } from "../ports/planQuota.ts";
 import type { TaskRegistry, UsageRecord } from "../ports/taskRegistry.ts";
 import type { VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine.ts";
 import { allActivity, finishedSince24Hours, resultOf } from "./activity.ts";
@@ -26,7 +27,13 @@ import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
 import { briefing, tasksState } from "./tasksState.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
-import { ResultWithPhoto, type ToolOutcome, type Undo, type VoiceTasks } from "./voiceTasks.ts";
+import {
+  ResultWithPhoto,
+  type ToolOutcome,
+  type ToolResult,
+  type Undo,
+  type VoiceTasks,
+} from "./voiceTasks.ts";
 
 /** A voice engine that draws from a plan's quota instead of the API key (#56). */
 export interface PlanVoice {
@@ -60,9 +67,21 @@ export interface VoiceSessionManagerOptions {
    * A device that is not paired counts as revoked. A failure counts as revoked too.
    */
   isRevoked(deviceId: string): Promise<boolean>;
+  /** When T3 stops accepting the companion's token (ISO date), or null when it did not say. */
+  t3AccessEndsAt?(): Promise<string | null>;
   clock: Clock;
   /** Operational lines only: never audio, transcripts, prompts or tool results. */
   log(line: string): void;
+}
+
+/** The last start or message of a device, which "non, arrête" can take back. */
+interface LastAction {
+  undo: Undo;
+  result: ToolResult;
+  /** Clock time it was done. */
+  at: number;
+  /** Until when it can be taken back (clock time). */
+  until: number;
 }
 
 interface ActiveSession {
@@ -90,10 +109,10 @@ interface ActiveSession {
   budgetWarned: boolean;
   /** Set once the session said it stops: it closes after the goodbye. */
   stopping: boolean;
+  /** Why it ends, when the user did not end it. */
+  problem: CallProblem | null;
   /** Cancels the close that end_session scheduled, if any. */
   cancelEnd?: () => void;
-  /** How to take back the session's last start or message, and until when (clock time). */
-  lastAction?: { undo: Undo; until: number };
   /** The question the user must answer "oui" to, before a risky action runs. */
   confirmations: Confirmations;
   /** The user's model for the tasks they start, or null for the project's own. */
@@ -113,6 +132,7 @@ const GOODBYE_MS = 5_000;
 const CANCEL_WINDOW_MS = 60_000;
 
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** How often open sessions are checked for a silence and for the budget. */
 const LIMIT_CHECK_MS = 5_000;
@@ -129,6 +149,15 @@ const BUDGET_WARNING_SHARE = 0.8;
 /** T3 gives a question in a few milliseconds. A slower T3 must not hold the first words. */
 const READ_REQUEST_MS = 500;
 
+/** More news than this after a drop would be a long speech: only the last one is told. */
+const MISSED_NEWS_MAX = 2;
+
+/** A request takes less than this, from the user's words to its answer. */
+const REQUEST_MS = 60_000;
+
+/** From this many days before the end of the access to T3, the first call of each day says it. */
+const ACCESS_WARNING_DAYS = 7;
+
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
@@ -136,6 +165,13 @@ const RECONNECTED = "Me revoilà ! La connexion a sauté, et j'ai perdu le fil d
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
+const SERVICE_STOP = "T3 Voice s'arrête. Rappelle dans une minute.";
+const REQUEST_FAILED = {
+  quota: "Je n'ai plus de quota pour finir.",
+  codex_login: "Codex est déconnecté, je ne peux pas finir.",
+  other: "Codex n'a pas répondu, je n'ai pas pu finir.",
+};
+const ENGINE_CLOSED: CallProblem = { reason: "engine_closed", backAt: null };
 const BUDGET_STOP = "Le budget voix du jour est atteint : je coupe la conversation.";
 
 export class VoiceSessionManager implements VoiceSessions {
@@ -144,6 +180,10 @@ export class VoiceSessionManager implements VoiceSessions {
   private readonly byDevice = new Map<string, ActiveSession>();
   /** Per device, the open or close in progress: they run one at a time. */
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** The last session that ended, by device id. */
+  private readonly ended = new Map<string, ActiveSession>();
+  /** By device id: it outlives a session whose connection dropped. */
+  private readonly lastActions = new Map<string, LastAction>();
   /** Set by closeAll: the companion is stopping, so no session opens any more. */
   private stopping = false;
   private cancelRevocationCheck: (() => void) | null = null;
@@ -152,6 +192,8 @@ export class VoiceSessionManager implements VoiceSessions {
   private taskRanWhenLastSeen = false;
   /** When the last conversation ended (ISO date), or null before the first one. */
   private lastEndedAt: string | null = null;
+  /** The last day the user was told that the access to T3 ends soon. */
+  private accessWarnedOn: string | null = null;
 
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
@@ -174,6 +216,8 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     if (event === "connected") {
+      this.lastActions.delete(deviceId);
+      this.options.tasks.callStarted();
       this.sayFirstWords(session);
       return true;
     }
@@ -188,12 +232,30 @@ export class VoiceSessionManager implements VoiceSessions {
     return true;
   }
 
+  problemOf(deviceId: string, sessionId: string): CallProblem | null {
+    // The phone can see the engine end the session first.
+    const open = this.sessionOf(deviceId, sessionId);
+    if (open !== null) return problemAtClose(open);
+    const ended = this.ended.get(deviceId);
+    return ended?.id === sessionId ? ended.problem : null;
+  }
+
   handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
-    this.say(session, [RECONNECTED, ...missed].join(" "));
+    const words = [RECONNECTED];
+    // The call can drop before the user hears what was done.
+    const last = this.lastActionSince(deviceId, lostAt);
+    if (last !== null) {
+      words.push(`Juste avant, ${doneIn(last)}`);
+      last.until = this.options.clock.now() + CANCEL_WINDOW_MS;
+    }
+    if (missed.length <= MISSED_NEWS_MAX) words.push(...missed);
+    else
+      words.push(...missed.slice(-1), `Et ${missed.length - 1} autres nouvelles, si tu les veux.`);
+    this.say(session, words.join(" "));
     return true;
   }
 
@@ -204,6 +266,7 @@ export class VoiceSessionManager implements VoiceSessions {
     session.engineSession.userTyped(text);
     session.confirmations.heard(text);
     this.markActivity(session);
+    this.options.tasks.userSpoke();
     this.options.announcements.userSpoke(session.id);
     this.options.announcements.heardSpeech(session.id);
     return true;
@@ -225,11 +288,23 @@ export class VoiceSessionManager implements VoiceSessions {
   private async sayFirstWords(session: ActiveSession) {
     const { tasks, registry, clock } = this.options;
     const request = await withTimeout(clock, READ_REQUEST_MS, tasks.firstRequest());
+    const warning = await this.accessWarning(session.timeZone);
     const shell = this.options.shell();
     this.say(
       session,
-      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request),
+      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request, warning),
     );
+  }
+
+  private async accessWarning(timeZone: string): Promise<string | null> {
+    const endsAt = await this.options.t3AccessEndsAt?.();
+    const today = dayIn(timeZone, new Date(this.options.clock.now()));
+    if (endsAt == null || this.accessWarnedOn === today) return null;
+    const days = (Date.parse(dayIn(timeZone, new Date(endsAt))) - Date.parse(today)) / DAY_MS;
+    if (days > ACCESS_WARNING_DAYS) return null;
+    this.accessWarnedOn = today;
+    const when = new Intl.RelativeTimeFormat("fr", { numeric: "auto" }).format(days, "day");
+    return `Je perds l'accès à T3 ${when}. D'ici là, relance t3-voice setup sur ton Mac.`;
   }
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
@@ -257,17 +332,22 @@ export class VoiceSessionManager implements VoiceSessions {
     this.cancelLimitCheck?.();
     this.cancelLimitCheck = null;
     await Promise.all([...this.queues.values()]);
+    const sessions = [...this.byDevice.values()];
+    if (sessions.length === 0) return;
+    for (const session of sessions) {
+      session.problem = { reason: "stopping", backAt: null };
+      this.say(session, SERVICE_STOP);
+    }
+    await new Promise<void>((resolve) => this.options.clock.schedule(GOODBYE_MS, resolve));
     await Promise.all(
-      [...this.byDevice.values()].map((session) =>
-        this.close(session.deviceId, session.id).catch(() => {}),
-      ),
+      sessions.map((session) => this.close(session.deviceId, session.id).catch(() => {})),
     );
   }
 
   private async openNow(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult> {
     const { engine: apiEngine, plan } = this.options;
     if ((apiEngine === null && plan === undefined) || this.stopping) {
-      return { status: "unavailable" };
+      return { status: "failed" };
     }
     // One session per device: a new start (after an app crash, say) replaces the old one,
     // which would otherwise keep costing until it ends on its own.
@@ -292,7 +372,8 @@ export class VoiceSessionManager implements VoiceSessions {
 
     // The engine is picked once, here: an open session stays on its engine.
     let chosen: { engine: VoiceEngine; engineSession: VoiceSession } | null = null;
-    if (plan !== undefined && (await this.planAllows(deviceId, plan))) {
+    const problem = plan === undefined ? null : await this.planProblem(deviceId, plan);
+    if (plan !== undefined && problem === null) {
       try {
         chosen = {
           engine: plan.engine,
@@ -305,7 +386,9 @@ export class VoiceSessionManager implements VoiceSessions {
       }
     }
     if (chosen === null) {
-      if (apiEngine === null) return { status: "unavailable" };
+      if (apiEngine === null) {
+        return problem === null ? { status: "failed" } : { status: "unavailable", problem };
+      }
       if (this.spentToday() >= this.options.limits.dailyBudgetUsd) {
         this.options.log(
           `t3-voice: the daily voice budget is reached; no session for ${deviceId}.`,
@@ -346,16 +429,18 @@ export class VoiceSessionManager implements VoiceSessions {
       idleWarnedAt: null,
       budgetWarned: false,
       stopping: false,
+      problem: null,
       newThreadModel: null,
     };
     session = opened;
     this.byDevice.set(deviceId, opened);
     this.options.announcements.openSession(opened.id, {
       // An announcement counts as activity: the silence starts again after it.
-      speak: (text) => {
+      speak: (text, threadIds) => {
         // The decisions it asks came with the summary, not with a change of T3's state.
         this.tasksChanged();
         engineSession.speak(text);
+        for (const threadId of threadIds) this.options.tasks.requestTold(threadId);
         this.markActivity(opened);
       },
       timeZone,
@@ -379,21 +464,24 @@ export class VoiceSessionManager implements VoiceSessions {
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
     this.lastEndedAt = new Date(this.options.clock.now()).toISOString();
+    this.ended.set(session.deviceId, session);
     if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
   }
 
-  /** Whether the plan's quota lets this session open on the plan engine. */
-  private async planAllows(deviceId: string, plan: PlanVoice): Promise<boolean> {
-    let refusal: string | null;
+  /** Why this session cannot open on the plan engine, or null when it can. */
+  private async planProblem(deviceId: string, plan: PlanVoice): Promise<CallProblem | null> {
+    const refused = (why: string) =>
+      this.options.log(`t3-voice: no plan engine for device ${deviceId}: ${why}.`);
     try {
-      refusal = planQuotaRefusal(await plan.quota.read(), plan.minPercentLeft);
+      const refusal = planQuotaRefusal(await plan.quota.read(), plan.minPercentLeft);
+      if (refusal === null) return null;
+      refused(refusal.why);
+      return { reason: "quota", backAt: refusal.backAt };
     } catch (error) {
-      refusal = `the quota is unreadable: ${scrubSecrets(messageOf(error))}`;
+      refused(`the quota is unreadable: ${scrubSecrets(messageOf(error))}`);
+      const reason = error instanceof PlanQuotaError ? error.problem : "codex_silent";
+      return { reason, backAt: null };
     }
-    if (refusal !== null) {
-      this.options.log(`t3-voice: no plan engine for device ${deviceId}: ${refusal}.`);
-    }
-    return refusal === null;
   }
 
   /** While a session is open, checks every 30 s that no open session's device was revoked. */
@@ -569,6 +657,9 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private onEvent(session: ActiveSession, event: VoiceEvent) {
     if (event.type === "closed") {
+      // Still there, so the companion did not end it.
+      if (this.byDevice.get(session.deviceId) === session)
+        session.problem = problemAtClose(session);
       this.forget(session);
       this.saveUsage(session);
       const { minutes, estimatedCostUsd } = usageOf(session, this.options.clock.now());
@@ -589,11 +680,18 @@ export class VoiceSessionManager implements VoiceSessions {
         session.confirmations.heard(event.text);
         this.markActivity(session);
         // The engine writes a noise as a space.
-        if (event.text.trim() !== "") this.options.announcements.userSpoke(session.id);
+        if (event.text.trim() !== "") {
+          this.options.tasks.userSpoke();
+          this.options.announcements.userSpoke(session.id);
+        }
       } else {
         session.confirmations.assistantSpoke();
       }
       this.options.announcements.heardSpeech(session.id);
+      return;
+    }
+    if (event.type === "request_failed") {
+      this.requestFailed(session, event.cause);
       return;
     }
     if (event.type === "tool_call") {
@@ -605,6 +703,29 @@ export class VoiceSessionManager implements VoiceSessions {
         .catch(() => {})
         .finally(() => announcements.toolCallEnded(session.id));
     }
+  }
+
+  /** Without a word, the user would wait for what they asked. */
+  private requestFailed(session: ActiveSession, cause: "quota" | "codex_login" | "other") {
+    if (session.stopping) return;
+    // A thread can have started before the engine gave up: asked again, it would start twice.
+    const last = this.lastActionSince(session.deviceId, this.options.clock.now() - REQUEST_MS);
+    const failed = REQUEST_FAILED[cause];
+    const text = last === null ? failed : `Bon, ${doneIn(last)} ${failed}`;
+    if (cause === "other") {
+      this.say(session, text);
+      return;
+    }
+    // Every other request would fail too.
+    session.problem = { reason: cause, backAt: null };
+    this.stop(session, `${text} Je coupe.`, `a request failed (${cause})`);
+  }
+
+  /** The last start or message of the device, when it was done since `time` (clock time). */
+  private lastActionSince(deviceId: string, time: number): LastAction | null {
+    const last = this.lastActions.get(deviceId);
+    // An action that failed names no task.
+    return last !== undefined && last.at >= time && last.result.task !== undefined ? last : null;
   }
 
   private async answerToolCall(
@@ -659,14 +780,16 @@ export class VoiceSessionManager implements VoiceSessions {
       case "decide_permission":
         return this.act(session, name, args, () => tasks.decidePermission(args));
       case "cancel_last_action": {
-        const last = session.lastAction;
+        const last = this.lastActions.get(session.deviceId);
         if (last === undefined || this.options.clock.now() > last.until) {
           return { error: "nothing_to_cancel" };
         }
-        session.lastAction = undefined;
+        this.lastActions.delete(session.deviceId);
         const result = await last.undo();
         // A failed undo can be asked again: each step is safe to send twice.
-        if ("error" in result && session.lastAction === undefined) session.lastAction = last;
+        if ("error" in result && !this.lastActions.has(session.deviceId)) {
+          this.lastActions.set(session.deviceId, last);
+        }
         return result;
       }
       case "list_projects":
@@ -721,14 +844,13 @@ export class VoiceSessionManager implements VoiceSessions {
    * reaches past it.
    */
   private answer(session: ActiveSession, tool: string, outcome: ToolOutcome): unknown {
-    if ("confirm" in outcome) {
-      session.lastAction = undefined;
-      return session.confirmations.ask({ tool, ...outcome.confirm });
+    this.lastActions.delete(session.deviceId);
+    if ("confirm" in outcome) return session.confirmations.ask({ tool, ...outcome.confirm });
+    if (outcome.undo !== undefined) {
+      const { undo, result } = outcome;
+      const at = this.options.clock.now();
+      this.lastActions.set(session.deviceId, { undo, result, at, until: at + CANCEL_WINDOW_MS });
     }
-    session.lastAction =
-      outcome.undo === undefined
-        ? undefined
-        : { undo: outcome.undo, until: this.options.clock.now() + CANCEL_WINDOW_MS };
     return outcome.result;
   }
 
@@ -819,6 +941,15 @@ function spokenTask(item: ActivityItem, result: string | null) {
 
 function serverTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** Why the engine closed a session that is still open here. After the goodbye, nothing went wrong. */
+function problemAtClose(session: ActiveSession): CallProblem | null {
+  return session.problem ?? (session.cancelEnd === undefined ? ENGINE_CLOSED : null);
+}
+
+function doneIn({ result }: LastAction): string {
+  return `j'ai ${result.status === "started" ? "lancé" : "écrit à"} «${result.task}».`;
 }
 
 /** The calendar day ("2026-10-26") of `date` in `timeZone`. */

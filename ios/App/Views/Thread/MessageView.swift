@@ -169,8 +169,8 @@ struct OutgoingView: View {
     private var reason: String {
         let state = switch message.delay {
         case nil: "Pas encore parti."
-        case .offline: "Pas de réseau. Partira dès qu'il revient."
-        case .macAway: "Ton Mac ne répond pas. Partira dès qu'il répond."
+        case .offline: "Pas de réseau. Partira dès qu'il revient, si l'app reste à l'écran."
+        case .macAway: "Ton Mac ne répond pas. Partira dès qu'il répond, si l'app reste à l'écran."
         case .old: "Écrit \(message.writtenAt.short)."
         case .threadWentOn: "Le thread a continué depuis."
         }

@@ -176,7 +176,7 @@ private struct CallStatus: View {
 
     private var problem: String? {
         guard session.state == .idle, !store.isSearching else { return nil }
-        if store.isLost { return "Regarde s'il est allumé et si ton iPhone a du réseau. Je réessaie aussi tout seul." }
+        if case let .lost(message) = store.status { return "\(message) Je réessaie tout seul." }
         return session.lastFailure?.message
     }
 
@@ -184,7 +184,7 @@ private struct CallStatus: View {
         if session.state.isLive, session.acting || session.answerDue { return "Je m'en occupe" }
         return switch session.state {
         case .idle where store.isSearching: "Je cherche ton Mac…"
-        case .idle where store.isLost: "Ton Mac ne répond pas"
+        case .idle where store.isLost: "Pas de nouvelles de ton Mac"
         case .idle where session.lastFailure != nil: "Appel interrompu"
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"

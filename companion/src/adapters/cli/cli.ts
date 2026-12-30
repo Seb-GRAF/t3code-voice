@@ -113,7 +113,8 @@ async function dispatch(
         openTaskRegistry,
         imageFiles,
         waitForStop,
-        out,
+        // Swedish dates are "2026-10-26 14:05:09".
+        out: (line) => out(`${new Date().toLocaleString("sv-SE")} ${line}`),
       });
       return 0;
     case "pair": {

@@ -145,15 +145,16 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertTrue(call.hungUp)
     }
 
-    func testACompanionWithoutVoiceEndsTheAttemptAndSaysWhy() async {
-        transport.responses = [response(503, json: #"{"error":"voice_unavailable"}"#)]
+    func testWithoutEnoughQuotaTheStartSaysWhy() async {
+        let failure = SessionFailure.companion(.voiceUnavailable(CallProblem(reason: .quota, backAt: nil)))
+        transport.responses = [response(503, json: #"{"error":"voice_unavailable","reason":"quota","backAt":null}"#)]
 
         await controller.start()
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .voiceUnavailable)
+        XCTAssertEqual(controller.lastFailure, failure)
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .ending(.error(.voiceUnavailable)), .idle])
+        XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .ending(.error(failure)), .idle])
     }
 
     func testAnUnexpectedAnswerOfTheCompanionGivesItsStatus() async {
@@ -162,8 +163,7 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         await controller.start()
 
-        XCTAssertEqual(controller.lastFailure, .companionRefused(status: 404))
-        XCTAssertEqual(controller.lastFailure?.message, "Le companion a répondu une erreur (404).")
+        XCTAssertEqual(controller.lastFailure, .companion(.unexpected(status: 404)))
     }
 
     func testAnAnswerTheCallCannotApplyClosesTheSessionOnTheCompanion() async throws {
@@ -185,8 +185,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         await controller.start()
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .budgetReached)
-        XCTAssertEqual(controller.lastFailure?.message, "Le budget voix du jour est atteint. Réessaie demain.")
+        XCTAssertEqual(controller.lastFailure, .companion(.budgetReached))
         XCTAssertTrue(call.hungUp)
     }
 
@@ -654,18 +653,33 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.user), .idle])
     }
 
-    func testSayingFinEndsTheSessionWithoutAskingTheCompanionAgain() async {
+    func testSayingFinEndsTheSessionWithoutASound() async {
         // "fin" or "c'est bon, merci": the voice model calls end_session and the companion
         // closes the session itself.
         await startLiveSession()
+        transport.responses = [response(200, json: #"{"problem":null}"#)]
 
         await call.emit(.sessionClosed)
 
         XCTAssertEqual(controller.state, .idle)
+        XCTAssertNil(controller.lastFailure)
         XCTAssertTrue(call.hungUp)
-        // The opening and the "connected" event, but no DELETE.
-        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST"])
+        // The opening, the "connected" event and why it ended, but no DELETE.
+        XCTAssertEqual(transport.requests.map(\.httpMethod), ["POST", "POST", "GET"])
         XCTAssertEqual(feedback.shown.suffix(2), [.ending(.voice), .idle])
+        XCTAssertEqual(feedback.sounds, [.start])
+    }
+
+    func testTheAppSaysThatTheCompanionStoppedWhenItIsAlreadyGone() async {
+        await startLiveSession()
+        transport.responses = [response(502)]
+
+        await call.emit(.sessionClosed)
+
+        XCTAssertEqual(
+            controller.lastFailure,
+            .companion(.voiceUnavailable(CallProblem(reason: .stopping, backAt: nil)))
+        )
     }
 
     func testACallLostBeforeItIsLiveEndsTheSessionAndClosesItOnTheCompanion() async {
@@ -797,15 +811,15 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertFalse(call.hungUp)
     }
 
-    func testALostCallGivesUpAfterAMinuteWithASound() async {
+    func testALostCallGivesUpAfterFiveMinutesWithASound() async {
         await startLiveSession()
 
         await call.emit(.lost)
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .lost)
+        XCTAssertEqual(controller.lastFailure, .network(.cannotConnectToHost))
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(call.reconnections, 30)
+        XCTAssertEqual(call.reconnections, 150)
         XCTAssertEqual(feedback.sounds, [.start, .lost, .gaveUp])
         XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
     }

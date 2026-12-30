@@ -21,10 +21,12 @@ import {
   FakeAccountVoices,
   FakeClock,
   FakeDeviceAuth,
+  FakePlanQuota,
   FakeT3Backend,
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
+  planQuota,
   unusedAnnouncements,
   unusedVoiceTasks,
 } from "../../fakePorts.ts";
@@ -35,6 +37,7 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/pair"],
   ["POST", "/sessions"],
   ["POST", "/sessions/s1/events"],
+  ["GET", "/sessions/s1"],
   ["DELETE", "/sessions/s1"],
   ["PUT", "/devices/me/push"],
   ["PUT", "/devices/me/push/pause"],
@@ -1011,10 +1014,13 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal(engine.sessions.length, 0);
   });
 
-  test("503 when no engine is configured", async () => {
-    const { auth } = voiceApi();
+  test("503 when too little of the plan is left, with when it is back", async () => {
+    const { auth, engine } = voiceApi();
+    const quota = new FakePlanQuota();
+    quota.reading = planQuota(3, 60);
     const voiceSessions = new VoiceSessionManager({
       engine: null,
+      plan: { engine, quota, minPercentLeft: 5 },
       shell: () => null,
       announcements: unusedAnnouncements(),
       registry: new InMemoryTaskRegistry(),
@@ -1029,7 +1035,11 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const response = await openSession(url, { sdp: OFFER });
 
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "voice_unavailable" });
+    assert.deepEqual(await response.json(), {
+      error: "voice_unavailable",
+      reason: "quota",
+      backAt: "2026-10-26T15:00:00.000Z",
+    });
   });
 
   test("502 when the engine refuses the offer", async () => {
@@ -1082,6 +1092,27 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });
+  });
+
+  test("the phone asks why its session ended", async () => {
+    const { engine, auth, voiceSessions } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
+      sessionId: string;
+    };
+    engine.last.emit({ type: "closed", reason: "closed" });
+    const problem = async (token: string) => {
+      const response = await fetch(`${url}/sessions/${sessionId}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+
+    assert.deepEqual(await problem("phone-1"), {
+      problem: { reason: "engine_closed", backAt: null },
+    });
+    assert.deepEqual(await problem("phone-2"), { problem: null });
   });
 
   test("preferences reach the device's own session: 204, else 404 or 400", async () => {

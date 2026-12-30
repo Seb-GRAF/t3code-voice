@@ -20,6 +20,10 @@ function setup() {
   return { rpc, clock, quota };
 }
 
+/** The `resetsAt` of the fake limits. */
+const FIVE_HOURS_BACK = "2026-10-26T07:33:20.000Z";
+const WEEK_BACK = "2026-11-01T02:26:40.000Z";
+
 describe("reading the plan's quota from Codex", () => {
   test("returns the percent left in the 5-hour window and in the week", async () => {
     const { rpc, quota } = setup();
@@ -27,6 +31,8 @@ describe("reading the plan's quota from Codex", () => {
     assert.deepEqual(await quota.read(), {
       fiveHourPercentLeft: 62,
       weekPercentLeft: 75,
+      fiveHourBackAt: FIVE_HOURS_BACK,
+      weekBackAt: WEEK_BACK,
       limitReached: false,
     });
   });
@@ -63,6 +69,8 @@ describe("reading the plan's quota from Codex", () => {
     assert.deepEqual(await quota.read(), {
       fiveHourPercentLeft: 90,
       weekPercentLeft: null,
+      fiveHourBackAt: FIVE_HOURS_BACK,
+      weekBackAt: null,
       limitReached: false,
     });
   });
@@ -77,6 +85,8 @@ describe("reading the plan's quota from Codex", () => {
     assert.deepEqual(await quota.read(), {
       fiveHourPercentLeft: null,
       weekPercentLeft: 75,
+      fiveHourBackAt: null,
+      weekBackAt: WEEK_BACK,
       limitReached: false,
     });
   });
@@ -84,7 +94,7 @@ describe("reading the plan's quota from Codex", () => {
   test("is unreadable on a Codex version that is not pinned", async () => {
     const { rpc, quota } = setup();
     rpc.version = "0.166.0";
-    await assert.rejects(quota.read(), PlanQuotaError);
+    await assert.rejects(quota.read(), { name: "PlanQuotaError", problem: "codex_version" });
     assert.deepEqual(rpc.sent("account/rateLimits/read"), []);
     assert.equal(rpc.closed, true);
   });
@@ -92,11 +102,18 @@ describe("reading the plan's quota from Codex", () => {
   test("a refused read points the operator to codex login", async () => {
     const { rpc, quota } = setup();
     rpc.limits = new CodexRpcError(-32600);
-    await assert.rejects(quota.read(), (error: Error) => {
+    await assert.rejects(quota.read(), (error: PlanQuotaError) => {
+      assert.equal(error.problem, "codex_login");
       assert.match(error.message, /codex answered error -32600/);
       assert.match(error.message, /is `codex login` done for this user\?/);
       return true;
     });
+  });
+
+  test("a read OpenAI does not answer is not taken for a missing login", async () => {
+    const { rpc, quota } = setup();
+    rpc.limits = new CodexRpcError(-32603);
+    await assert.rejects(quota.read(), { problem: "codex_silent" });
   });
 
   test("a read that times out does not point to codex login", async () => {

@@ -235,6 +235,8 @@ export async function runServe({
     registry,
     limits: { idleMinutes, idleMinutesWhileTasksRun, dailyBudgetUsd },
     isRevoked,
+    // Read at each call: `t3-voice setup` can have renewed it since.
+    t3AccessEndsAt: async () => (await store.loadT3Pairing().catch(() => null))?.expiresAt ?? null,
     clock,
     log: out,
   });

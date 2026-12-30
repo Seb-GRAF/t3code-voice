@@ -105,6 +105,10 @@ export class VoiceTasks {
   private readonly options: VoiceTasksOptions;
   /** What the tasks that wait ask, by request id: null until T3 gives it. */
   readonly requests = new Map<string, AgentRequest | null>();
+  /** By thread id, the id of the last request the user was told. */
+  private readonly told = new Map<string, string>();
+  /** The same when the user last spoke: the request their words can answer. */
+  private readonly heard = new Map<string, string>();
 
   constructor(options: VoiceTasksOptions) {
     this.options = options;
@@ -509,7 +513,12 @@ export class VoiceTasks {
       if (!pending.some((request) => request.id === id)) this.requests.delete(id);
     }
     const added = pending.filter(({ id }) => !this.requests.has(id));
-    for (const { id } of added) this.requests.set(id, null);
+    for (const { threadId, id } of added) {
+      this.requests.set(id, null);
+      // The voice model knows it from the state of the tasks. The next one of the thread counts
+      // as told only once it is read aloud: until then, the user answers this one.
+      if (!this.told.has(threadId)) this.told.set(threadId, id);
+    }
     await Promise.all(
       added.map(async ({ threadId, id }) => {
         const request = await this.options.backend.readRequest(threadId, id).catch(() => null);
@@ -518,6 +527,23 @@ export class VoiceTasks {
       }),
     );
     return added.length > 0;
+  }
+
+  /** A new conversation: what waits now is all the user can answer. */
+  callStarted(): void {
+    this.heard.clear();
+    this.told.clear();
+    for (const thread of this.options.shell()?.topLevelThreads() ?? []) this.requestTold(thread.id);
+  }
+
+  /** The user was told what the thread asks now, if it asks something. */
+  requestTold(threadId: string): void {
+    const request = this.options.shell()?.threads.get(threadId)?.pendingRequest;
+    if (request) this.told.set(threadId, request.id);
+  }
+
+  userSpoke(): void {
+    for (const [threadId, id] of this.told) this.heard.set(threadId, id);
   }
 
   /**
@@ -556,6 +582,10 @@ export class VoiceTasks {
     if (waiting.kind !== "found") return waiting.result;
     const { request, name } = waiting;
     if (request.type !== "questions") return { error: "use_decide_permission" };
+    const heard = this.heard.get(waiting.threadId);
+    if (heard !== undefined && heard !== waiting.requestId) {
+      return { error: "question_changed", task: name, ...spokenRequest(request) };
+    }
     const said = (args as { answers?: unknown }).answers;
     if (!isListOfTexts(said) || said.length !== request.questions.length) {
       return { error: "one_answer_per_question", ...spokenRequest(request) };
@@ -650,6 +680,7 @@ export class VoiceTasks {
     if (request === null || pending.userOnly) {
       return { kind: "other", result: { error: "answer_in_t3", task: name } };
     }
+    this.told.set(thread.id, pending.id);
     return { kind: "found", name, threadId: thread.id, requestId: pending.id, request };
   }
 
