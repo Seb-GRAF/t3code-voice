@@ -40,10 +40,13 @@ final class Slide {
     }
 
     /// Without a velocity, it goes on with the one it has.
-    func move(to end: CGFloat, spring: SwiftUI.Spring, velocity: CGFloat? = nil) {
+    func move(to end: CGFloat, spring: SwiftUI.Spring, velocity: CGFloat? = nil, onEnd: (() -> Void)? = nil) {
         let start = shown, velocity = velocity ?? self.velocity
         put(at: end)
-        guard abs(end - start) > 0.001 else { return }
+        guard abs(end - start) > 0.001 else {
+            onEnd?()
+            return
+        }
         movement = (spring, start, velocity, CACurrentMediaTime())
         count += 1
         let move = count
@@ -52,6 +55,7 @@ final class Slide {
             guard move == count else { return }
             movement = nil
             tellPlaces()
+            onEnd?()
         }
         for part in parts {
             let animation = CASpringAnimation(perceptualDuration: spring.duration, bounce: spring.bounce)

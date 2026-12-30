@@ -77,8 +77,8 @@ struct WritingField: View {
         case .assistant: return $space.callText
         case .search: return $space.search
         case .newThread: return Binding { space.newThread?.text ?? "" } set: { space.newThread?.text = $0 }
-        case .thread:
-            guard let thread = space.thread else { return .constant("") }
+        case .thread, .decision:
+            guard let thread = space.recipient else { return .constant("") }
             return Binding { thread.draft } set: { thread.draft = $0 }
         }
     }
@@ -88,14 +88,9 @@ struct WritingField: View {
         case .assistant: "Écris à T3"
         case .search: "Chercher un thread"
         case .newThread: "Que faut-il faire ?"
-        case .thread: takesAnswer ? "Ta réponse" : space.thread?.parent == nil ? "Écris à ce thread" : "Écris à cet agent"
+        case .decision: "Ta réponse"
+        case .thread: space.thread?.takesAnswer == true ? "Ta réponse" : space.thread?.parent == nil ? "Écris à ce thread" : "Écris à cet agent"
         }
-    }
-
-    /// The text answers the question on screen.
-    private var takesAnswer: Bool {
-        guard let thread = space.thread else { return false }
-        return thread.answers?.next?.allowsFreeAnswer == true || thread.request == nil && thread.decisions?.next != nil
     }
 
     // MARK: Under the text
@@ -154,8 +149,8 @@ struct WritingField: View {
                     space.open(store.open(id))
                 }
             }
-        case .thread:
-            guard let thread = space.thread else { return }
+        case .thread, .decision:
+            guard let thread = space.recipient else { return }
             writing = false
             space.flight = OrbFlight(thread: thread.id, place: SIMD2(-0.7, 2), leaves: true, isUser: true)
             Task { await send(words, to: thread) }
@@ -163,7 +158,7 @@ struct WritingField: View {
     }
 
     private func send(_ words: String, to thread: OpenThread) async {
-        if takesAnswer {
+        if thread.takesAnswer {
             thread.draft = ""
             if let question = thread.answers?.next {
                 await thread.answer(question, with: [words])

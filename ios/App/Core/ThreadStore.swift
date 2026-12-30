@@ -84,6 +84,20 @@ final class ThreadStore {
         if case .lost = status { true } else { false }
     }
 
+    /// The threads and the subagents that stopped until the user answers, in the order of the list.
+    var waiting: [Waiting] {
+        threads.flatMap { thread in
+            (thread.state.waitsForUser ? [Waiting(thread: thread, agent: nil)] : [])
+                + thread.agentRows.map(\.agent).filter(\.state.waitsForUser).map { Waiting(thread: thread, agent: $0) }
+        }
+    }
+
+    struct Waiting: Equatable, Identifiable {
+        let thread: ThreadItem
+        let agent: Subagent?
+        var id: String { agent?.id ?? thread.id }
+    }
+
     func thread(_ id: String) -> ThreadItem? {
         threads.first { $0.id == id }
     }
@@ -188,6 +202,10 @@ final class ThreadStore {
         )
         opened[agent.id] = thread
         return thread
+    }
+
+    func open(_ waiting: Waiting) -> OpenThread {
+        if let agent = waiting.agent { open(agent, of: waiting.thread) } else { open(waiting.id) }
     }
 
     /// The first thread or subagent in sight that has no page yet, or whose page is old. The one the

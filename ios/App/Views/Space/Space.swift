@@ -17,6 +17,14 @@ final class Space {
     private(set) var coversOrb = false
     /// The thread being written, when there is one.
     var newThread: NewThread?
+    /// All that waits for the user, one card after the other, in the place of the orb.
+    private(set) var decisions: DecisionStack?
+    /// How far a finger pulls the card on screen to the side.
+    private(set) var cardPull: CGFloat = 0
+    /// Where the user was when the decisions came.
+    @ObservationIgnored private var cameFromList = false
+    /// The thread that opened from a card, and goes back to it.
+    private var threadOfCard: OpenThread?
     /// 0 with the models in their chip, 1 with their panel open.
     var modelRise: CGFloat = 0 { didSet { choosesModel = modelRise > 0 } }
     private(set) var choosesModel = false
@@ -51,16 +59,25 @@ final class Space {
     @ObservationIgnored var listScrolls = false
 
     /// What the text field writes to.
-    enum Field { case assistant, search, thread, newThread }
+    enum Field { case assistant, search, thread, newThread, decision }
 
     var field: Field {
         if newThread != nil { return .newThread }
-        if rise < 0.5 { return .assistant }
+        if rise < 0.5 { return decisions == nil ? .assistant : .decision }
         return showsThread ? .thread : .search
     }
 
+    /// The thread that gets the text of the field.
+    var recipient: OpenThread? {
+        switch field {
+        case .thread: thread
+        case .decision: decisions?.cards.first?.thread
+        case .assistant, .search, .newThread: nil
+        }
+    }
+
     /// 0 with the orb in the middle, 1 with the orb in its dock.
-    var dock: CGFloat { gallery != nil || newThread != nil ? 1 : rise }
+    var dock: CGFloat { gallery != nil || newThread != nil || decisions != nil ? 1 : rise }
 
     var isMoving: Bool { sheet.isMoving || page.isMoving || listScrolls || shownModelRise != 0 }
 
@@ -68,6 +85,11 @@ final class Space {
     private static let slide = SwiftUI.Spring(duration: 0.5, bounce: 0.14)
 
     func showOrb() {
+        if decisions != nil { return closeDecisions() }
+        lowerSheet()
+    }
+
+    private func lowerSheet() {
         sheet.move(to: 0, spring: Self.slide)
         afterSlideLeaves { withAnimation(Self.spring) { self.rise = 0 } }
     }
@@ -78,8 +100,14 @@ final class Space {
     }
 
     func open(_ thread: OpenThread) {
-        // From the orb, the thread itself rises, not the list first.
-        if rise < 0.5 {
+        if decisions != nil, rise < 0.5 {
+            // Over the card, without the list under it.
+            threadOfCard = thread
+            pages?.showsList = false
+            sheet.put(at: 1)
+            pages?.show(thread, over: nil, at: 0)
+        } else if rise < 0.5 {
+            // From the orb, the thread itself rises, not the list first.
             pages?.show(thread, over: nil, at: 1)
             page.put(at: 1)
             coversOrb = true
@@ -129,13 +157,18 @@ final class Space {
     /// From a subagent, back to the one it works for.
     func closeThread() {
         guard let thread else { return }
-        goBack(to: thread.parent)
+        goBack(to: origin(of: thread))
     }
 
-    /// Nil is the list.
+    /// The thread that is under this one. Nil is the list, or the card it opened from.
+    func origin(of thread: OpenThread) -> OpenThread? {
+        decisions != nil && threadOfCard === thread ? nil : thread.parent
+    }
+
+    /// Nil is the list, or the card on screen.
     func goBack(to under: OpenThread?) {
         uncover(under)
-        page.move(to: 0, spring: Self.slide)
+        page.move(to: 0, spring: Self.slide, onEnd: putSheetAway)
         afterSlideLeaves { withAnimation(Self.spring) { self.arrive(at: 0) } }
     }
 
@@ -151,6 +184,35 @@ final class Space {
             (self.thread, showsThread) = (thread, true)
         } else {
             showsThread = false
+        }
+        if pages?.showsList == false { rise = showsThread ? 1 : 0 }
+    }
+
+    /// Once the thread that was over a card has left, the sheet is empty.
+    private func putSheetAway() {
+        guard let pages, !pages.showsList, page.target == 0 else { return }
+        sheet.put(at: 0)
+        pages.showsList = true
+    }
+
+    func openDecisions(_ stack: DecisionStack) {
+        cameFromList = rise > 0.5
+        withAnimation(cameFromList ? nil : Self.spring) { decisions = stack }
+        if cameFromList { lowerSheet() }
+    }
+
+    func closeDecisions() {
+        guard cameFromList else { return withAnimation(Self.spring) { decisions = nil } }
+        // The list comes back over them.
+        sheet.move(to: 1, spring: Self.slide) { self.decisions = nil }
+        afterSlideLeaves { withAnimation(Self.spring) { self.rise = 1 } }
+    }
+
+    /// Puts the card on screen under the others.
+    func putOffCard() {
+        withAnimation(Self.spring) {
+            decisions?.putOff(toRight: cardPull > 0)
+            cardPull = 0
         }
     }
 
@@ -180,6 +242,7 @@ final class Space {
         case rise
         case back
         case models
+        case card
     }
 
     /// What a finger that starts to move here moves, or nil when it scrolls or selects.
@@ -187,6 +250,8 @@ final class Space {
         let vertical = abs(velocity.y) > abs(velocity.x)
         if modelRise > 0 { return vertical ? .models : nil }
         guard gallery == nil, newThread == nil else { return nil }
+        if decisions != nil, rise < 0.5 { return vertical || decisions?.cards.isEmpty != false ? nil : .card }
+        if vertical, pages?.showsList == false { return nil }
         if vertical, sheet.isMoving { return .rise }
         if rise < 0.5 {
             guard !readsBack else { return nil }
@@ -202,11 +267,12 @@ final class Space {
 
     /// Where the finger takes it, also on its way.
     func take(_ move: Move) -> CGFloat {
-        if move == .back, !page.isMoving { uncover(thread?.parent) }
+        if move == .back, !page.isMoving { uncover(thread.flatMap(origin)) }
         let place = switch move {
         case .rise: sheet.shown
         case .back: page.shown
         case .models: shownModelRise
+        case .card: cardPull
         }
         follow(move, to: place)
         return place
@@ -219,14 +285,19 @@ final class Space {
             rise = place
         case .back: page.put(at: place)
         case .models: modelRise = place
+        case .card: cardPull = place
         }
     }
 
     func release(_ move: Move, velocity: CGFloat) {
+        if move == .card {
+            if putsOff(cardPull + velocity * 0.15) { putOffCard() } else { withAnimation(Self.spring) { cardPull = 0 } }
+            return
+        }
         let place = switch move {
         case .rise: sheet.target
         case .back: page.target
-        case .models: modelRise
+        case .models, .card: modelRise
         }
         let target: CGFloat = place + velocity * 0.2 > 0.5 ? 1 : 0
         let spring = SwiftUI.Spring(duration: move == .models ? 0.34 : 0.42, bounce: 0.12), distance = target - place
@@ -236,12 +307,15 @@ final class Space {
             sheet.move(to: target, spring: spring, velocity: start * distance)
             afterSlideLeaves { withAnimation(.interpolatingSpring(spring, initialVelocity: start)) { self.rise = target } }
         case .back:
-            page.move(to: target, spring: spring, velocity: start * distance)
+            page.move(to: target, spring: spring, velocity: start * distance, onEnd: putSheetAway)
             afterSlideLeaves { withAnimation(Self.spring) { self.arrive(at: target) } }
-        case .models:
+        case .models, .card:
             withAnimation(.interpolatingSpring(spring, initialVelocity: start)) { modelRise = target }
         }
     }
+
+    /// The finger has gone far enough to put the card off.
+    func putsOff(_ pull: CGFloat) -> Bool { abs(pull) > layout.size.width * 0.3 }
 }
 
 /// A thread before it starts.

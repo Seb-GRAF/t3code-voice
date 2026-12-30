@@ -50,6 +50,14 @@ final class SheetController: UIViewController {
     private weak var covered: Page?
     /// The height of the bar at the bottom over a page that opens.
     var bar = SpaceLayout.bar
+    /// Without the list, a page opens over what is under the sheet.
+    var showsList = true {
+        didSet {
+            list.view.isHidden = !showsList
+            corners.backgroundColor = showsList ? UIColor(Color.ground) : .clear
+            sheet.layer.shadowOpacity = showsList ? 0.18 : 0
+        }
+    }
     /// Has the shadow, and the corners cut what is inside.
     private let sheet = UIView()
     private let corners = UIView()
@@ -88,6 +96,8 @@ final class SheetController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         sheet.accessibilityElementsHidden = space.rise < 0.5
+        // Empty over a card, it would still take the touches.
+        sheet.isUserInteractionEnabled = space.rise > 0.5 || showsList
         list.view.accessibilityElementsHidden = space.showsThread
         for page in pages { page.paper.accessibilityElementsHidden = !space.showsThread || page.thread !== space.thread }
     }

@@ -1,15 +1,28 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The question is alone on a card, which is put off as a whole.
+    @Entry var isOnCard = false
+    /// False while the user writes their own answer, for the question to have the place.
+    @Entry var offersAnswers = true
+}
+
 /// What the thread waits for from the user, at the end of the conversation: a question, an open
 /// decision, or a permission. Own words go in the text field.
 struct RequestView: View {
     let thread: OpenThread
+    /// The question that is in its place. Before, a second tap on the one before would answer it.
+    @State private var settled: String?
+
+    private var asked: String {
+        "\(thread.request?.id ?? "") \(thread.answers?.next?.id ?? "") \(thread.decisions?.answers.count ?? 0)"
+    }
 
     var body: some View {
         Group {
             switch thread.request {
             case .questions:
-                if let answers = thread.answers, let question = answers.next {
+                if let answers = thread.answers, let question = answers.next ?? answers.questions.last {
                     QuestionView(
                         thread: thread,
                         question: question,
@@ -21,20 +34,32 @@ struct RequestView: View {
             case let .permission(permission):
                 PermissionView(thread: thread, permission: permission)
             case .answerInT3:
-                Text("Cette réponse contient un secret ou une connexion : donne-la dans T3 Code, sur ton Mac.")
-                    .foregroundStyle(Color.yours)
+                VStack(alignment: .leading, spacing: 12) {
+                    AskedWords(text: "Ça se passe sur ton Mac")
+                    Text("T3 Code a besoin d'un secret ou d'une connexion.").foregroundStyle(Color.ink)
+                }
             case nil:
-                if let decisions = thread.decisions, let decision = decisions.next {
+                if let decisions = thread.decisions, let decision = decisions.next ?? decisions.decisions.last {
                     DecisionView(
                         thread: thread,
                         decision: decision,
-                        step: decisions.answers.count + 1,
+                        step: min(decisions.answers.count + 1, decisions.decisions.count),
                         count: decisions.decisions.count
                     )
                     .id(decision)
                 }
             }
         }
+        .allowsHitTesting(settled == asked)
+        .task(id: asked) {
+            try? await Task.sleep(for: .seconds(0.4))
+            if !Task.isCancelled { settled = asked }
+        }
+        // The last question stays while its answer is on its way.
+        .disabled(thread.isAnswering || thread.answers.map { $0.next == nil } ?? thread.decisions.map { $0.next == nil } ?? false)
+        // Only when that takes long.
+        .opacity(thread.isAnswering ? 0.4 : 1)
+        .animation(.smooth(duration: 0.2).delay(thread.isAnswering ? 0.35 : 0), value: thread.isAnswering)
         .transition(.asymmetric(
             insertion: .offset(x: 40).combined(with: .opacity),
             removal: .offset(x: -40).combined(with: .opacity)
@@ -66,13 +91,25 @@ private struct AskedText: View {
                     }
                 }
             }
-            Text(text).font(.title3.weight(.semibold)).foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            AskedWords(text: text)
         }
     }
 }
 
+private struct AskedWords: View {
+    @Environment(\.isOnCard) private var isOnCard
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font((isOnCard ? text.count > 120 ? Font.title2 : .title : .title3).weight(.semibold))
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 private struct QuestionView: View {
+    @Environment(\.offersAnswers) private var offersAnswers
     let thread: OpenThread
     let question: AgentRequest.Question
     let step: Int
@@ -83,7 +120,7 @@ private struct QuestionView: View {
         VStack(alignment: .leading, spacing: 10) {
             AskedText(text: question.text, step: step, count: count) { thread.answers?.undo() }
                 .padding(.bottom, 4)
-            ForEach(question.options, id: \.value) { option in
+            ForEach(offersAnswers ? question.options : [], id: \.value) { option in
                 Button {
                     if question.multiSelect {
                         chosen.formSymmetricDifference([option.value])
@@ -103,7 +140,7 @@ private struct QuestionView: View {
                 .buttonStyle(.answer)
                 .accessibilityAddTraits(chosen.contains(option.value) ? .isSelected : [])
             }
-            if question.multiSelect {
+            if question.multiSelect, offersAnswers {
                 Button { answer(question.options.map(\.value).filter(chosen.contains)) } label: {
                     Text("Valider").frame(maxWidth: .infinity)
                 }
@@ -122,6 +159,8 @@ private struct QuestionView: View {
 
 /// A question to answer, or something the user must do on their side.
 private struct DecisionView: View {
+    @Environment(\.isOnCard) private var isOnCard
+    @Environment(\.offersAnswers) private var offersAnswers
     let thread: OpenThread
     let decision: String
     let step: Int
@@ -130,17 +169,20 @@ private struct DecisionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             AskedText(text: decision, step: step, count: count) { thread.decisions?.undo() }
-            if decision.hasSuffix("?") {
+            if !offersAnswers {
+                EmptyView()
+            } else if decision.hasSuffix("?") {
                 HStack(spacing: 10) {
                     choice("Oui") { await thread.answerDecision("Oui") }
                     choice("Non") { await thread.answerDecision("Non") }
                 }
                 Button("Choisis pour moi") { Task { await thread.answerDecision("Choisis pour moi") } }
-                    .foregroundStyle(Color.ink)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.yours)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 HStack(spacing: 10) {
-                    choice("Plus tard") { await thread.putOffDecision() }
+                    if !isOnCard || count > 1 { choice("Plus tard") { await thread.putOffDecision() } }
                     choice("C'est fait") { await thread.answerDecision("C'est fait") }
                 }
             }
@@ -155,14 +197,13 @@ private struct DecisionView: View {
 
 /// Allowing asks for Face ID: it lets the agent act on the Mac.
 private struct PermissionView: View {
+    @Environment(\.isOnCard) private var isOnCard
     let thread: OpenThread
     let permission: AgentRequest.Permission
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(permission.prompt ?? "L'agent demande ton accord")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.ink)
+            AskedWords(text: permission.prompt ?? "L'agent demande ton accord")
             if let reason = permission.reason { Text(reason).foregroundStyle(Color.ink) }
             Text(permission.permission)
                 .font(.system(.footnote, design: .monospaced))
@@ -170,7 +211,7 @@ private struct PermissionView: View {
                 .textSelection(.enabled)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.surface, in: .rect(cornerRadius: 14, style: .continuous))
+                .background(isOnCard ? Color.ground : .surface, in: .rect(cornerRadius: 14, style: .continuous))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { answers }
                 VStack(spacing: 10) { answers }
