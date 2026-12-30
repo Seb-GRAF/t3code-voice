@@ -129,9 +129,10 @@ async function stream<Event extends { event: string; data: unknown }>(
     },
     end: () => response.end(),
   });
-  // The app may have left meanwhile.
-  if (response.destroyed) return stop();
-  response.flushHeaders();
+  // The app may have left meanwhile, or T3 dropped the stream.
+  if (response.destroyed || response.writableEnded) return stop();
+  // iOS says nothing of the response before the first byte of its body.
+  response.write(":\n\n");
   const heartbeat = setInterval(() => {
     isRevoked().then(
       (revoked) => (revoked ? response.end() : response.write(":\n\n")),
