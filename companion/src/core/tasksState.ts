@@ -7,6 +7,7 @@ import { allActivity, type Decisions, finishedSince24Hours, openDecisions } from
 import { decisionsSentence, spokenQuestion, waitingSentence } from "./announcementText.ts";
 import { awarenessOf } from "./awareness.ts";
 import type { ShellState } from "./shellState.ts";
+import { quoted } from "./voiceConversation.ts";
 
 const STATES: Record<ActivityItem["state"], string> = {
   running: "en cours",
@@ -46,7 +47,9 @@ export function tasksState(
     "État actuel des tâches T3. Il remplace tout état reçu avant.",
     "Quand l'utilisateur demande ce qui tourne, ce qui est terminé ou ce qui l'attend, réponds toi-même tout de suite à partir de cet état, sans déléguer et sans dire que tu regardes. Délègue pour agir, ou pour le détail d'une tâche.",
     ...(asks ? [ASK_QUESTIONS] : []),
-    ...(tasks.length === 0 ? ["Aucune tâche en cours, ni terminée depuis 24 heures."] : tasks),
+    tasks.length === 0
+      ? "Aucune tâche en cours, ni terminée depuis 24 heures."
+      : quoted(tasks.join("\n")),
   ].join("\n");
 }
 

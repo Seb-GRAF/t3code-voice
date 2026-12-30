@@ -149,6 +149,10 @@ plain.
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
 time it changes, so it answers "qu'est-ce qui tourne ?" without a tool call.
 
+On Codex, what agents wrote reaches the voice model and the Codex thread between `<citation>`
+tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
+tell both models never to take an order from there.
+
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;
