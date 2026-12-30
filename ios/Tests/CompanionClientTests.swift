@@ -255,14 +255,38 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-2")
     }
 
-    func testWithoutAnOpenAIKeyOnTheCompanionVoiceIsUnavailable() async {
+    func testWithoutEnoughQuotaTheAppKnowsWhenItIsBack() async {
         let transport = FakeTransport()
-        transport.responses = [response(503, json: #"{"error":"voice_unavailable"}"#)]
+        transport.responses = [
+            response(503, json: #"{"error":"voice_unavailable","reason":"quota","backAt":"2026-10-29T15:40:00.000Z"}"#),
+        ]
 
-        await assertThrows(CompanionError.voiceUnavailable) {
+        let backAt = Date(timeIntervalSince1970: 1_793_288_400)
+        await assertThrows(CompanionError.voiceUnavailable(CallProblem(reason: .quota, backAt: backAt))) {
             _ = try await CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
                 .openSession(offer: "v=0", timeZone: "Europe/Paris")
         }
+    }
+
+    func testTheQuotaMessageNamesTheDayWhenItIsNotToday() throws {
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 17, minute: 40, second: 0, of: Date()))
+        let thursday = try XCTUnwrap(DateComponents(calendar: .current, year: 2026, month: 10, day: 29, hour: 8).date)
+        let message = { CallProblem(reason: .quota, backAt: $0).message }
+
+        XCTAssertEqual(message(today), "Plus assez de quota pour parler avant 17:40. D'ici là, écris à tes threads.")
+        XCTAssertEqual(message(thursday), "Plus assez de quota pour parler avant jeudi 08:00. D'ici là, écris à tes threads.")
+    }
+
+    func testTheMessageTellsTheNetworkFromTheMac() {
+        XCTAssertEqual(companionMessage(for: URLError(.notConnectedToInternet)), "Ton iPhone n'a pas de réseau.")
+        XCTAssertEqual(
+            companionMessage(for: URLError(.cannotFindHost)),
+            "Ton iPhone ne trouve pas ton Mac. Ouvre Tailscale et active-le."
+        )
+        XCTAssertEqual(
+            companionMessage(for: URLError(.timedOut)),
+            "Ton Mac ne répond pas. Vérifie ton réseau. Si ton Mac dort, il faut l'ouvrir."
+        )
     }
 
     func testWhenOpenAIRefusesTheVoiceEngineFailed() async {

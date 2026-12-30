@@ -145,15 +145,16 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertTrue(call.hungUp)
     }
 
-    func testACompanionWithoutVoiceEndsTheAttemptAndSaysWhy() async {
-        transport.responses = [response(503, json: #"{"error":"voice_unavailable"}"#)]
+    func testWithoutEnoughQuotaTheStartSaysWhy() async {
+        let failure = SessionFailure.companion(.voiceUnavailable(CallProblem(reason: .quota, backAt: nil)))
+        transport.responses = [response(503, json: #"{"error":"voice_unavailable","reason":"quota","backAt":null}"#)]
 
         await controller.start()
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .voiceUnavailable)
+        XCTAssertEqual(controller.lastFailure, failure)
         XCTAssertTrue(call.hungUp)
-        XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .ending(.error(.voiceUnavailable)), .idle])
+        XCTAssertEqual(feedback.shown, [.authenticating, .connecting, .ending(.error(failure)), .idle])
     }
 
     func testAnUnexpectedAnswerOfTheCompanionGivesItsStatus() async {
@@ -162,8 +163,7 @@ final class VoiceSessionControllerTests: XCTestCase {
 
         await controller.start()
 
-        XCTAssertEqual(controller.lastFailure, .companionRefused(status: 404))
-        XCTAssertEqual(controller.lastFailure?.message, "Le companion a répondu une erreur (404).")
+        XCTAssertEqual(controller.lastFailure, .companion(.unexpected(status: 404)))
     }
 
     func testAnAnswerTheCallCannotApplyClosesTheSessionOnTheCompanion() async throws {
@@ -185,8 +185,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         await controller.start()
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .budgetReached)
-        XCTAssertEqual(controller.lastFailure?.message, "Le budget voix du jour est atteint. Réessaie demain.")
+        XCTAssertEqual(controller.lastFailure, .companion(.budgetReached))
         XCTAssertTrue(call.hungUp)
     }
 
@@ -803,7 +802,7 @@ final class VoiceSessionControllerTests: XCTestCase {
         await call.emit(.lost)
 
         XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(controller.lastFailure, .lost)
+        XCTAssertEqual(controller.lastFailure, .network(.cannotConnectToHost))
         XCTAssertTrue(call.hungUp)
         XCTAssertEqual(call.reconnections, 30)
         XCTAssertEqual(feedback.sounds, [.start, .lost, .gaveUp])

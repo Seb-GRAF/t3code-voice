@@ -45,46 +45,44 @@ enum EndReason: Equatable {
 
 enum SessionFailure: Equatable {
     case microphoneDenied
-    case unauthorized
-    case limited
-    case voiceUnavailable
-    case voiceEngineFailed
-    /// Today's sessions cost the companion's daily budget.
-    case budgetReached
-    case companionUnreachable
-    /// The companion answered with a status the app does not expect.
-    case companionRefused(status: Int)
+    case companion(CompanionError)
+    /// No answer came from the companion.
+    case network(URLError.Code)
     /// WebRTC could not make the offer or apply the answer.
     case callFailed
-    /// The connection to the voice engine dropped.
+    /// The connection to the voice engine dropped, or none could be made.
     case lost
 
     var message: String {
         switch self {
-        case .microphoneDenied: "Autorise le micro dans Réglages > T3 Voice."
-        case .unauthorized: "Le companion a refusé cet iPhone. Appaire-le de nouveau."
-        case .limited: "Trop de requêtes. Réessaie dans un instant."
-        case .voiceUnavailable: "La voix est désactivée sur le companion : il n'a pas de clé OpenAI."
-        case .voiceEngineFailed: "OpenAI n'a pas ouvert la session. Réessaie dans un instant."
-        case .budgetReached: "Le budget voix du jour est atteint. Réessaie demain."
-        case .companionUnreachable: "Le companion ne répond pas."
-        case let .companionRefused(status): "Le companion a répondu une erreur (\(status))."
-        case .callFailed: "La connexion audio n'a pas pu s'établir."
-        case .lost: "La connexion audio a été coupée."
+        case .microphoneDenied: "Autorise le micro dans Réglages > Apps > T3 Voice."
+        case let .companion(error): companionMessage(for: error)
+        case let .network(code): companionMessage(for: URLError(code))
+        case .callFailed: "Le son n'a pas démarré. Si un autre appel est en cours, termine-le, puis réessaie."
+        case .lost: "Le son ne passe pas sur ce réseau. Change de réseau, puis rappelle."
         }
+    }
+
+    /// Another try would get the same answer.
+    var isFinal: Bool {
+        switch self {
+        case .companion(.notPaired), .companion(.unauthorized), .companion(.budgetReached): true
+        case let .companion(.voiceUnavailable(problem)): problem.reason != .codexSilent
+        default: false
+        }
+    }
+
+    var isUnreachable: Bool {
+        if case .network = self { true } else { self == .companion(.unreachable) }
     }
 
     init(_ error: Error) {
         switch error {
         case VoiceCallError.microphoneDenied: self = .microphoneDenied
         case VoiceCallError.failed: self = .callFailed
-        case CompanionError.unauthorized, CompanionError.notPaired: self = .unauthorized
-        case CompanionError.limited: self = .limited
-        case CompanionError.voiceUnavailable: self = .voiceUnavailable
-        case CompanionError.voiceEngineFailed: self = .voiceEngineFailed
-        case CompanionError.budgetReached: self = .budgetReached
-        case let CompanionError.unexpected(status): self = .companionRefused(status: status)
-        default: self = .companionUnreachable
+        case let error as CompanionError: self = .companion(error)
+        case let error as URLError: self = .network(error.code)
+        default: self = .companion(.unreachable)
         }
     }
 }
@@ -488,6 +486,7 @@ final class VoiceSessionController {
         call.setMuted(true)
         show(.reconnecting)
         feedback.play(.lost)
+        var failure = SessionFailure.lost
         // The call can be back, and even lost again, after each wait.
         while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 60 {
             do {
@@ -499,15 +498,18 @@ final class VoiceSessionController {
                 }
                 self.session = session
                 try await call.accept(answer: session.answer)
+                failure = .lost
                 await sleep(10)
             } catch {
+                failure = SessionFailure(error)
+                if failure.isFinal { break }
                 await sleep(2)
             }
         }
         guard self.lostAt == lostAt else { return }
         feedback.play(.gaveUp)
         await sleep(1)
-        await finish(.error(.lost))
+        await finish(.error(failure))
     }
 
     private func playActingSound() {

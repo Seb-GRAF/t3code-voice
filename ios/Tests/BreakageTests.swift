@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class BreakageTests: XCTestCase {
     private let opened = response(201, json: #"{"sessionId":"s1","sdp":"v=0 answer"}"#)
-    private let voiceUnavailable = response(503, json: #"{"error":"voice_unavailable"}"#)
+    private let noQuota = response(503, json: #"{"error":"voice_unavailable","reason":"quota","backAt":null}"#)
 
     private var transport: FakeTransport!
     private var settings: AppSettings!
@@ -47,7 +47,7 @@ final class BreakageTests: XCTestCase {
 
     func testACallThatDoesNotStartIsHeard() async {
         // Started by Siri or the Action button, with the iPhone in a pocket.
-        transport.responses = [voiceUnavailable]
+        transport.responses = [noQuota]
 
         await controller.start()
 
@@ -87,12 +87,12 @@ final class BreakageTests: XCTestCase {
 
     func testACallLostWithTheQuotaDoesNotBlameTheConnection() async {
         await startLiveSession()
-        transport.responses = Array(repeating: voiceUnavailable, count: 30)
+        transport.responses = [noQuota]
 
         await call.emit(.lost)
 
-        XCTExpectFailure("The app forgets what the companion answered.")
-        XCTAssertEqual(controller.lastFailure, .voiceUnavailable)
+        XCTAssertEqual(controller.lastFailure, .companion(.voiceUnavailable(CallProblem(reason: .quota, backAt: nil))))
+        XCTAssertEqual(call.reconnections, 1)
     }
 
     func testAirPodsBackInTellThatTheMicrophoneStayedClosed() async {

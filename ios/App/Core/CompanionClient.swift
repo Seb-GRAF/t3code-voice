@@ -30,6 +30,48 @@ enum PairingResult: Equatable {
     case limited(retryAfterSeconds: Int?)
 }
 
+/// Why the companion opens no call, or ended one that the user did not end.
+struct CallProblem: Decodable, Equatable {
+    enum Reason: String, Decodable {
+        /// Too little of the ChatGPT plan is left.
+        case quota
+        case codexLogin = "codex_login"
+        /// The companion was not tested with this version of Codex.
+        case codexVersion = "codex_version"
+        case codexSilent = "codex_silent"
+        /// The companion stops.
+        case stopping
+        /// The voice engine ended the call by itself.
+        case engineClosed = "engine_closed"
+    }
+
+    let reason: Reason
+    /// When enough of the plan is back, if Codex tells it.
+    let backAt: Date?
+
+    var message: String {
+        switch reason {
+        case .quota:
+            if let backAt {
+                "Plus assez de quota pour parler avant \(Self.time(backAt)). D'ici là, écris à tes threads."
+            } else {
+                "Plus assez de quota pour parler. En attendant, écris à tes threads."
+            }
+        case .codexLogin: "Codex n'est plus connecté à ChatGPT. Reconnecte-le sur ton Mac."
+        case .codexVersion: "Codex a changé de version sur ton Mac. Demande à un thread de mettre T3 Voice à jour."
+        case .codexSilent: "Codex ne répond pas sur ton Mac. Réessaie dans une minute. Si ça dure, reconnecte-le à ChatGPT."
+        case .stopping: "T3 Voice s'est arrêté sur ton Mac. Rappelle dans une minute."
+        case .engineClosed: "La voix s'est coupée. Rappelle pour continuer."
+        }
+    }
+
+    /// "17:40", or "jeudi 17:40" on another day.
+    private static func time(_ date: Date) -> String {
+        let time = Date.FormatStyle(locale: Locale(identifier: "fr")).hour(.twoDigits(amPM: .omitted)).minute()
+        return date.formatted(Calendar.current.isDateInToday(date) ? time : time.weekday(.wide))
+    }
+}
+
 enum CompanionError: Error, Equatable {
     /// No connection is stored: the app must pair first.
     case notPaired
@@ -37,9 +79,8 @@ enum CompanionError: Error, Equatable {
     case unauthorized
     /// The companion is reconnecting to T3 and has no fresh state to give.
     case t3Unavailable
-    /// The companion has no OpenAI key: voice conversations are off.
-    case voiceUnavailable
-    /// OpenAI refused the session or could not be reached.
+    case voiceUnavailable(CallProblem)
+    /// The voice engine refused the session or could not be reached.
     case voiceEngineFailed
     /// Today's sessions cost the companion's daily budget: no new one until tomorrow.
     case budgetReached
@@ -52,15 +93,25 @@ enum CompanionError: Error, Equatable {
     case unexpected(status: Int)
 }
 
-/// What the screen says when a request to the companion fails.
+/// What the screen says when a request to the companion fails: why, and what the user can do. They
+/// know their Mac, not the companion.
 func companionMessage(for error: Error) -> String {
-    switch error as? CompanionError {
-    case .t3Unavailable?: "Le companion se reconnecte à T3. Réessaie dans un instant."
-    case let .limited(seconds)?: "Trop de requêtes. Réessaie dans \(waitingTime(seconds))."
-    case .noLongerWaits?: "C'est déjà réglé."
-    case let .unexpected(status)?: "Le companion a répondu une erreur (\(status))."
-    case nil where error is PhotoError: "Cette photo n'a pas pu être lue."
-    default: "Le companion ne répond pas."
+    switch error {
+    case CompanionError.notPaired, CompanionError.unauthorized:
+        "Ton Mac ne reconnaît plus cet iPhone. Lance « t3-voice pair » sur ton Mac, puis scanne le code."
+    case CompanionError.t3Unavailable: "T3 ne répond pas sur ton Mac. Il redémarre peut-être : attends une minute."
+    case let CompanionError.voiceUnavailable(problem): problem.message
+    case CompanionError.voiceEngineFailed: "La voix n'a pas démarré. Réessaie dans un instant."
+    case CompanionError.budgetReached: "Le budget voix du jour est atteint. Réessaie demain."
+    case CompanionError.unreachable:
+        "Ton Mac est allumé, mais T3 Voice n'y tourne pas. Attends une minute. Si ça dure, il faut aller sur ton Mac."
+    case let CompanionError.limited(seconds): "Trop de requêtes. Réessaie dans \(waitingTime(seconds))."
+    case CompanionError.noLongerWaits: "C'est déjà réglé."
+    case let CompanionError.unexpected(status): "Ton Mac a répondu une erreur (\(status)). Si ça dure, mets T3 Voice à jour."
+    case is PhotoError: "Cette photo n'a pas pu être lue."
+    case _ where isOffline(error): "Ton iPhone n'a pas de réseau."
+    case URLError.cannotFindHost, URLError.dnsLookupFailed: "Ton iPhone ne trouve pas ton Mac. Ouvre Tailscale et active-le."
+    default: "Ton Mac ne répond pas. Vérifie ton réseau. Si ton Mac dort, il faut l'ouvrir."
     }
 }
 
@@ -126,7 +177,7 @@ struct CompanionClient {
         case 502 where errorCode(response) == "voice_engine_failed":
             throw CompanionError.voiceEngineFailed
         case 503 where errorCode(response) == "voice_unavailable":
-            throw CompanionError.voiceUnavailable
+            throw CompanionError.voiceUnavailable(try Self.decoder.decode(CallProblem.self, from: response.body))
         default:
             throw commonError(response)
         }
