@@ -79,7 +79,7 @@ private struct RunningLight: UIViewRepresentable {
 }
 
 /// Two turns around the centre added up: a knot with three to seven loops, round or flattened.
-private struct KnotLoop: Shape {
+struct KnotLoop: Shape {
     private static let turns: [(CGFloat, CGFloat)] = [(1, 2), (1, 3), (2, 3), (1, 4), (2, 5)]
     private static let depths: [CGFloat] = [1.1, 1.8, 3.6]
     let slow: CGFloat

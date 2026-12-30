@@ -87,12 +87,13 @@ final class WebRTCCall: VoiceCall {
         try audio.overrideOutputAudioPort(on ? .speaker : .none)
     }
 
-    var outputIsSpeaker: Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInSpeaker }
-    }
-
-    var outputIsEarpiece: Bool {
-        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .builtInReceiver }
+    var output: AudioOutput {
+        let port = AVAudioSession.sharedInstance().currentRoute.outputs.first
+        return switch port?.portType {
+        case .builtInSpeaker?: .speaker
+        case .builtInReceiver?, nil: .iPhone
+        default: port!.portName.contains("AirPods") ? .airPods : .headset
+        }
     }
 
     func hangUp() {

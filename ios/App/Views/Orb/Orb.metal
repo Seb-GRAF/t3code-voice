@@ -1,21 +1,26 @@
 // The orb: a ball wound from silk threads, like the threads of T3. Undyed when nobody speaks, it
-// is wound with the colour of who has the floor. A voice crosses the ball, parts its threads and
-// lets the light out: the assistant's from the centre outwards, the user's from outside inwards.
+// is wound with the colour of who has the floor. During a call one belt of it keeps the user's
+// colour: dull while their microphone is closed, bright while it is open. A voice crosses the ball
+// as rings, parts its threads and lets the light out: the assistant's from the centre outwards,
+// the user's from outside inwards.
 //
-// Four layers: the light around the ball, the free threads behind it, the ball, and the free
-// threads in front. Places are in radiuses of the ball, from its centre.
+// Five layers: the light around the ball, the free threads behind it, the ball, the free threads
+// in front, and the threads of T3, each a knot in orbit at the end of its own thread. Places are
+// in radiuses of the ball, from its centre.
 
 #include <metal_stdlib>
 using namespace metal;
 
 // `OrbUniforms` in OrbMotion.swift.
 struct OrbUniforms {
-    float2 size, touch, pull, tilt;
-    float time, spin, flow, roll;
-    float live, user, assistant, acting;
-    float unwind, slack, press, swell;
-    float flash, shockAge, voiceAge, dark;
-    float motion, waiting, running, unused;
+    float3x3 turned;
+    float2 size, touch, pull, tug;
+    float2 tilt;
+    float time, spin;
+    float flow, live, user, assistant;
+    float acting, unwind, slack, press;
+    float swell, flash, shockAge, voiceAge;
+    float dark, motion, unused, unused2;
     float4 whips[4];
     float4 flights[4];
     float userVoice[32], assistantVoice[32];
@@ -23,6 +28,14 @@ struct OrbUniforms {
 
 struct Skein {
     float4 axis, start;
+};
+
+// `OrbKnot` in OrbMotion.swift.
+struct Knot {
+    float2 place;
+    float size, angle;
+    float slow, fast, depth, lean;
+    float height, waits, grown, light;
 };
 
 // How far the drawing goes around the ball: `OrbView.margin`.
@@ -33,16 +46,26 @@ struct Silk { float3 shade, base, sheen, glow; };
 
 static float hash(float n) { return fract(sin(n * 127.1 + 3.7) * 43758.5453); }
 
-static Silk dye(float user, float assistant, float dark) {
-    Silk raw = {mix(float3(.40, .29, .19), float3(.070, .046, .030), dark),
-                mix(float3(1.04, .92, .75), float3(.70, .585, .445), dark),
-                float3(1.0, .95, .85), float3(1.0, .70, .38)};
-    Silk warm = {float3(.22, .008, .004), float3(.92, .135, .012), float3(1.0, .70, .34), float3(1.0, .42, .055)};
-    Silk cool = {float3(.001, .030, .062), float3(.006, .205, .250), float3(.46, 1.0, .90), float3(.12, 1.0, .86)};
-    return {mix(mix(raw.shade, warm.shade, user), cool.shade, assistant),
-            mix(mix(raw.base, warm.base, user), cool.base, assistant),
-            mix(mix(raw.sheen, warm.sheen, user), cool.sheen, assistant),
-            mix(mix(raw.glow, warm.glow, user), cool.glow, assistant)};
+// Each skein has its own tone of the dye, from -1 to 1.
+static Silk dye(float user, float assistant, float tone, constant OrbUniforms& u) {
+    float cool = saturate(-tone) * .75, warm = saturate(tone) * .75;
+    float3 pearl = mix(mix(float3(.80, .70, .57), float3(.63, .60, .69), cool), float3(.92, .70, .47), warm);
+    Silk raw = {pearl * float3(.17, .13, .125), pearl, float3(1.0, .95, .87), float3(1.0, .72, .42)};
+    if (u.dark < .5) {
+        raw.shade = pearl * float3(.46, .40, .37);
+        raw.base = pearl * 1.24;
+    }
+    raw.base = mix(raw.base, float3(dot(raw.base, float3(.30, .52, .18))) * .52, u.slack * .8);
+    Silk amber = {mix(float3(.17, .012, .004), float3(.26, .040, .002), warm),
+                  mix(mix(float3(.93, .150, .014), float3(.80, .085, .012), cool), float3(1.0, .33, .030), warm),
+                  float3(1.0, .76, .40), float3(1.0, .40, .045)};
+    Silk sea = {mix(float3(.001, .024, .055), float3(.000, .040, .046), warm),
+                mix(mix(float3(.006, .215, .255), float3(.012, .110, .270), cool), float3(.010, .310, .235), warm),
+                float3(.52, 1.0, .92), float3(.10, 1.0, .84)};
+    return {mix(mix(raw.shade, amber.shade, user), sea.shade, assistant),
+            mix(mix(raw.base, amber.base, user), sea.base, assistant),
+            mix(mix(raw.sheen, amber.sheen, user), sea.sheen, assistant),
+            mix(mix(raw.glow, amber.glow, user), sea.glow, assistant)};
 }
 
 // Light to screen. The colour of a thin edge, not its share of the pixel, goes through the curve.
@@ -75,20 +98,16 @@ static float bulge(float2 p, float2 voice, constant OrbUniforms& u) {
     float angle = atan2(p.y, p.x), t = u.flow;
     float slow = .5 + .3 * sin(angle * 2 + t * .7) + .2 * sin(angle * 3 - t * 1.1 + 2);
     float fast = sin(angle * 5 + t * 1.6) * .5 + sin(angle * 8 - t * 2.3 + 1) * .5;
-    return u.swell + .015 * sin(u.time * 1.5) * u.motion
+    // A thread that waits for the user pulls the ball towards it.
+    float pulled = max(0.0, dot(p, u.tug)) / max(length(p), .2);
+    return u.swell + (.017 * sin(u.time * 1.5) + pulled * pulled) * u.motion
         + u.motion * (voice.y * (.115 * slow + .010 * fast) + voice.x * (.052 * slow + .007 * fast - .012));
-}
-
-static float3x3 rolled(constant OrbUniforms& u) {
-    float a = u.roll + u.tilt.x, b = u.tilt.y;
-    float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
-    return float3x3(float3(ca, sa * sb, -sa * cb), float3(0, cb, sb), float3(sa, -ca * sb, ca * cb));
 }
 
 // The light turns slowly, and with the phone, so that the silk always shines somewhere new.
 static float3 lightFrom(constant OrbUniforms& u) {
     float t = u.time * .22;
-    return normalize(float3(-.42 + .20 * sin(t) + u.tilt.x * 1.2, .66 + .10 * sin(t * 1.7) - u.tilt.y * 1.2, .62));
+    return normalize(float3(-.46 + .20 * sin(t) + u.tilt.x * 1.6, .70 + .10 * sin(t * 1.7) - u.tilt.y * 1.6, .60));
 }
 
 // MARK: The light around the ball
@@ -110,11 +129,11 @@ fragment float4 orbLight(Corner in [[stage_in]], constant OrbUniforms& u [[buffe
     float level = max(voice.x, voice.y);
     float edge = 1 + bulge(p, voice, u) - .2 * u.unwind;
     float fade = smoothstep(margin, margin * .55, r);
-    float power = .02 * u.live + .055 * max(u.user, u.assistant) + .58 * level + .12 * u.acting + .16 * u.unwind + .55 * u.flash;
+    float power = .03 * u.live + .06 * max(u.user, u.assistant) + .56 * level + .10 * u.acting + .16 * u.unwind + .45 * u.flash;
     // By day a wide glow would only be haze.
     float off = max(0.0, r - edge), wide = mix(.12, .38, u.dark);
     float halo = ((1 - wide) * exp(-off * mix(6.5, 5.5, u.dark)) + wide * exp(-off * 1.9)) * power * fade * mix(.75, 1.0, u.dark);
-    Silk silk = dye(u.user, u.assistant, u.dark);
+    Silk silk = dye(u.user, u.assistant, 0, u);
     float3 light = toScreen(silk.glow);
     halo += (hash(dot(in.position.xy, float2(.129, .782))) - .5) / 255 * step(.002, halo);
     // By day the ball rests on a shadow, with the colour that shines through it in the middle.
@@ -132,7 +151,6 @@ fragment float4 orbLight(Corner in [[stage_in]], constant OrbUniforms& u [[buffe
 constant int threadPoints = 72;
 constant int ballThreads = 52;
 constant int voiceThreads = 30;
-constant int flightThreads = 16;
 // `OrbMotion.flightTime`.
 constant float flightTime = .5;
 
@@ -155,8 +173,8 @@ struct Path {
     float heat;
 };
 
-// A thread of the ball that leaves it: when a call starts, while the assistant works, on a loud
-// syllable, and now and then for no reason.
+// A thread of the ball that leaves it: when a call starts, while the assistant works, and on a
+// loud syllable.
 static Path ballThread(int n, float s, constant OrbUniforms& u) {
     float h1 = hash(n + 41), h2 = hash(n + 97), h3 = hash(n + 151), h4 = hash(n + 211);
     float y = 1 - 2 * (n + .5) / ballThreads, ring = sqrt(1 - y * y), around = n * 2.39996;
@@ -164,23 +182,19 @@ static Path ballThread(int n, float s, constant OrbUniforms& u) {
     // It never turns in a plane seen from the side, where it would look like a needle.
     float deep = sin(around + drift) * ring;
     float3 axis = normalize(float3(cos(around + drift) * ring, y, sqrt(deep * deep + .14)));
-    // One thread at a time has its end come loose, wave, and tuck itself back.
-    float turn = u.time / 4.5, loose = fract(turn), out = 0;
-    if (n == int(hash(floor(turn)) * ballThreads / 4) * 4) {
-        out = pow(sin(loose * M_PI_F), 2.0) * (1 - u.unwind) * (1 - u.acting);
-        axis = normalize(axis * float3(1, 1, .3));
-    }
-    // While the assistant works, half of the threads gather on five orbits, one farther than the
-    // other, and run after each other.
-    int orbit = n / 2 % 5;
+    // While the assistant works, half of the threads gather on three rings that turn around the
+    // ball like those of a gyroscope, and run after each other.
+    int orbit = n / 2 % 3;
     float works = n % 2 == 0 ? smoothstep(h2 * .5, h2 * .5 + .5, u.acting) : 0;
-    float lean = orbit * 1.2566 + .35 * sin(u.time * .21 + orbit);
-    axis = normalize(mix(axis, float3(.80 * cos(lean), .80 * sin(lean), .60), works));
-    float3 a = normalize(cross(axis, abs(y) < .9 ? float3(0, 1, 0) : float3(1, 0, 0))), b = cross(axis, a);
+    float lean = orbit * 2.0944 + u.time * (orbit % 2 == 0 ? .55 : -.42);
+    axis = normalize(mix(axis, float3(.86 * cos(lean), .86 * sin(lean), .52), works));
+    // While a call starts, they all whirl around the same axis, which wanders.
+    float flies = smoothstep(h1 * .5, h1 * .5 + .5, u.unwind), whirl = u.time * .9;
+    axis = normalize(mix(axis, normalize(float3(.42 * sin(whirl), .80, .55 + .20 * cos(whirl)) + .55 * (float3(h1, h2, h4) - .5)), flies));
+    float3 a = normalize(cross(axis, abs(axis.y) < .9 ? float3(0, 1, 0) : float3(1, 0, 0))), b = cross(axis, a);
 
-    float flies = smoothstep(h1 * .5, h1 * .5 + .5, u.unwind);
     float breath = 1 + .16 * sin(u.time * 4.2 - h3 * 3);
-    float lift = flies * (.12 + .66 * h3) * breath + works * (.18 + .135 * orbit + .06 * h3);
+    float lift = flies * (.12 + .66 * h3) * breath + works * (.13 + .075 * orbit + .018 * h3);
     // The more a thread lifts, the shorter the part of it that leaves the ball.
     float whipped = 0, loosened = lift;
     for (int i = 0; i < 4; i++) {
@@ -190,19 +204,17 @@ static Path ballThread(int n, float s, constant OrbUniforms& u) {
         float age = max(0.0, whip.y - .09 * s);
         float strike = smoothstep(0.0, .07, age) * exp(-max(0.0, age - .07) * 6.5) * whip.z;
         whipped = max(whipped, strike);
-        lift += strike * (whip.w > .5 ? .62 : .40) * (.5 + h4) * s * s;
+        lift += strike * (whip.w > .5 ? .50 : .34) * (.5 + h4) * s * s;
         loosened += smoothstep(0.0, .05, whip.y) * smoothstep(.7, .4, whip.y);
     }
-    lift += out * s * s * (.34 + .07 * sin(u.time * 2.1 - s * 2.5));
-    loosened += out;
-    lift = lift * u.motion + u.slack * (.02 + .30 * h3 * h1);
+    lift = lift * u.motion + u.slack * (.02 + .26 * h3 * h1);
 
     float direction = n % 3 == 0 ? -1 : 1;
     float span = mix(.95, .34 + .40 * h1, saturate(lift * 2.5 * (flies + works)));
     span = mix(span, .16 + .10 * h1, max(saturate(loosened) * (1 - flies), whipped));
-    float goes = direction * (u.spin * (.7 + 1.9 * h2) + .2 * u.flow * h3) + (out > 0 ? loose * 1.6 : 0);
-    float runs = u.spin * (2.3 - .25 * orbit) * (orbit % 2 == 0 ? 1 : -1);
-    float angle = 6.2832 * ((s - .5) * mix(span, .10 + .15 * h1, works) * (orbit % 2 == 0 ? 1 : mix(1, -1, step(.5, works))) + mix(h4, float(n / 10) / 6, works))
+    float goes = direction * (u.spin * (.7 + 1.9 * h2) + .2 * u.flow * h3);
+    float runs = u.spin * (2.6 - .35 * orbit) * (orbit % 2 == 0 ? 1 : -1);
+    float angle = 6.2832 * ((s - .5) * mix(span, .16 + .12 * h1, works) * (orbit % 2 == 0 ? 1 : mix(1, -1, step(.5, works))) + mix(h4, float(n / 6) / 9, works))
         + mix(goes, runs, works);
     float free = 1 - works;
     float radius = .975 - .20 * u.unwind + lift * (1 + .10 * free * sin(angle * 2 + u.flow * .8 + n));
@@ -212,33 +224,26 @@ static Path ballThread(int n, float s, constant OrbUniforms& u) {
     float hang = (s - .5) * 2;
     place.y -= u.slack * h3 * .42 * hang * hang;
     float head = fract(s * .9 - u.flow * (.10 + .10 * h2) * direction + h3);
-    float spark = pow(head, 9.0) * smoothstep(1.0, .97, head) * flies + 1.1 * works * pow(s, 5.0);
-    return {place, saturate(lift * 8) * smoothstep(0.0, .16, s) * smoothstep(1.0, mix(.84, .96, works), s) * mix(1.0, .2 + .8 * s, works),
+    float spark = pow(head, 9.0) * smoothstep(1.0, .97, head) * flies + 1.0 * works * pow(s, 5.0);
+    return {place, saturate(lift * 8) * smoothstep(0.0, .16, s) * smoothstep(1.0, mix(.84, .96, works), s) * mix(1.0, .1 + .9 * s, works),
             spark * 2.2 + whipped * .5};
 }
 
-// The voices outside the ball: the assistant's leaves it, the user's is drawn in.
+// The voices outside the ball, as loops of silk close to it: the assistant's lift off, the user's
+// are wound in.
 static Path voiceThread(int n, float s, constant OrbUniforms& u, thread float& isUser) {
     isUser = n % 2;
-    float cycle = u.time * 1.85 + hash(n + 311), life = fract(cycle), birth = floor(cycle) * 7 + n;
+    float cycle = u.time * 1.5 + hash(n + 311), life = fract(cycle), birth = floor(cycle) * 7 + n;
     float h1 = hash(birth), h2 = hash(birth + 19), h3 = hash(birth + 43);
     float voice = heard(isUser > .5 ? u.userVoice : u.assistantVoice, life * .5, u.voiceAge);
     float out = isUser > .5 ? 1 - life : life;
-    float y = 1 - 2 * h1, ring = sqrt(1 - y * y), around = h2 * 6.2832;
-    float3 axis = normalize(float3(cos(around) * ring, y, sin(around) * ring + .35));
-    float3 a = normalize(cross(axis, abs(axis.y) < .9 ? float3(0, 1, 0) : float3(1, 0, 0))), b = cross(axis, a);
-    float angle = h3 * 6.2832 + s * (.35 + .55 * h2) + life * 1.3;
-    // The user's threads fall into the ball in a spiral.
-    float radius = 1.0 + (.10 + .36 * h3) * pow(out, isUser > .5 ? 1.0 : .7) + (isUser * .35 + .12) * out * s;
-    float seen = smoothstep(.16, .60, voice), heat = .25 + .5 * voice;
-    // While the assistant works, sparks fly off instead.
-    if (isUser < .5 && u.acting > .01) {
-        angle = h3 * 6.2832 + s * .22 + life * (1.5 + 2.0 * h2);
-        radius = 1.0 + (.15 + .70 * h3) * life;
-        seen = u.acting;
-        heat = 2.4 * s * s;
-    }
-    return {(a * cos(angle) + b * sin(angle)) * radius, seen * sin(life * M_PI_F) * sin(s * M_PI_F) * u.motion, heat};
+    // Nearly facing the eye, so that the loop follows the outline of the ball.
+    float3 axis = normalize(float3((h1 - .5) * .9, (h2 - .5) * .9, 1));
+    float3 a = normalize(cross(axis, float3(0, 1, 0))), b = cross(axis, a);
+    float angle = h3 * 6.2832 + s * (1.1 + 1.3 * h2) + life * .9;
+    float radius = 1.02 + (.07 + .24 * h3) * pow(out, isUser > .5 ? 1.0 : .7);
+    return {(a * cos(angle) + b * sin(angle)) * radius,
+            smoothstep(.20, .65, voice) * sin(life * M_PI_F) * pow(saturate(sin(s * M_PI_F)), 1.5) * u.motion, .15 + .45 * voice};
 }
 
 // A message that leaves for something on screen, or news that comes from it.
@@ -296,14 +301,14 @@ vertex Thread orbThread(uint index [[vertex_id]], uint number [[instance_id]], c
 
     Thread out;
     // One in four is a band of several threads, that twists on its way.
-    float h = hash(n + 503), size = n < ballThreads + voiceThreads ? .0042 + .0046 * h : .0060;
+    float h = hash(n + 503), size = n < ballThreads + voiceThreads ? .0034 + .0036 * h : .0060;
     out.threads = n < ballThreads && n % 4 == 1 ? 3 + floor(h * 2) : 1;
     out.facing = 1;
     if (out.threads > 1) {
         float3 out3 = normalize(middle), flat = cross(tangent, out3);
         float twist = sin(s * 5 + h * 40 + u.flow * .35) * 1.1;
         out.facing = dot(float3(away, 0), flat * cos(twist) + out3 * sin(twist));
-        size = max(size, out.threads * .0062 * abs(out.facing) * smoothstep(0.0, .30, s) * smoothstep(1.0, .70, s));
+        size = max(size, out.threads * .0050 * abs(out.facing) * smoothstep(0.0, .30, s) * smoothstep(1.0, .70, s));
     }
     // Near threads are thick and bright, far ones thin and dim.
     float close = smoothstep(-1.2, 1.5, near);
@@ -334,7 +339,7 @@ fragment float4 orbThreadSilk(Thread in [[stage_in]], constant OrbUniforms& u [[
     float line = smoothstep(in.width + in.blur, max(0.0, in.width - in.blur), off);
     float glow = exp(-part * part * 5.5) - .004;
 
-    Silk silk = dye(in.colours.x, in.colours.y, u.dark);
+    Silk silk = dye(in.colours.x, in.colours.y, 0, u);
     float3 halfway = normalize(lightFrom(u) + float3(0, 0, 1));
     float slope = dot(in.tangent, halfway), across = max(0.0, 1 - slope * slope);
     float shine = pow(across, 30.0) * .55 + pow(across, 6.0) * .15;
@@ -372,131 +377,232 @@ fragment float4 orbBall(Corner in [[stage_in]], constant OrbUniforms& u [[buffer
     p = float2(p.x * (1 - .05 * u.slack), p.y * (1 + .10 * u.slack) + .06 * u.slack);
 
     float far = length(p);
-    float2 voice = voices(far, u) * float2(u.live);
+    float2 outwards = p / max(far, 1e-4), voice = voices(far, u) * u.live;
     float level = max(voice.x, voice.y), wave = shock(far, u);
+    // Each syllable is a ring that crosses the ball: it lifts the threads, and they lean on its sides.
+    float2 ahead = voices(far + .07, u), behind = voices(max(far - .07, 0.0), u);
+    float leans = (ahead.x + ahead.y - behind.x - behind.y) * u.live * u.motion * smoothstep(0.0, .25, far);
     p /= 1 + bulge(p, voice, u);
-    p -= normalize(p + 1e-5) * wave * .085 * smoothstep(0.0, .3, far);
+    p -= outwards * (wave * .085 + leans * .030) * smoothstep(0.0, .3, far);
     float r = length(p), rr = dot(p, p);
     if (r > 1.12) discard_fragment();
 
     float moving = level * u.motion;
-    float lamp = .05 * u.live + .24 * max(u.user, u.assistant) + 1.25 * level + .20 * u.acting + .95 * u.unwind
+    float lamp = .05 * u.live + .22 * max(u.user, u.assistant) + 1.25 * level + .20 * u.acting + .95 * u.unwind
         + 1.4 * u.flash * exp(-r * .8) + 1.2 * wave;
-    float3x3 roll = rolled(u);
-    float3 light = roll * lightFrom(u), halfway = normalize(light + roll * float3(0, 0, 1));
+    float3 light = lightFrom(u), eye = u.turned * float3(0, 0, 1), push = u.turned * float3(outwards, 0) * (leans * 1.1 + wave * .5);
+    float3 key = u.turned * light, halfway = normalize(key + eye);
+    float2 behindLight = normalize(float2(-light.x, -light.y * .8));
+    float dayRim = mix(.35, 1.0, u.dark);
     float3 color = 0;
     float alpha = 0, shadow = 1;
 
     // The skeins, from the outside in.
     for (int i = 0; i < skeinCount && alpha < .985; i++) {
-        float n = i, h1 = hash(n + 1), h2 = hash(n + 7), h3 = hash(n + 13);
-        float radius = skeins[i].axis.w + moving * .035 * h2;
+        float n = i, h2 = hash(n + 7), radius = skeins[i].axis.w + moving * .035 * h2;
         if (rr > radius * radius) continue;
         float3 axis = skeins[i].axis.xyz, start = skeins[i].start.xyz, seen = float3(p, sqrt(radius * radius - rr)) / radius;
-        float3 q = roll * seen;
-        float along = atan2(dot(q, cross(axis, start)), dot(q, start)), across = dot(q, axis);
-        float turned = along / 6.2832 + .5;
+        float3 q = u.turned * seen;
+        float across = dot(q, axis), width = skeins[i].start.w;
+        // Neither the band nor its shadow is here.
+        if (abs(across) > width + .22) continue;
+        float along = atan2(dot(q, cross(axis, start)), dot(q, start)), turned = along / 6.2832 + .5;
         // The threads of a skein fly away one after the other, the outer skeins first.
-        float gone = smoothstep(n * .035, n * .035 + .48, u.unwind) * (i < 11 ? 1.0 : .45);
+        float gone = smoothstep(n * .035, n * .035 + .48, u.unwind) ;
+        // Its loose end is a point.
+        width *= (1 - .35 * gone) * mix(1.0, sqrt(saturate((turned - gone * 1.4 + .15) * 2.6)), saturate(gone * 6));
         // The voice runs along the threads, and slack ones hang.
         across += moving * .020 * sin(along * 7 + u.flow * 2.3 + n * 2.1) + .012 * sin(along * 2 + u.flow * .25 + n)
             + u.slack * .10 * sin(along * 2 + n * 1.7);
-        float width = skeins[i].start.w * (1 - .35 * gone);
         float blur = pixel / max(seen.z, .10);
-        const float density = 36;
-        // The voice pushes the threads together, six by six, and opens slits between them.
-        float bundle = across * density / 6 + .5, open = floor(bundle);
+        const float density = 60, inOne = 8;
+        // The voice pushes the threads together, eight by eight, and opens slits between them.
+        float bundle = across * density / inOne + .5, open = floor(bundle);
         float slit = .85 * level * (.35 + .65 * u.motion) * hash(open + n * 5.3)
             * smoothstep(-.2, .9, sin(along * 2 + open * 2.3 + n * 1.7 + u.flow * .35)) * smoothstep(.02, .45, seen.z);
         float inBundle = (fract(bundle) - .5) / (1 - slit);
-        float threads = (open + inBundle) * 6 + .001, inThread = fract(threads) - .5, yarn = floor(threads);
-        float key = yarn * 1.7 + n * 37, hs = hash(key);
+        float threads = (open + inBundle) * inOne + .001, inThread = fract(threads) - .5, yarn = floor(threads);
+        float number = yarn * 1.7 + n * 37, hs = hash(number);
         // Too thin to draw, on a small orb and near its edge.
         float fine = 1 - smoothstep(.30, .95, blur * density);
         // The threads touch each other: only a slack or unwound ball lets see through them.
         float body = .75 - (.33 * u.slack + .48 * gone) * (.4 + .9 * hs) * smoothstep(.02, .55, seen.z);
-        float strand = mix(body * 2, smoothstep(body + blur * density * .75, body - blur * density * .75, abs(inThread)), fine);
-        strand *= smoothstep(.5 + blur * density / 3, .5, abs(inBundle));
+        float strand = mix(min(1.0, body * 2), smoothstep(body + blur * density * .75, body - blur * density * .75, abs(inThread)), fine);
+        strand *= smoothstep(.5 + blur * density / 4, .5, abs(inBundle));
         // Whole threads leave the band at its edge.
-        float place = abs(mix(across, (yarn + .5) / density, fine)) + .020 * (hs - .5) + .012 * sin(along * 2 + key);
-        float soft = max(blur * 1.5, .010 * fine), edge = smoothstep(width + soft, width - soft, place);
-        edge *= smoothstep(gone * 1.15 - .15, gone * 1.15, turned + .12 * hs * gone + .001);
+        float place = abs(mix(across, (yarn + .5) / density, fine)) + .016 * (hs - .5) + .012 * sin(along * 2 + number);
+        float soft = max(blur * 1.5, .008 * fine), edge = smoothstep(width + soft, width - soft, place);
+        edge *= smoothstep(gone * 1.4 - .15, gone * 1.4, turned + .40 * (hs - .5) * gone + .001);
         // A band is thinner at its edges, or it would make a step on the outline of the ball.
         float cover = edge * strand * saturate((radius - .010 * smoothstep(.3, 1.0, abs(across) / width) - r) / (pixel * 1.6));
-        if (cover < .002) continue;
+        if (cover > .002) {
+            // Round without a sharp edge, or the lines would shimmer against the pixels.
+            float inside = clamp(inThread / clamp(body, .1, .5), -1.0, 1.0) * M_PI_F, valley = (.5 - .5 * cos(inside)) * fine;
+            // A band is a little round too, so that the light turns over it.
+            float3 normal = normalize(q + axis * (sin(inside) * .42 * fine + across / width * .30) + push);
+            float3 tangent = normalize(cross(axis, q) + axis * (.20 * (hs - .5) + .10 * sin(along * 3 + number)) + q * .05 * sin(along * 11 + number));
+            float lit = smoothstep(-.45, 1.05, dot(normal, key));
+            // Silk shines across its threads: a wide satin light, and a narrow one that breaks into glints.
+            float slope = dot(tangent, halfway), satin = max(0.0, 1 - slope * slope);
+            float faces = saturate(dot(normal, key) * 1.25 + .20);
+            float shine = (pow(satin, 90.0) * (.35 + 1.25 * hs * hs) + pow(satin, 11.0) * .26) * faces;
 
-        float height = inThread / clamp(body, .1, .5);
-        float3 normal = normalize(q + axis * height * .95 * fine);
-        float3 tangent = normalize(cross(axis, q) + axis * .26 * (hs - .5) + q * .05 * sin(along * 11 + key));
-        float lit = saturate(dot(normal, light) * .68 + .30);
-        // Silk shines across its threads.
-        float slope = dot(tangent, halfway), across2 = max(0.0, 1 - slope * slope);
-        float shine = (pow(across2, 70.0) * .95 + pow(across2, 9.0) * .20) * saturate(dot(q, light) * 1.3 + .25);
+            // A colour is wound over the one before, skein after skein, with a bright end.
+            float order = n / skeinCount * .5, ragged = .34 * hs;
+            float user = (u.user - order) * 2.6 - ragged, assistant = (u.assistant - order) * 2.6 - ragged;
+            float end = max(exp(-abs(user - turned) * 26) * step(.001, u.user) * step(u.user, .999),
+                            exp(-abs(assistant - turned) * 26) * step(.001, u.assistant) * step(u.assistant, .999));
+            user = smoothstep(turned - .012, turned + .012, user);
+            assistant = smoothstep(turned - .012, turned + .012, assistant);
+            float run = end * 1.3, belt = 0;
+            // The belt.
+            if (i == 0) {
+                user = max(user, smoothstep(turned - .012, turned + .012, u.live * 1.4 - ragged));
+                assistant = 0;
+                end = 0;
+                belt = user;
+                run = u.user * (.10 + .55 * voice.x);
+            }
+            // Light travels along some threads: slowly at rest, in showers while the assistant works.
+            if (hs > .84) {
+                float part = fract(turned - u.time * .045 * (.6 + hs) + hash(number + 5));
+                run += (1 - u.live) * .55 * pow(part, 14.0) * smoothstep(1.0, .97, part) * u.motion;
+            }
+            if (u.acting > .01 && hs > .74) {
+                float part = fract(turned - u.flow * .15 * (.8 + .5 * hs) + hash(number + 5));
+                run += u.acting * pow(part, 8.0) * 1.9 * smoothstep(1.0, .985, part) * (1 - belt);
+            }
 
-        // A colour is wound over the one before, skein after skein, with a bright end.
-        float order = n / skeinCount * .5, ragged = .34 * hs;
-        float user = (u.user - order) * 2.6 - ragged, assistant = (u.assistant - order) * 2.6 - ragged;
-        float end = max(exp(-abs(user - turned) * 26) * step(.001, u.user) * step(u.user, .999),
-                        exp(-abs(assistant - turned) * 26) * step(.001, u.assistant) * step(u.assistant, .999));
-        user = smoothstep(turned - .012, turned + .012, user);
-        assistant = smoothstep(turned - .012, turned + .012, assistant);
-        // A few threads keep the user's colour while the microphone is open and the assistant speaks.
-        if (i < 4 && abs(yarn - .5) < 1) { assistant *= 1 - u.user; end *= 1 - u.user * u.assistant; }
-        // A thread of T3 that waits for the user, or that runs, is one of the threads of the ball.
-        float quiet = (1 - u.user) * (1 - u.assistant), marked = step(abs(yarn), .5);
-        float run = end * 1.3;
-        float waiting = marked * saturate(u.waiting - i / 2) * quiet, running = waiting;
-        if (i % 2 == 0) { running = 0; } else { waiting = 0; running = marked * saturate(u.running - i / 2) * quiet; }
-        user = max(user, waiting);
-        if (running > .01) {
-            float part = fract(turned - u.time * .11 + h3);
-            assistant = max(assistant, running);
-            run += running * (.22 + pow(part, 7.0) * 1.2 * smoothstep(1.0, .97, part));
+            Silk silk = dye(user, assistant, hash(n + 23) * 2 - 1, u);
+            float3 dyed = silk.base * (.86 + .28 * hash(number + 2));
+            // A closed microphone leaves its belt without light.
+            float dull = belt * (1 - u.user);
+            dyed *= 1 - .30 * dull;
+            float3 k = mix(silk.shade, dyed, lit * (.55 + .45 * lit)) + silk.sheen * shine * (.75 - .30 * dull);
+            // Undyed silk has the colours of a pearl.
+            float undyed = (1 - user) * (1 - assistant) * (1 - u.slack);
+            k += undyed * faces * pow(satin, 5.0) * .085 * cos(6.2832 * (slope * 1.3 + seen.z * .8 + float3(.02, .36, .68)));
+            k *= mix(.42, 1.0, smoothstep(0.0, .60, seen.z));
+            // The light behind the ball catches the silk on its edge.
+            float rim = pow(1 - seen.z, 3.2) * saturate(dot(seen.xy, behindLight) * 1.1 + .15);
+            k += mix(silk.base, silk.sheen, .35) * rim * .55 * dayRim;
+            k *= 1 - .58 * valley * valley;
+            k *= shadow * (1 - .20 * saturate(lamp * .8)) * (1 - .35 * dent);
+            // The light inside falls on the deep threads, and hardly comes through the outer ones.
+            k += silk.glow * lamp * (.10 + .30 * lit + .60 * valley * valley)
+                * (.10 + 1.25 * smoothstep(0.0, 9.0, n)) * (.25 + .75 * seen.z) * (1 - .8 * dull);
+            k += silk.glow * run * (.6 + .6 * seen.z);
+            color += (1 - alpha) * cover * k;
+            alpha += (1 - alpha) * cover;
         }
-        // Light travels along some threads: slowly at rest, in showers while the assistant works.
-        if (hs > .80) {
-            float part = fract(turned - u.time * .045 * (.6 + hs) + hash(key + 5));
-            run += (1 - u.live) * .75 * pow(part, 12.0) * smoothstep(1.0, .97, part) * u.motion;
-        }
-        if (u.acting > .01 && hs > .62) {
-            float part = fract(turned - u.flow * .15 * (.8 + .5 * hs) + hash(key + 5));
-            run += u.acting * pow(part, 6.0) * 2.1 * smoothstep(1.0, .985, part);
-        }
-
-        Silk silk = dye(user, assistant, u.dark);
-        float3 k = mix(silk.shade, silk.base * (.80 + .40 * hash(key + 2)), lit) + silk.sheen * shine * (.45 + .9 * hash(key + 3));
-        k *= mix(.34, 1.0, smoothstep(0.0, .55, seen.z));
-        k *= mix(1.0, .42, smoothstep(.35, 1.0, abs(height)) * fine);
-        k *= shadow * (1 - .20 * saturate(lamp * .8)) * (1 - .35 * dent);
-        // The light inside falls on the deep threads, and hardly comes through the outer ones.
-        k += silk.glow * lamp * (.10 + .30 * lit + .60 * smoothstep(.45, 1.0, abs(height)) * fine)
-            * (.10 + 1.25 * smoothstep(0.0, 9.0, n)) * (.25 + .75 * seen.z);
-        k += silk.glow * run * (.6 + .6 * seen.z);
-        color += (1 - alpha) * cover * k;
-        alpha += (1 - alpha) * cover;
-        shadow *= 1 - .50 * smoothstep(width + .13, width, abs(across)) * (1 - edge);
+        // A band lies on those under it, and its shadow falls away from the light.
+        float side = across - dot(axis, key) * -.045;
+        shadow *= 1 - .62 * smoothstep(width + .13, width - .02, abs(side)) * (1 - edge) * (1 - gone);
     }
 
     // The core: dark when nobody speaks, and lit from the middle by a voice. It is wound too: each of
     // its bands covers a part of the next one.
-    Silk silk = dye(u.user, u.assistant, u.dark);
-    float core = .985 - .42 * u.unwind, disc = smoothstep(core + pixel, core - pixel * 2, r);
+    Silk silk = dye(u.user, u.assistant, 0, u);
+    // Once unwound, it is only light.
+    float core = .985 - .42 * u.unwind, disc = smoothstep(core + pixel, core - pixel * 2 - .40 * u.unwind, r);
     float heart = exp(-rr * mix(2.6, 6.0, saturate(u.unwind)));
     // An ember of light stays in it when nobody speaks.
     float ember = (.13 + .05 * sin(u.time * 1.5)) * (1 - .8 * u.slack);
-    float3 inside = roll * float3(p, sqrt(max(0.0, core * core - rr))) / core;
-    float across = 0, relief = 1;
+    float3 seen = float3(p, sqrt(max(0.0, core * core - rr))) / core, inside = u.turned * seen;
+    float across = 0, relief = 1, satin = 0;
     for (int i = 0; i < 6; i++) {
         float turn = i * 2.4 + u.spin * .5, high = 1 - (i + .5) / 3, ring = sqrt(1 - high * high);
-        across = dot(inside, float3(cos(turn) * ring, high, sin(turn) * ring));
-        if (abs(across) < .22) { relief = .55 + .45 * smoothstep(.22, .15, abs(across)); break; }
+        float3 axis = float3(cos(turn) * ring, high, sin(turn) * ring);
+        across = dot(inside, axis);
+        if (abs(across) < .22) {
+            float slope = dot(normalize(cross(axis, inside)), halfway);
+            satin = pow(max(0.0, 1 - slope * slope), 14.0);
+            relief = .55 + .45 * smoothstep(.22, .15, abs(across));
+            break;
+        }
     }
-    float wound = mix(1.0, .45 + .55 * abs(sin(across * 75)), 1 - smoothstep(.010, .022, pixel / core)) * relief;
+    float wound = mix(mix(1.0, .50 + .50 * abs(sin(across * 95)), 1 - smoothstep(.008, .018, pixel / core)) * relief, 1.0, u.unwind);
     float3 lit = mix(silk.glow * float3(.75, .55, .40), silk.glow * 1.3, heart);
-    color += (1 - alpha) * disc * (silk.shade * .35 * shadow
+    float falls = smoothstep(-.3, 1.0, dot(inside, key));
+    color += (1 - alpha) * disc * ((mix(silk.shade * .6, silk.base * .62, falls) + silk.sheen * satin * .20 * falls) * shadow * (1 - .8 * u.unwind)
         + lit * (lamp + ember) * (.25 + 1.6 * heart) * (.25 + .75 * shadow)) * wound;
     alpha += (1 - alpha) * disc;
 
-    color *= (1 - .27 * u.slack) / max(alpha, 1e-3);
+    color /= max(alpha, 1e-3);
     return float4(toScreen(color), 1) * alpha;
+}
+
+// MARK: The threads of T3
+
+struct KnotPoint {
+    float4 position [[position]];
+    float off, reach;
+    float width, fade, heat;
+    float3 tangent;
+    float waits [[flat]];
+};
+
+constant int knotPoints = 128;
+
+// The loop of a thread in the lists: `KnotLoop` in Knot.swift.
+static float2 knotLoop(Knot knot, float s) {
+    float angle = s * 6.2832, slow = knot.slow * angle, fast = knot.fast * angle;
+    float2 p = float2(sin(slow + knot.lean) + knot.depth * sin(fast - knot.lean),
+                      (knot.depth * cos(fast - knot.lean) - cos(slow + knot.lean)) * knot.height) / (1 + knot.depth);
+    float c = cos(knot.lean), d = sin(knot.lean);
+    return float2(p.x * c + p.y * d, p.y * c - p.x * d);
+}
+
+// The thread it is tied with: it leaves the ball along its surface, and goes on as the loop.
+static float2 knotTie(Knot knot, float s, constant OrbUniforms& u) {
+    float2 at = knot.place + knotLoop(knot, 0) * knot.size;
+    float reach = length(at), from = .95 + bulge(knot.place, voices(1, u), u);
+    float angle = atan2(at.y, at.x) - (1 - s) * (1 - s * .35) * .95;
+    float2 on = float2(cos(angle), sin(angle)) * mix(from, reach, pow(s, 2.2));
+    return mix(on, at, smoothstep(.55, 1.0, s)) + u.pull * (1 - s);
+}
+
+vertex KnotPoint orbKnot(uint index [[vertex_id]], uint number [[instance_id]], constant OrbUniforms& u [[buffer(0)]], constant Knot* knots [[buffer(1)]]) {
+    Knot knot = knots[number / 2];
+    bool isTie = number % 2 == 0;
+    float s = float(index / 2) / (knotPoints - 1), side = float(index & 1) * 2 - 1;
+    float2 one, two;
+    if (isTie) {
+        one = knotTie(knot, s - .004, u);
+        two = knotTie(knot, s + .004, u);
+    } else {
+        // It ties itself while it leaves the ball.
+        float drawn = s * saturate(knot.grown * 1.25 - .25);
+        one = knot.place + knotLoop(knot, drawn - .002) * knot.size;
+        two = knot.place + knotLoop(knot, drawn + .002) * knot.size;
+    }
+    float2 along = normalize(two - one + 1e-6), away = float2(-along.y, along.x);
+    float pixel = margin * 2 / u.size.y;
+    // Light runs to the ball from the thread that works, and stays on the one that waits.
+    float part = isTie ? fract(-s - knot.light * 1.4) : fract(s * 2 - knot.light);
+    float runs = pow(part, isTie ? 5.0 : 3.5) * smoothstep(1.0, .94, part);
+    KnotPoint out;
+    out.width = isTie ? mix(.0034, .0052, 1 - s) : .0066 * saturate(knot.grown * 2);
+    out.heat = mix(runs * 1.25, .16 + .20 * (.5 + .5 * sin(u.time * 2.6)), knot.waits);
+    out.reach = out.width + pixel * 1.5 + (isTie ? .018 : .026) * (.4 + out.heat);
+    out.off = side * out.reach;
+    out.position = float4(((one + two) / 2 + away * out.off) / margin, 0, 1);
+    out.fade = saturate(knot.grown * 4) * (isTie ? smoothstep(0.0, .22, s) * (.45 + .55 * max(runs, knot.waits * .4)) : 1);
+    out.tangent = float3(along, 0);
+    out.waits = knot.waits;
+    return out;
+}
+
+fragment float4 orbKnotSilk(KnotPoint in [[stage_in]], constant OrbUniforms& u [[buffer(0)]]) {
+    float pixel = margin * 2 / u.size.y, off = abs(in.off), part = off / in.reach;
+    float line = smoothstep(in.width + pixel * .8, max(0.0, in.width - pixel * .8), off);
+    Silk silk = dye(1, 1 - in.waits, .3, u);
+    float slope = dot(in.tangent, normalize(lightFrom(u) + float3(0, 0, 1))), satin = 1 - slope * slope;
+    // Round, with the light on its upper side.
+    float round = 1 - .45 * part * part;
+    float3 light = silk.base * mix(1.0, 1.55, u.dark) * round + silk.sheen * pow(satin, 12.0) * .30 * u.dark;
+    light += silk.glow * in.heat * mix(.30, 1.0, u.dark);
+    float aura = (exp(-part * part * 5.0) - .007) * (.10 + .40 * saturate(in.heat)) * (1 - line);
+    float alpha = line + aura * mix(.8, .4, u.dark);
+    return float4(toScreen(light) * line + toScreen(silk.glow) * aura, alpha) * in.fade;
 }

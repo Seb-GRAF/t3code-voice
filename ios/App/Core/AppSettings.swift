@@ -43,6 +43,18 @@ final class AppSettings {
     var keepsScreenOn: Bool {
         didSet { defaults.set(keepsScreenOn, forKey: "keepsScreenOn") }
     }
+    /// The threads that run and those that wait turn around the orb.
+    var showsThreadsAround: Bool {
+        didSet { defaults.set(showsThreadsAround, forKey: "showsThreadsAround") }
+    }
+    /// The orb moves less, and draws half the frames.
+    var isCalm: Bool {
+        didSet { defaults.set(isCalm, forKey: "isCalm") }
+    }
+    /// The orb and the call answer the finger with a vibration.
+    var vibrates: Bool {
+        didSet { defaults.set(vibrates, forKey: "vibrates") }
+    }
     /// The model of the threads the user starts, or nil for each project's own.
     var newThreadModel: ModelChoice? {
         didSet { defaults.set(newThreadModel.flatMap { try? JSONEncoder().encode($0) }, forKey: "newThreadModel") }
@@ -54,6 +66,7 @@ final class AppSettings {
         self.defaults = defaults
         defaults.register(defaults: [
             "callsOnOpening": true, "asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true,
+            "showsThreadsAround": true, "vibrates": true,
         ])
         microphone = defaults.string(forKey: "microphone").flatMap(MicrophoneMode.init) ?? .tap
         callsOnOpening = defaults.bool(forKey: "callsOnOpening")
@@ -62,6 +75,9 @@ final class AppSettings {
         playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")
+        showsThreadsAround = defaults.bool(forKey: "showsThreadsAround")
+        isCalm = defaults.bool(forKey: "isCalm")
+        vibrates = defaults.bool(forKey: "vibrates")
         newThreadModel = defaults.data(forKey: "newThreadModel")
             .flatMap { try? JSONDecoder().decode(ModelChoice.self, from: $0) }
     }

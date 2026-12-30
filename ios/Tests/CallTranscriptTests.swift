@@ -52,6 +52,18 @@ final class CallTranscriptTests: XCTestCase {
         XCTAssertEqual(captions.last, .init(id: "u1", speaker: .user, text: "Où en est le menu ?", open: false))
     }
 
+    func testAThreadIsNamedOnceUnderTheWordsThatAreAboutIt() {
+        let captions = Captions()
+        captions.name(thread: "menu")
+        captions.read(.started(turn: "a1", .assistant, "Je regarde."))
+        captions.name(thread: "menu")
+        captions.read(.started(turn: "a2", .assistant, "Il est prêt."))
+        captions.name(thread: "menu")
+        captions.name(thread: "police")
+
+        XCTAssertEqual(captions.turns.map(\.threads), [["menu"], ["police"]])
+    }
+
     func testANoiseLeavesNoCaption() {
         let captions = Captions()
         captions.read(.started(turn: "a1", .assistant, "Je regarde."))

@@ -1,5 +1,13 @@
 import AVFoundation
 
+/// Where the voice of the assistant comes out.
+enum AudioOutput {
+    case iPhone
+    case speaker
+    case airPods
+    case headset
+}
+
 /// Which audio route changes count as the AirPods (or another headset) going away.
 enum AudioRoute {
     private static let headsets: [AVAudioSession.Port] = [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE, .headphones]

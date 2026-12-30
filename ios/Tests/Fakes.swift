@@ -119,8 +119,7 @@ final class FakeVoiceCall: VoiceCall {
         speakerOn = on
     }
 
-    var outputIsSpeaker: Bool { speakerOn }
-    var outputIsEarpiece: Bool { !speakerOn && !hasHeadset }
+    var output: AudioOutput { speakerOn ? .speaker : hasHeadset ? .airPods : .iPhone }
 
     func levels() -> VoiceLevels { VoiceLevels() }
 

@@ -1,6 +1,6 @@
 import MetalKit
 
-/// Draws the four layers of the orb: see Orb.metal.
+/// Draws the five layers of the orb: see Orb.metal.
 @MainActor
 enum OrbRenderer {
     static let device = MTLCreateSystemDefaultDevice()!
@@ -9,6 +9,7 @@ enum OrbRenderer {
     private static let light = pipeline("orbCorner", "orbLight")
     private static let threads = pipeline("orbThread", "orbThreadSilk")
     private static let ball = pipeline("orbCorner", "orbBall")
+    private static let knots = pipeline("orbKnot", "orbKnotSilk")
 
     private static func pipeline(_ vertex: String, _ fragment: String) -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
@@ -50,12 +51,36 @@ enum OrbRenderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 144, instanceCount: 98)
         }
         drawSquare(light, reach: Float(OrbView.margin))
-        drawThreads(side: -1)
+        if motion.hasFreeThreads { drawThreads(side: -1) }
         encoder.setFragmentBytes(&skeins, length: MemoryLayout<OrbSkein>.stride * skeins.count, index: 1)
         drawSquare(ball, reach: 1.6)
-        drawThreads(side: 1)
+        if motion.hasFreeThreads { drawThreads(side: 1) }
+        if !motion.knots.isEmpty {
+            let knots = motion.knots.map { OrbKnot($0, light: motion.uniforms.time * 0.34) }
+            encoder.setRenderPipelineState(Self.knots)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
+            encoder.setVertexBytes(knots, length: MemoryLayout<OrbKnot>.stride * knots.count, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 256, instanceCount: knots.count * 2)
+        }
         encoder.endEncoding()
         commands.present(drawable)
         commands.commit()
+    }
+}
+
+/// One thread of T3 around the ball: `Knot` in Orb.metal.
+private struct OrbKnot {
+    let place: SIMD2<Float>
+    let size, angle: Float
+    let slow, fast, depth, lean: Float
+    let height, waits, grown, light: Float
+
+    init(_ knot: OrbMotion.Knot, light: Float) {
+        let loop = KnotLoop(id: knot.id)
+        (place, size, angle) = (knot.place, knot.size, knot.angle)
+        (slow, fast, depth, lean) = (Float(loop.slow), Float(loop.fast), Float(loop.depth), Float(loop.lean))
+        (height, waits, grown) = (Float(loop.height), knot.warmth, min(1, max(0, knot.reach)))
+        // The lights of two knots do not run together.
+        self.light = light + Float(loop.lean)
     }
 }

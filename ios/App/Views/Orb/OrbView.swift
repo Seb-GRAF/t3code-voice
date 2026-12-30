@@ -9,16 +9,23 @@ struct OrbView: UIViewRepresentable {
 
     var mood: OrbMood
     var acting = false
-    var waiting = 0
-    var running = 0
+    /// The threads that turn around it, and how many more have no place there.
+    var threads: [OrbThread] = []
+    var others = 0
+    /// It holds its threads wound, to leave the middle of the screen.
+    var holdsThreads = false
     /// The last message that left the orb or came to it: a new one flies once.
     var flight: OrbFlight?
     var isHidden = false
+    var isCalm = false
+    var vibrates = true
     var levels: @MainActor () -> VoiceLevels = { VoiceLevels() }
     /// Nil when the orb is only there to be seen.
     var onTap: (@MainActor () -> Void)?
     /// A finger touches the orb, or leaves it.
     var onHold: @MainActor (Bool) -> Void = { _ in }
+    /// A tap on one of the threads around it.
+    var onOpen: @MainActor (String) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,14 +36,18 @@ struct OrbView: UIViewRepresentable {
     func updateUIView(_ view: OrbLayerView, context: Context) {
         view.motion.mood = mood
         view.motion.acting = acting
-        view.motion.waiting = waiting
-        view.motion.running = running
+        view.motion.threads = threads
+        view.motion.holdsThreads = holdsThreads
         view.motion.reduceMotion = reduceMotion
+        view.motion.isCalm = isCalm
+        view.others = others
         view.flight = flight
         view.dark = colorScheme == .dark
         view.levels = levels
         view.onTap = onTap
         view.onHold = onHold
+        view.onOpen = onOpen
+        view.vibrates = vibrates
         view.isPaused = scenePhase == .background || isHidden
     }
 
@@ -51,6 +62,11 @@ final class OrbLayerView: UIView {
     var levels: @MainActor () -> VoiceLevels = { VoiceLevels() }
     var onTap: (@MainActor () -> Void)?
     var onHold: @MainActor (Bool) -> Void = { _ in }
+    var onOpen: @MainActor (String) -> Void = { _ in }
+    var vibrates = true
+    var others = 0 {
+        didSet { if others != oldValue { rest.text = "+\(others)" } }
+    }
     var flight: OrbFlight? {
         didSet { if let flight, flight != oldValue { motion.fly(flight) } }
     }
@@ -61,10 +77,14 @@ final class OrbLayerView: UIView {
     private var lastFrame: CFTimeInterval?
     private let lean = PhoneLean()
     private let haptics = UIImpactFeedbackGenerator(style: .soft)
-    /// Where the finger pressed, where it was last, and how far it pulled at the last tick.
+    /// The number of the threads that have no place around the ball.
+    private let rest = UILabel()
+    /// Where the finger pressed, on which thread, where it was last, and how far the ball had turned
+    /// at the last tick.
     private var pressed = CGPoint.zero
+    private var pressedThread: String?
     private var last = CGPoint.zero
-    private var ticked: CGFloat = 0
+    private var ticked: Float = 0
 
     var isPaused = false {
         didSet { if isPaused != oldValue { runOrPause() } }
@@ -77,6 +97,10 @@ final class OrbLayerView: UIView {
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.isOpaque = false
         metalLayer.framebufferOnly = true
+        rest.font = .preferredFont(forTextStyle: .headline)
+        rest.textColor = UIColor(Color.inkSoft)
+        rest.textAlignment = .center
+        addSubview(rest)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -103,7 +127,8 @@ final class OrbLayerView: UIView {
     @objc private func drawFrame(_ link: CADisplayLink) {
         guard bounds.width > 1 else { return }
         // A calm orb needs few frames; a voice or a finger gets all the screen can show.
-        let rate = motion.pace.rawValue
+        let isDocked = bounds.width <= 200, isSlow = motion.isCalm || isDocked && motion.pace == .calm
+        let rate = motion.pace.rawValue * (isSlow ? 0.5 : 1)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 60), maximum: rate, preferred: rate)
         resizeDrawable()
         let seconds = min(link.targetTimestamp - (lastFrame ?? link.timestamp), 0.05)
@@ -115,6 +140,12 @@ final class OrbLayerView: UIView {
             size: SIMD2(Float(metalLayer.drawableSize.width), Float(metalLayer.drawableSize.height)),
             dark: dark
         )
+        placeRest()
+        if motion.turns - ticked > 0.42 {
+            ticked = motion.turns
+            // The threads pass under the finger, then more and more softly as the ball slows down.
+            vibrate(min(0.7, 0.16 + 0.07 * CGFloat(simd_length(motion.turning))))
+        }
         guard let drawable = metalLayer.nextDrawable() else { return }
         OrbRenderer.draw(motion, in: drawable)
     }
@@ -127,43 +158,64 @@ final class OrbLayerView: UIView {
         if metalLayer.drawableSize.width != step { metalLayer.drawableSize = CGSize(width: step, height: step) }
     }
 
+    private func placeRest() {
+        rest.isHidden = others == 0 || motion.holdsThreads
+        guard !rest.isHidden else { return }
+        let place = OrbMotion.restPlace
+        rest.sizeToFit()
+        rest.center = CGPoint(x: bounds.midX + CGFloat(place.x) * radius, y: bounds.midY - CGFloat(place.y) * radius)
+    }
+
     // MARK: Touch
 
     private var radius: CGFloat { bounds.width / 2 / OrbView.margin }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        onTap != nil && hypot(point.x - bounds.midX, point.y - bounds.midY) <= max(radius, 24) * 1.08
+        guard onTap != nil else { return false }
+        return hypot(point.x - bounds.midX, point.y - bounds.midY) <= max(radius, 24) * 1.08 || thread(at: point) != nil
+    }
+
+    private func thread(at point: CGPoint) -> String? {
+        motion.knot(at: place(point), within: Float(24 / radius))?.id
+    }
+
+    private func vibrate(_ intensity: CGFloat) {
+        if vibrates { haptics.impactOccurred(intensity: intensity) }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let point = touches.first?.location(in: self) else { return }
-        (pressed, last, ticked) = (point, point, 0)
+        pressedThread = thread(at: point)
+        vibrate(0.6)
+        guard pressedThread == nil else { return motion.pressKnot(pressedThread) }
+        (pressed, last) = (point, point)
         motion.press(at: place(point))
-        haptics.impactOccurred(intensity: 0.6)
         onHold(true)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let point = touches.first?.location(in: self) else { return }
+        guard pressedThread == nil, let point = touches.first?.location(in: self) else { return }
         let distance = SIMD2(Float((point.x - pressed.x) / radius), Float((pressed.y - point.y) / radius))
-        motion.drag(to: place(point), distance: distance, step: Float((point.x - last.x) / radius))
+        let step = SIMD2(Float((point.x - last.x) / radius), Float((last.y - point.y) / radius))
+        motion.drag(to: place(point), distance: distance, step: step)
         last = point
-        // The threads give one after the other.
-        let pulled = hypot(point.x - pressed.x, point.y - pressed.y)
-        if abs(pulled - ticked) > 26 {
-            ticked = pulled
-            haptics.impactOccurred(intensity: min(0.3 + pulled / 400, 0.8))
-        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let pressedThread {
+            motion.pressKnot(nil)
+            onOpen(pressedThread)
+            return
+        }
         motion.letGo()
         onHold(false)
-        if hypot(last.x - pressed.x, last.y - pressed.y) < 12 { onTap?() } else { haptics.impactOccurred(intensity: 1) }
+        if hypot(last.x - pressed.x, last.y - pressed.y) < 12 { onTap?() } else { vibrate(1) }
     }
 
     /// The finger went on to move the whole space.
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        motion.pressKnot(nil)
+        guard pressedThread == nil else { return }
         motion.letGo()
         onHold(false)
     }
