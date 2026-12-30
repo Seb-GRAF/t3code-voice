@@ -78,13 +78,13 @@ Routes:
   not a tested version) or `codex_silent` (Codex does not answer, or cannot reach OpenAI).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
-  its first words: what finished since the last call, how much runs, and what waits; and once a
+  its first words: what finished since the last call the user heard, how much runs, and what waits; and once a
   day, from 7 days before, that the token of T3 expires. When
   one task waits, it reads its question with the options, or what its permission request
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
-  connection dropped (the assistant then says that it is back, and tells again the news
-  it told to nobody in these last seconds, the last one only when there are more than two, and
-  names the task it started or wrote to meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
+  connection dropped, or that the app ended when a phone call took the sound (the assistant then
+  says that it is back, and tells again the news of these last seconds, the last one only when
+  there are more than two, and names the task it started or wrote to meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
   the assistant: the app plays nothing more of the answer, the voice model drops it, and the
   news wait until the user spoke, 15 s at most. It answers `204`, `400`
@@ -96,7 +96,7 @@ Routes:
   or `404`.
 - `PUT /sessions/:id/preferences` says what the user chose in the app for this session. Body
   `{"announceFinished": true, "newThreadModel": null}`. With `announceFinished` false, a
-  completed task is not announced: its news becomes a notification when the session ends.
+  completed task is not announced: the next session starts with it.
   Questions, permission requests, decisions and failures always are. `newThreadModel`, a
   `{"instanceId", "model", "effort"}`, is the model of the tasks started without naming one,
   instead of the project's; a model T3 no longer offers is ignored. A session starts with the
@@ -550,7 +550,12 @@ t3-voice devices revoke ID
 
 With no voice session open, the companion tells the paired iPhones that a thread waits for the
 user or failed, through Apple's push service (APNs), with no other service in between. What
-completed is told at the start of the next conversation. A notification holds the task's id, its
+completed is told at the start of the next conversation.
+
+A call can drop without the companion knowing. What it told since the user last spoke, typed, cut
+the assistant or pressed End counts as unheard: the first words of the next call tell it again, in
+one sentence. With no call in the next 6 minutes, what still waits or failed is sent as a
+notification. A notification holds the task's id, its
 name, its project and its state, never code, prompts or transcripts. Without a key, the companion
 only logs that it would notify. The app can pause the notifications for a while.
 

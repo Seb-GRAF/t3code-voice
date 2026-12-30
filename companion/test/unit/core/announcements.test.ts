@@ -963,9 +963,7 @@ describe("after the user cut the assistant", () => {
     assert.equal(back.status, "opened");
     sessions.handleReconnected("d1", back.sessionId, 30);
 
-    assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
-    ]);
+    assert.deepEqual(engine.last.spoken, ["Me revoilà ! J'ai perdu le fil de la discussion."]);
   });
 });
 
@@ -992,7 +990,7 @@ describe("when a phone lost its call and is back", () => {
     sessions.handleReconnected("d1", back.sessionId, 30);
 
     assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «tests Reviews» a échoué : erreur inconnue.",
+      "Me revoilà ! J'ai perdu le fil de la discussion. «tests Reviews» a échoué : erreur inconnue.",
     ]);
     assert.equal(lost.closed, true);
   });
@@ -1047,9 +1045,7 @@ describe("with the completed tasks off", () => {
     await wait(0);
     sessions.handleReconnected("d1", again.sessionId, 20);
 
-    assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
-    ]);
+    assert.deepEqual(engine.last.spoken, ["Me revoilà ! J'ai perdu le fil de la discussion."]);
   });
 });
 
@@ -1134,8 +1130,24 @@ describe("when no voice session can speak", () => {
     queue.pauseAlerts(clock.now() + 60 * 60_000);
     update("t2", { status: "failed" });
     await wait(0);
-    (await open()).emit({ type: "closed", reason: "closed" });
+    const session = await open();
+    session.emit({ type: "speech", speaker: "user", text: "Bonjour" });
+    session.emit({ type: "closed", reason: "closed" });
     await wait(60 * 60_000);
+
+    assert.equal(push.sent.length, 1);
+  });
+
+  test("a call that never connects during a pause does not hide what the pause holds", async () => {
+    const { update, wait, push, queue, clock, open } = setup();
+    queue.pauseAlerts(clock.now() + 60 * 60_000);
+    update("t1", { status: "failed" });
+    await wait(0);
+
+    (await open()).emit({ type: "closed", reason: "failed" });
+    await wait(59 * 60_000);
+    assert.deepEqual(push.sent, []);
+    await wait(60_000);
 
     assert.equal(push.sent.length, 1);
   });

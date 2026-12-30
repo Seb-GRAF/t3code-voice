@@ -56,8 +56,11 @@ const QUIET_MS = 2_000;
 /** How long a user who cut the assistant has to say something before announcements go on. */
 const FLOOR_MS = 15_000;
 
-/** How long what was told can be told again to a phone that lost its call meanwhile. The app tries for 5 minutes. */
-const TOLD_AGAIN_MS = 6 * 60_000;
+/** How long what was told can be told again to a phone that lost its call, or paused it for a phone call. */
+const TOLD_AGAIN_MS = 60 * 60_000;
+
+/** After a call, what the user perhaps did not hear is pushed this much later. The app tries for 5 minutes. */
+const ALERT_AFTER_MS = 6 * 60_000;
 
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;
@@ -71,6 +74,12 @@ export class AnnouncementQueue {
   /** What to push once the pause is over, if it is still true. */
   private paused: Announcement[] = [];
   private cancelResume: () => void = () => {};
+  /**
+   * What the user perhaps did not hear: what a call told since they last reacted, as it can have
+   * dropped, and what completed with no call to tell it.
+   */
+  private readonly unheard = new Set<Announcement>();
+  private cancelAlert: () => void = () => {};
 
   constructor(options: AnnouncementQueueOptions) {
     this.options = options;
@@ -85,7 +94,7 @@ export class AnnouncementQueue {
       this.paused = [];
       this.pausedUntil = Number.NEGATIVE_INFINITY;
       for (const item of items) {
-        if (this.stillToTell(item)) this.pushNow(item);
+        if (this.stillTrue(item)) this.pushNow(item);
       }
     });
   }
@@ -93,11 +102,16 @@ export class AnnouncementQueue {
   /** The companion is stopping: what a pause holds is announced at its next start. */
   stop(): void {
     this.cancelResume();
+    this.cancelAlert();
   }
 
   openSession(id: string, session: SpeakingSession): void {
+    this.cancelAlert();
     // The first words of the session tell what waits.
-    for (const item of this.paused) this.recordTold(item);
+    for (const item of this.paused) {
+      this.recordTold(item);
+      this.unheard.add(item);
+    }
     this.paused = [];
     this.sessions.set(id, {
       ...session,
@@ -111,7 +125,10 @@ export class AnnouncementQueue {
     });
   }
 
-  /** The session ended: what it could not speak is pushed, unless another session holds it. */
+  /**
+   * The session ended: what it could not speak is pushed, unless another session holds it. So is
+   * what the user perhaps did not hear, when no other session opens in the next minutes.
+   */
   closeSession(id: string): void {
     const session = this.sessions.get(id);
     if (session === undefined) return;
@@ -120,6 +137,24 @@ export class AnnouncementQueue {
     for (const item of session.items) {
       if (!this.heldBySession(item) && this.stillToTell(item)) this.pushNow(item);
     }
+    this.cancelAlert();
+    this.cancelAlert = this.options.clock.schedule(ALERT_AFTER_MS, () => {
+      for (const item of this.unheard) {
+        if (item.state === "completed") continue;
+        this.unheard.delete(item);
+        if (this.stillTrue(item)) this.pushNow(item);
+      }
+    });
+  }
+
+  /** The user reacted in a call: they heard what it told before. */
+  userHeard(): void {
+    this.unheard.clear();
+  }
+
+  /** The threads whose news the user perhaps did not hear, and is still true. */
+  unheardThreads(): string[] {
+    return [...this.unheard].filter((item) => this.stillTrue(item)).map((item) => item.threadId);
   }
 
   /** Someone spoke in the session: announcements wait for the next gap. */
@@ -243,7 +278,10 @@ export class AnnouncementQueue {
       items.map((item) => item.threadId),
     );
     session.lastSpeechAt = now;
-    for (const item of items) this.recordTold(item);
+    for (const item of items) {
+      this.recordTold(item);
+      this.unheard.add(item);
+    }
     // The last one said is the one the user can answer.
     this.options.focus((items.at(-1) as Announcement).threadId, "announced");
   }
@@ -251,6 +289,7 @@ export class AnnouncementQueue {
   private pushNow(item: Announcement) {
     if (item.state === "completed") {
       this.recordTold(item);
+      this.unheard.add(item);
       return;
     }
     if (this.options.clock.now() < this.pausedUntil) {

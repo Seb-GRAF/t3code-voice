@@ -107,6 +107,10 @@ interface ActiveSession {
   idleWarnedAt: number | null;
   /** Whether the session already heard the 80 % warning. */
   budgetWarned: boolean;
+  /** Whether the phone heard the voice engine. */
+  connected: boolean;
+  /** Whether the user spoke, typed, cut the assistant or pressed End: they heard the first words. */
+  reacted: boolean;
   /** Set once the session said it stops: it closes after the goodbye. */
   stopping: boolean;
   /** Why it ends, when the user did not end it. */
@@ -161,7 +165,7 @@ const ACCESS_WARNING_DAYS = 7;
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
-const RECONNECTED = "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.";
+const RECONNECTED = "Me revoilà ! J'ai perdu le fil de la discussion.";
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
@@ -190,7 +194,7 @@ export class VoiceSessionManager implements VoiceSessions {
   private cancelLimitCheck: (() => void) | null = null;
   /** Whether a task ran when T3 was last reachable: kept while T3 is away. */
   private taskRanWhenLastSeen = false;
-  /** When the last conversation ended (ISO date), or null before the first one. */
+  /** When the last conversation the user heard ended (ISO date), or null before the first one. */
   private lastEndedAt: string | null = null;
   /** The last day the user was told that the access to T3 ends soon. */
   private accessWarnedOn: string | null = null;
@@ -204,6 +208,13 @@ export class VoiceSessionManager implements VoiceSessions {
   }
 
   close(deviceId: string, sessionId: string): Promise<boolean> {
+    const session = this.sessionOf(deviceId, sessionId);
+    // The app also closes a call that never connected.
+    if (session?.connected) this.userReacted(session);
+    return this.closeSession(deviceId, sessionId);
+  }
+
+  private closeSession(deviceId: string, sessionId: string): Promise<boolean> {
     return this.inTurn(deviceId, async () => {
       const session = this.byDevice.get(deviceId);
       if (session === undefined || session.id !== sessionId) return false;
@@ -216,12 +227,14 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     if (event === "connected") {
+      session.connected = true;
       this.lastActions.delete(deviceId);
       this.options.tasks.callStarted();
       this.sayFirstWords(session);
       return true;
     }
     if (event === "cut") {
+      this.userReacted(session);
       session.engineSession.stopSpeaking();
       this.markActivity(session);
       this.options.announcements.userCut(session.id);
@@ -243,6 +256,7 @@ export class VoiceSessionManager implements VoiceSessions {
   handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
+    session.connected = true;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
     const words = [RECONNECTED];
@@ -263,6 +277,7 @@ export class VoiceSessionManager implements VoiceSessions {
   handleText(deviceId: string, sessionId: string, text: string): boolean {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
+    this.userReacted(session);
     session.engineSession.userTyped(text);
     session.confirmations.heard(text);
     this.markActivity(session);
@@ -290,9 +305,12 @@ export class VoiceSessionManager implements VoiceSessions {
     const request = await withTimeout(clock, READ_REQUEST_MS, tasks.firstRequest());
     const warning = await this.accessWarning(session.timeZone);
     const shell = this.options.shell();
+    const unheard = this.options.announcements.unheardThreads();
     this.say(
       session,
-      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request, warning),
+      shell === null
+        ? T3_AWAY
+        : briefing(shell, registry, this.lastEndedAt, unheard, request, warning),
     );
   }
 
@@ -340,7 +358,7 @@ export class VoiceSessionManager implements VoiceSessions {
     }
     await new Promise<void>((resolve) => this.options.clock.schedule(GOODBYE_MS, resolve));
     await Promise.all(
-      sessions.map((session) => this.close(session.deviceId, session.id).catch(() => {})),
+      sessions.map((session) => this.closeSession(session.deviceId, session.id).catch(() => {})),
     );
   }
 
@@ -428,6 +446,8 @@ export class VoiceSessionManager implements VoiceSessions {
       muted: true,
       idleWarnedAt: null,
       budgetWarned: false,
+      connected: false,
+      reacted: false,
       stopping: false,
       problem: null,
       newThreadModel: null,
@@ -463,7 +483,8 @@ export class VoiceSessionManager implements VoiceSessions {
     session.cancelEnd?.();
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
-    this.lastEndedAt = new Date(this.options.clock.now()).toISOString();
+    // Else the call can have dropped during its first words: the next one tells their news again.
+    if (session.reacted) this.lastEndedAt = new Date(this.options.clock.now()).toISOString();
     this.ended.set(session.deviceId, session);
     if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
   }
@@ -510,7 +531,7 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private async closeAsRevoked(session: ActiveSession) {
     this.options.log(`t3-voice: device ${session.deviceId} is revoked; closing its voice session.`);
-    await this.close(session.deviceId, session.id).catch(() => {});
+    await this.closeSession(session.deviceId, session.id).catch(() => {});
   }
 
   /** While a session is open, checks every 5 s for a silence and for the daily budget. */
@@ -600,13 +621,19 @@ export class VoiceSessionManager implements VoiceSessions {
   private closeAfterGoodbye(session: ActiveSession) {
     session.cancelEnd?.();
     session.cancelEnd = this.options.clock.schedule(GOODBYE_MS, () => {
-      this.close(session.deviceId, session.id).catch(() => {});
+      this.closeSession(session.deviceId, session.id).catch(() => {});
     });
   }
 
   private say(session: ActiveSession, text: string) {
     session.engineSession.speak(text);
     this.options.announcements.heardSpeech(session.id);
+  }
+
+  /** The user is there: they heard what was told before. */
+  private userReacted(session: ActiveSession) {
+    session.reacted = true;
+    this.options.announcements.userHeard();
   }
 
   /** The user is there, or just heard news: the silence starts again. */
@@ -681,6 +708,7 @@ export class VoiceSessionManager implements VoiceSessions {
         this.markActivity(session);
         // The engine writes a noise as a space.
         if (event.text.trim() !== "") {
+          this.userReacted(session);
           this.options.tasks.userSpoke();
           this.options.announcements.userSpoke(session.id);
         }

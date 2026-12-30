@@ -183,6 +183,7 @@ describe("the state of the tasks", () => {
     const shell = shellWith(joombo, [running]);
     const run = setup({ shell, start: Date.parse("2026-10-26T10:00:00Z") });
     const { sessionId } = await openOne(run.sessions);
+    run.sessions.handleEvent("d1", sessionId, "connected");
     await run.sessions.close("d1", sessionId);
     run.clock.advance(60_000);
     const updatedAt = new Date(run.clock.now()).toISOString();
