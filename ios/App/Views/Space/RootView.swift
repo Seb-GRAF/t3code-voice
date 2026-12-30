@@ -129,6 +129,7 @@ private struct CallOrb: View {
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
             others: max(0, around.count - OrbMotion.places.count),
             holdsThreads: !isHome,
+            field: layout.keyboard ? field : nil,
             flight: space.flight,
             isHidden: isHidden,
             isCalm: settings.isCalm,
@@ -166,6 +167,9 @@ private struct CallOrb: View {
 
     /// Where a thread without a knot is, seen from the orb: in the list, that waits below or behind it.
     private var list: SIMD2<Float> { space.dock > 0.5 ? SIMD2(-1.4, 1.6) : SIMD2(0, -2.2) }
+
+    /// Where the text field is, seen from the orb.
+    private var field: SIMD2<Float> { space.dock > 0.5 ? SIMD2(-3, 0.4) : SIMD2(0, -4) }
 
     private func press() {
         Task {

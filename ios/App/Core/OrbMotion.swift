@@ -147,6 +147,8 @@ struct OrbMotion {
     private(set) var knots: [Knot] = []
     /// Where the finger pulls the ball, or nil when it is free.
     var finger: SIMD2<Float>?
+    /// Where the user writes, from the centre of the ball in radiuses, or nil.
+    var field: SIMD2<Float>?
     var tilt = SIMD2<Float>(0, 0)
 
     private(set) var uniforms = OrbUniforms()
