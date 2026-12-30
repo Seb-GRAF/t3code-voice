@@ -21,6 +21,13 @@ struct Knot: View {
         .accessibilityHidden(true)
     }
 
+    /// From the middle of the knot to its silk in one direction, where a strand ties in.
+    static func silk(of id: String, size: CGFloat, toward side: CGVector) -> CGFloat {
+        KnotLoop(id: id).points(in: CGRect(x: -size / 2, y: -size / 2, width: size, height: size)).reduce(0) { far, point in
+            abs(point.x * side.dy - point.y * side.dx) < 1 ? max(far, point.x * side.dx + point.y * side.dy) : far
+        }
+    }
+
     fileprivate static let line = StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)
 
     private var color: Color {
@@ -98,19 +105,22 @@ private struct KnotLoop: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let radius = (min(rect.width, rect.height) / 2 - 1) / (1 + depth)
         var path = Path()
-        for step in 0...160 {
+        path.addLines(points(in: rect))
+        path.closeSubpath()
+        return path
+    }
+
+    func points(in rect: CGRect) -> [CGPoint] {
+        let radius = (min(rect.width, rect.height) / 2 - 1) / (1 + depth)
+        return (0...160).map { step in
             let angle = CGFloat(step) / 160 * 2 * .pi
             let x = radius * (sin(slow * angle + lean) + depth * sin(fast * angle - lean))
             let y = radius * (cos(slow * angle + lean) - depth * cos(fast * angle - lean)) * height
-            let point = CGPoint(
+            return CGPoint(
                 x: rect.midX + x * cos(lean) - y * sin(lean),
                 y: rect.midY + x * sin(lean) + y * cos(lean)
             )
-            if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
-        path.closeSubpath()
-        return path
     }
 }

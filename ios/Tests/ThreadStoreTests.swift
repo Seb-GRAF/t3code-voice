@@ -34,7 +34,8 @@ final class ThreadStoreTests: XCTestCase {
         _ state: ThreadState = .completed,
         at minutes: Double = 0,
         title: String = "Titre",
-        decisions: [String] = []
+        decisions: [String] = [],
+        agents: [Subagent] = []
     ) -> ThreadItem {
         ThreadItem(
             id: id,
@@ -45,7 +46,20 @@ final class ThreadStoreTests: XCTestCase {
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
             branch: nil,
             decisions: decisions,
-            error: nil
+            error: nil,
+            agents: agents,
+            readOnly: false
+        )
+    }
+
+    private func agent(_ id: String, under parent: String, _ state: ThreadState = .running) -> Subagent {
+        Subagent(
+            id: id,
+            parentId: parent,
+            title: "Titre",
+            state: state,
+            model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
+            startedAt: nil
         )
     }
 
@@ -80,6 +94,31 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(sections.running.map(\.id), ["runs"])
         XCTAssertEqual(sections.days.map(\.title), ["Aujourd'hui", "Hier", "Plus ancien"])
         XCTAssertEqual(sections.days.map { $0.threads.map(\.id) }, [["today"], ["yesterday"], ["old"]])
+    }
+
+    func testAThreadIsWhereItsSubagentsNeedIt() {
+        let sections = ThreadSections(
+            [
+                item("done"), item("works", agents: [agent("a", under: "works")]),
+                item("asks", .running, agents: [agent("b", under: "asks"), agent("c", under: "b", .waitingForInput)]),
+            ],
+            now: item("now").updatedAt
+        )
+
+        XCTAssertEqual(sections.waiting.map(\.id), ["asks"])
+        XCTAssertEqual(sections.running.map(\.id), ["works"])
+        XCTAssertEqual(sections.days.map { $0.threads.map(\.id) }, [["done"]])
+    }
+
+    func testEachSubagentIsUnderTheOneThatStartedItAndThoseThatLeadToTheUserAreFirst() {
+        let rows = item("t", agents: [
+            agent("a", under: "t"), agent("b", under: "t"), agent("a1", under: "a"),
+            agent("b1", under: "b"), agent("b2", under: "b", .waitingForApproval),
+        ]).agentRows
+
+        XCTAssertEqual(rows.map(\.id), ["b", "b2", "b1", "a", "a1"])
+        XCTAssertEqual(rows.map(\.lines), [[true], [true, true], [true, false], [false], [false, false]])
+        XCTAssertEqual(rows.map(\.hasChildren), [true, false, false, true, false])
     }
 
     func testAChangedThreadMovesToItsPlaceAndARemovedOneGoes() {
@@ -286,7 +325,7 @@ final class ThreadStoreTests: XCTestCase {
     // MARK: Read ahead
 
     private func snapshotLines(_ id: String) -> [String] {
-        let thread = #"{"id":"\#(id)","title":"Menu","project":null,"state":"running","updatedAt":"2026-12-29T10:00:00.000Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},"branch":null,"decisions":[],"error":null}"#
+        let thread = #"{"id":"\#(id)","title":"Menu","project":null,"state":"running","updatedAt":"2026-12-29T10:00:00.000Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},"branch":null,"decisions":[],"error":null,"agents":[],"readOnly":false}"#
         return ["event: snapshot", #"data: {"thread":\#(thread),"messages":[],"older":null,"request":null,"doing":null}"#, ""]
     }
 
@@ -304,6 +343,15 @@ final class ThreadStoreTests: XCTestCase {
         await store.readAhead(item("b", at: 2))
         XCTAssertEqual(store.open("b").status, .live)
         XCTAssertNil(store.nextToPrepare(besides: nil) { _ in true })
+    }
+
+    func testASubagentInSightIsReadAheadAndLeadsBackToTheOneThatStartedIt() {
+        store.apply(.thread(item("t", .running, agents: [agent("a", under: "t"), agent("a1", under: "a")])))
+        store.onScreen = ["t", "a1"]
+
+        XCTAssertEqual(store.nextToPrepare(besides: "t") { _ in false }?.id, "a1")
+        XCTAssertEqual(store.open("a1").parent?.id, "a")
+        XCTAssertEqual(store.open("a1").parent?.parent?.id, "t")
     }
 
     func testAThreadIsReadAgainWhenItChangedAndARunningOneNotAllTheTime() async {

@@ -9,12 +9,14 @@ struct WritingField: View {
     /// The message goes into the agent's current turn, instead of after it.
     @State private var steers = false
     @State private var chipWidth: CGFloat = 0
+    @ScaledMetric private var line: CGFloat = 22
 
     var body: some View {
         let field = space.field
         let hasChip = field == .thread || field == .newThread
         ZStack(alignment: .bottom) {
             TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical)
+                .padding(.leading, field == .thread ? 28 : 0)
                 .lineLimit(1...7)
                 .focused($writing)
                 .foregroundStyle(Color.ink)
@@ -35,6 +37,21 @@ struct WritingField: View {
                 if let button { button.transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
             .padding(6)
+        }
+        .overlay(alignment: .topLeading) {
+            // Whom the text goes to.
+            if field == .thread, let thread = space.thread {
+                Knot(id: thread.id, state: thread.item?.state ?? .idle)
+                    .frame(width: 22, height: line)
+                    .padding(15)
+                    .opacity(space.choosesModel ? 0 : 1)
+                    .id(thread.id)
+                    // Once the text has made room for it.
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))
+                    ))
+            }
         }
         .contentShape(.rect)
         .onTapGesture { writing = true }
@@ -71,7 +88,7 @@ struct WritingField: View {
         case .assistant: "Écris à T3"
         case .search: "Chercher un thread"
         case .newThread: "Que faut-il faire ?"
-        case .thread: takesAnswer ? "Ta réponse" : "Message"
+        case .thread: takesAnswer ? "Ta réponse" : space.thread?.parent == nil ? "Écris à ce thread" : "Écris à cet agent"
         }
     }
 

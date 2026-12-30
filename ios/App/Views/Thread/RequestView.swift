@@ -171,15 +171,21 @@ private struct PermissionView: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.surface, in: .rect(cornerRadius: 14, style: .continuous))
-            HStack(spacing: 10) {
-                Button { decide(allow: false) } label: { Text("Refuser").frame(maxWidth: .infinity) }
-                    .buttonStyle(.answer)
-                Button { decide(allow: true) } label: {
-                    Label("Autoriser", systemImage: "faceid").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.strongAnswer)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { answers }
+                VStack(spacing: 10) { answers }
             }
         }
+    }
+
+    @ViewBuilder
+    private var answers: some View {
+        Button { decide(allow: false) } label: { Text("Refuser").fixedSize().frame(maxWidth: .infinity) }
+            .buttonStyle(.answer)
+        Button { decide(allow: true) } label: {
+            Label("Autoriser", systemImage: "faceid").fixedSize().frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.strongAnswer)
     }
 
     private func decide(allow: Bool) {
