@@ -240,6 +240,9 @@ class LiveSession implements VoiceSession {
     this.send({ type: "session.commentary.append", delegation_id: null, content: text });
   }
 
+  /** Not tried on this engine: it ends its answer, which the phone does not play. */
+  stopSpeaking(): void {}
+
   userTyped(): void {
     throw new Error("Typed text only works on Codex.");
   }

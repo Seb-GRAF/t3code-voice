@@ -11,6 +11,7 @@ struct OrbView: UIViewRepresentable {
     var matter = OrbMatter.silk
     var character = CharacterStyle()
     var acting = false
+    var cuts = 0
     /// The threads that turn around it, and how many more have no place there.
     var threads: [OrbThread] = []
     var others = 0
@@ -41,6 +42,7 @@ struct OrbView: UIViewRepresentable {
         view.drawing.with { motion in
             motion.mood = mood
             motion.acting = acting
+            motion.cuts = cuts
             motion.threads = threads
             motion.holdsThreads = holdsThreads
             motion.field = field

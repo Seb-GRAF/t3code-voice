@@ -292,6 +292,21 @@ describe("during a Codex voice session", () => {
     ]);
   });
 
+  test("after a cut, the voice model drops its answer, and gets no text to say for 3 s", async () => {
+    const { rpc, clock, open } = setup();
+    const session = await open();
+    const told = () => rpc.sent("thread/realtime/appendText").map(({ text }) => text);
+
+    session.stopSpeaking();
+    session.speak("La tâche est finie.");
+    clock.advance(2_999);
+    assert.equal(told().length, 1);
+    assert.match(told()[0], /abandonne le reste/);
+
+    clock.advance(1);
+    assert.match(told()[1], /<citation>La tâche est finie.<\/citation>/);
+  });
+
   test("a text an agent wrote cannot end its own quote", async () => {
     const { rpc, open } = setup();
     const session = await open();

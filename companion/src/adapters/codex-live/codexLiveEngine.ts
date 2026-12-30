@@ -35,6 +35,13 @@ export interface CodexLiveEngineOptions extends CodexAppServerOptions {
 /** OpenAI may take this long to answer the offer (spec #15, `POST /sessions`). */
 const SDP_ANSWER_TIMEOUT_MS = 15_000;
 
+/**
+ * No event of the voice engine stops a voice. Asked to stop, the voice model says 1 to 3 s more
+ * (real calls, 2026-12-30). A text it gets meanwhile would follow the answer that was cut without
+ * a gap, and the phone, which plays nothing of that answer, would not hear where the text starts.
+ */
+const STOP_MS = 3_000;
+
 export class CodexLiveEngine implements VoiceEngine {
   readonly model = "gpt-live-1-codex";
   readonly billing = "plan_quota";
@@ -135,6 +142,8 @@ class CodexLiveSession implements VoiceSession {
   private resolveSdp: (sdp: string) => void = () => {};
   private rejectSdp: (error: Error) => void = () => {};
   private ended = false;
+  /** Clock time by which the voice model said its last word of the answer the user cut. */
+  private stopsBy = Number.NEGATIVE_INFINITY;
   /** Whether openSession returned this session: only then does the core hear it closed. */
   private opened = false;
 
@@ -181,8 +190,22 @@ class CodexLiveSession implements VoiceSession {
    * stays silent on 3 in 5, or hands the same request over again.
    */
   speak(text: string): void {
+    const wait = this.stopsBy - this.options.clock.now();
+    if (wait > 0) {
+      this.options.clock.schedule(wait, () => this.speak(text));
+      return;
+    }
     this.instruct(
       `Dis maintenant à voix haute, lentement et en articulant, mot pour mot : ${quoted(text)}`,
+    );
+  }
+
+  /** With something to say instead, it leaves its answer. Told only to be silent, it goes on later. */
+  stopSpeaking(): void {
+    this.stopsBy = this.options.clock.now() + STOP_MS;
+    this.instruct(
+      "L'utilisateur vient de couper ta réponse : elle est terminée, abandonne le reste. " +
+        "Dis seulement « D'accord. », puis attends qu'il parle.",
     );
   }
 

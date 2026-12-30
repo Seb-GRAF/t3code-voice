@@ -1024,6 +1024,8 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
 
     assert.equal((await send({ type: "mute" })).status, 204);
     assert.equal((await send({ type: "unmute" })).status, 204);
+    assert.equal((await send({ type: "cut" })).status, 204);
+    assert.equal(engine.last.stops, 1);
     assert.equal((await send({ type: "mute" }, "phone-2")).status, 404);
     assert.equal((await send({ type: "mute" }, "phone-1", "other")).status, 404);
     assert.equal((await send({ type: "reconnected", lostSeconds: 12 })).status, 204);

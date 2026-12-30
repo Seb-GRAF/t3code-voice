@@ -25,14 +25,17 @@ struct MicrophoneModes: View {
                 .buttonStyle(.row)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
-            if settings.microphone == .hold {
-                Text("Sur les AirPods et l'écran verrouillé, un appui ouvre le micro, un autre le ferme.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.inkSoft)
-                    .scenePadding(.horizontal)
-                    .padding(.top, 6)
-                    .transition(.opacity)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Quand T3 parle, touche l'orbe pour lui couper la parole.")
+                if settings.microphone == .hold {
+                    Text("Sur les AirPods et l'écran verrouillé, un appui ouvre le micro, un autre le ferme.")
+                        .transition(.opacity)
+                }
             }
+            .font(.footnote)
+            .foregroundStyle(Color.inkSoft)
+            .scenePadding(.horizontal)
+            .padding(.top, 6)
         }
         .animation(.smooth(duration: 0.3), value: settings.microphone)
         .sensoryFeedback(.selection, trigger: settings.microphone)

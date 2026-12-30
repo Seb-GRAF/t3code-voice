@@ -91,6 +91,8 @@ final class FakeVoiceCall: VoiceCall {
     private(set) var reconnections = 0
     private(set) var hungUp = false
     private(set) var muted = false
+    private(set) var silenced = false
+    var assistantLevel: Float = 0
     private var onEvent: (@MainActor (VoiceCallEvent) async -> Void)?
 
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
@@ -117,6 +119,10 @@ final class FakeVoiceCall: VoiceCall {
         self.muted = muted
     }
 
+    func setSilenced(_ silenced: Bool) {
+        self.silenced = silenced
+    }
+
     /// What the data channel or the peer connection reports.
     func emit(_ event: VoiceCallEvent) async {
         await onEvent?(event)
@@ -129,7 +135,7 @@ final class FakeVoiceCall: VoiceCall {
 
     var output: AudioOutput { speakerOn ? .speaker : hasHeadset ? .airPods : .iPhone }
 
-    func levels() -> VoiceLevels { VoiceLevels() }
+    func levels() -> VoiceLevels { VoiceLevels(assistant: assistantLevel) }
 
     /// iOS moves the voice off the speaker, as when AirPods connect, and reports the new route.
     func leaveSpeaker() async {

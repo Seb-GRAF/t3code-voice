@@ -189,8 +189,7 @@ private struct CallStatus: View {
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
         case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
-        // The orb shows that the assistant speaks. A press would close the microphone, as always.
-        case .live(muted: false): session.captions.speaker == .assistant ? " " : "Je t'écoute"
+        case .live(muted: false): session.captions.speaker == .assistant ? "Touche pour couper" : "Je t'écoute"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
     }

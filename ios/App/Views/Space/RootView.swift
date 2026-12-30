@@ -109,6 +109,7 @@ private struct CallEffects: View {
                 if let focus { session.captions.name(thread: focus.threadId) }
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5) { _, _ in settings.vibrates }
+            .sensoryFeedback(.impact(weight: .heavy), trigger: session.cuts) { _, _ in settings.vibrates }
             .sensoryFeedback(trigger: session.state) { old, new in
                 guard settings.vibrates else { return nil }
                 return switch (old, new) {
@@ -142,6 +143,7 @@ private struct CallOrb: View {
             matter: settings.orbMatter,
             character: settings.character,
             acting: session.acting || session.answerDue,
+            cuts: session.cuts,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
             others: max(0, around.count - OrbMotion.places.count),
             holdsThreads: !isHome,
@@ -209,6 +211,7 @@ private struct CallOrb: View {
 
     private var label: String {
         switch session.state {
+        case .live where session.captions.speaker == .assistant: "Couper la parole à T3"
         case .live(muted: true): "Ouvrir le micro"
         case .live(muted: false): "Fermer le micro"
         default: "Parler à T3"

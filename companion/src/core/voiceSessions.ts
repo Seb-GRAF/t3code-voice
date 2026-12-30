@@ -177,6 +177,12 @@ export class VoiceSessionManager implements VoiceSessions {
       this.sayFirstWords(session);
       return true;
     }
+    if (event === "cut") {
+      session.engineSession.stopSpeaking();
+      this.markActivity(session);
+      this.options.announcements.userCut(session.id);
+      return true;
+    }
     session.muted = event === "mute";
     if (event === "unmute") this.markActivity(session);
     return true;
@@ -198,6 +204,7 @@ export class VoiceSessionManager implements VoiceSessions {
     session.engineSession.userTyped(text);
     session.confirmations.heard(text);
     this.markActivity(session);
+    this.options.announcements.userSpoke(session.id);
     this.options.announcements.heardSpeech(session.id);
     return true;
   }
@@ -581,6 +588,8 @@ export class VoiceSessionManager implements VoiceSessions {
       if (event.speaker === "user") {
         session.confirmations.heard(event.text);
         this.markActivity(session);
+        // The engine writes a noise as a space.
+        if (event.text.trim() !== "") this.options.announcements.userSpoke(session.id);
       } else {
         session.confirmations.assistantSpoke();
       }

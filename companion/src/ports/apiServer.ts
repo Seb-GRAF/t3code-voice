@@ -86,9 +86,10 @@ export interface CallPreferences {
 
 /**
  * "connected": the phone hears the voice engine from now on. "mute": the app turned its
- * microphone off (the user, the AirPods, or the AirPods removed).
+ * microphone off (the user, the AirPods, or the AirPods removed). "cut": the user cut the
+ * assistant, and the app plays nothing more of its answer.
  */
-export type SessionEvent = "connected" | "mute" | "unmute";
+export type SessionEvent = "connected" | "mute" | "unmute" | "cut";
 
 export interface OpenSessionRequest {
   /** The iPhone's WebRTC SDP offer. */

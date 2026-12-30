@@ -350,6 +350,8 @@ export interface FakeVoiceSession extends VoiceSession {
   readonly toolResults: Array<{ callId: string; result: unknown; photo?: ImageFile }>;
   /** What the core asked the engine to say, in order. */
   readonly spoken: string[];
+  /** How many times the core had it stop speaking. */
+  stops: number;
   /** What the user typed, in order. */
   readonly typed: string[];
   /** The states of the tasks the core sent after the opening, in order. */
@@ -392,12 +394,16 @@ export class FakeVoiceEngine implements VoiceEngine {
       sdpAnswer: `answer to ${request.sdpOffer}`,
       toolResults: [],
       spoken: [],
+      stops: 0,
       typed: [],
       taskUpdates: [],
       closed: false,
       emit: onEvent,
       speak: (text) => {
         session.spoken.push(text);
+      },
+      stopSpeaking: () => {
+        session.stops++;
       },
       userTyped: (text) => {
         session.typed.push(text);

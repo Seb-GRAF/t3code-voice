@@ -318,6 +318,8 @@ enum SessionEvent: String {
     case reconnected
     case mute
     case unmute
+    /// The user cut the assistant.
+    case cut
 }
 
 /// A voice conversation the companion opened: its id, the voice engine's SDP answer, and the
