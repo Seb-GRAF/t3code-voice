@@ -98,6 +98,9 @@ const DRIVER_NAMES: Record<string, string> = { claudeAgent: "claude", codex: "co
 const DEFAULT_MESSAGE_COUNT = 3;
 const MAX_MESSAGE_COUNT = 10;
 
+/** Titles listed when no task has the name the user said: it may be another name for one of them. */
+const LISTED_THREADS = 30;
+
 /** Who wrote a message, in the words the voice model gets. */
 const SPEAKERS = { user: "user", assistant: "agent", system: "t3" } as const;
 
@@ -719,7 +722,11 @@ export class VoiceTasks {
       const inArchive = findThread(shell, reference, shell.archivedThreads());
       if (!(inArchive.kind === "ambiguous" && namesAProject(shell, reference))) match = inArchive;
     }
-    if (match.kind === "none") return followed;
+    if (match.kind === "none") {
+      const latest = shell.topLevelThreads().slice(0, LISTED_THREADS);
+      const threads = latest.map((thread) => thread.title);
+      return { kind: "other", result: { ...followed.result, threads } };
+    }
     if (match.kind === "ambiguous") return { kind: "other", result: match.result };
     return { kind: "found", thread: match.thread, name: match.thread.title };
   }

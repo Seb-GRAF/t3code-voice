@@ -202,9 +202,10 @@ During a session the companion answers the voice model's tools from T3's state:
   ("Claude"), with or without its agent named, answers `ambiguous_model` with each agent and
   model;
 - `send_message` sends a follow-up to any task, in its thread. A task is named by its spoken
-  name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
-  after the agent's current turn, `steer` into it. An answer to decisions the app already
-  answered is not sent (`no_longer_waits`);
+  name, by its spoken name and project ("tests Reviews de joombo"), or by its title. A name no
+  task has sends nothing and lists the 30 latest titles (`unknown_task`): the user may have
+  meant one of them. `queue` (default) sends after the agent's current turn, `steer` into it.
+  An answer to decisions the app already answered is not sent (`no_longer_waits`);
 - `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
   started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
   a waiting message is taken back from the queue, a message that started an idle thread

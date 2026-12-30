@@ -830,12 +830,13 @@ describe("send_message", () => {
     assert.deepEqual(backend.commands, []);
   });
 
-  test("a task nobody follows: nothing is sent, and the followed tasks are listed", async () => {
+  test("a name no task has: nothing is sent, and the tasks it may be are listed", async () => {
     const { backend, call } = await withFollowedTask();
 
     assert.deepEqual(await call("send_message", { task: "migration", message: "Go" }), {
       error: "unknown_task",
       followed: ["tests Reviews"],
+      threads: ["Thread t1"],
     });
     assert.deepEqual(backend.commands, []);
   });

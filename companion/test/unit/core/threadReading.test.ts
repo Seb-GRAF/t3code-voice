@@ -382,6 +382,7 @@ describe("get_recent_messages", () => {
     assert.deepEqual(await call("summarize_thread", { task: "Totem" }), {
       error: "unknown_task",
       followed: ["tests Reviews"],
+      threads: ["Thread t1"],
     });
     assert.equal(
       ((await call("summarize_thread", { task: "Fix tests sur Totem" })) as { task: string }).task,
@@ -520,12 +521,16 @@ describe("get_recent_messages", () => {
     assert.ok(logs.every((line) => !line.includes("Reviews") && !line.includes("tests")));
   });
 
-  test("an unknown task lists the followed ones", async () => {
+  test("an unknown task lists the ones it may be", async () => {
     const { call } = await setup();
 
     const result = await call("get_recent_messages", { task: "migration base" });
 
-    assert.deepEqual(result, { error: "unknown_task", followed: ["tests Reviews"] });
+    assert.deepEqual(result, {
+      error: "unknown_task",
+      followed: ["tests Reviews"],
+      threads: ["Thread t1"],
+    });
   });
 
   test("a count that is not a whole number above zero is refused", async () => {
@@ -901,12 +906,13 @@ describe("summarize_thread", () => {
     });
   });
 
-  test("an unknown task lists the followed ones", async () => {
+  test("an unknown task lists the ones it may be", async () => {
     const { call } = await setup();
 
     assert.deepEqual(await call("summarize_thread", { task: "migration base" }), {
       error: "unknown_task",
       followed: ["tests Reviews"],
+      threads: ["Thread t1"],
     });
   });
 
