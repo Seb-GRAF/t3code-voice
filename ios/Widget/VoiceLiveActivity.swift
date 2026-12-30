@@ -171,7 +171,7 @@ private struct Status: View {
                     }
                 }
             case let .hidden(untilUnlocked):
-                Text("Un thread t'attend").font(.headline).foregroundStyle(Color.yours)
+                Text("Un thread t'attend").font(.headline).foregroundStyle(Color.yours).minimumScaleFactor(0.8)
                 Text(untilUnlocked ? "Déverrouille pour lire" : "Touche pour ouvrir")
                     .font(.subheadline)
                     .foregroundStyle(Color.inkSoft)
@@ -183,13 +183,13 @@ private struct Status: View {
                     .font(.headline)
                     .foregroundStyle(context.state.muted ? Color.ink : Color.yours)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Duration(since: context.attributes.startedAt)
                     .font(.subheadline)
                     .foregroundStyle(Color.inkSoft)
             }
         }
         .font(.footnote.weight(.semibold))
-        .minimumScaleFactor(0.8)
     }
 }
 
