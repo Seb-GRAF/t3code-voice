@@ -67,7 +67,7 @@ struct CallProblem: Decodable, Equatable {
 
     /// "17:40", or "jeudi 17:40" on another day.
     private static func time(_ date: Date) -> String {
-        let time = Date.FormatStyle(locale: Locale(identifier: "fr")).hour(.twoDigits(amPM: .omitted)).minute()
+        let time = Date.FormatStyle(locale: Locale(identifier: "fr")).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
         return date.formatted(Calendar.current.isDateInToday(date) ? time : time.weekday(.wide))
     }
 }
