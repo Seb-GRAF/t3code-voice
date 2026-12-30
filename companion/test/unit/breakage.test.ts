@@ -1,0 +1,262 @@
+// Faults found by trying to break the companion. Each test says what should happen and fails
+// today: `todo` shows the failure without failing the suite. Drop it with the fix.
+
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { CodexLiveEngine } from "../../src/adapters/codex-live/codexLiveEngine.ts";
+import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
+import { TaskWatcher } from "../../src/core/announcements.ts";
+import { DecisionAnswers } from "../../src/core/decisionAnswers.ts";
+import { ShellState } from "../../src/core/shellState.ts";
+import { TaskSummaries } from "../../src/core/taskSummaries.ts";
+import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
+import { VoiceSessionManager } from "../../src/core/voiceSessions.ts";
+import { VoiceTasks } from "../../src/core/voiceTasks.ts";
+import { DEFAULT_SESSION_LIMITS } from "../../src/ports/configStore.ts";
+import type { AgentRequest, Thread } from "../../src/ports/t3Backend.ts";
+import { FakeCodexRpc, THREAD } from "./adapters/codex-live/fakes.ts";
+import { project, provider, providerModel, thread } from "./builders.ts";
+import {
+  FakeClock,
+  FakePlanQuota,
+  FakePushSender,
+  FakeSummarizer,
+  FakeT3Backend,
+  FakeVoiceEngine,
+  InMemoryTaskRegistry,
+  settle,
+} from "./fakePorts.ts";
+
+const RUNNING = thread("t1", { title: "Checkout", status: "running", latestRunId: "run-1" });
+
+/** The core as `serve` wires it, on Codex only, like a Mac without an OpenAI key. */
+function setup(threads: Thread[] = []) {
+  const clock = new FakeClock();
+  const registry = new InMemoryTaskRegistry();
+  const backend = new FakeT3Backend();
+  backend.config = {
+    providers: [provider("codex", { models: [providerModel("gpt-6", "GPT-6")] })],
+    defaultRuntimeMode: "full-access",
+    defaultModel: { providerInstanceId: "codex", model: "gpt-6", options: [] },
+  };
+  const summarizer = new FakeSummarizer();
+  const engine = new FakeVoiceEngine({ billing: "plan_quota" });
+  const quota = new FakePlanQuota();
+  const state = new ShellState();
+  const shell = () => state;
+  const log = () => {};
+  const focus = () => {};
+  let ids = 0;
+  const newId = () => `id-${ids++}`;
+  const launcher = new ThreadLauncher({ backend, clock, newId });
+  const decisionAnswers = new DecisionAnswers(registry);
+  const push = new FakePushSender();
+  const queue = new AnnouncementQueue({ registry, shell, push, focus, clock, log });
+  const summaries = new TaskSummaries({
+    backend,
+    summarizer,
+    registry,
+    onSaved: () => {},
+    clock,
+    log,
+  });
+  const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log });
+  const sessions = new VoiceSessionManager({
+    engine: null,
+    plan: { engine, quota, minPercentLeft: 5 },
+    shell,
+    tasks: new VoiceTasks({
+      backend,
+      registry,
+      shell,
+      summaries,
+      launcher,
+      decisionAnswers,
+      focus,
+      onRequestRead: () => {},
+      clock,
+      newId,
+      log,
+    }),
+    announcements: queue,
+    registry,
+    limits: DEFAULT_SESSION_LIMITS,
+    isRevoked: async () => false,
+    clock,
+    log,
+  });
+  let sequence = 1;
+  state.apply({ type: "snapshot", sequence, projects: [project("p1", "Joombo")], threads });
+  watcher.check();
+  return {
+    backend,
+    clock,
+    engine,
+    quota,
+    sessions,
+    summarizer,
+    update: (id: string, fields: Partial<Thread>) => {
+      const current = state.threads.get(id) ?? thread(id);
+      state.apply({
+        type: "thread.updated",
+        sequence: ++sequence,
+        thread: { ...current, ...fields },
+      });
+      watcher.check();
+    },
+    open: () => sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" }),
+    call: async (name: string, args: unknown) => {
+      engine.last.emit({ type: "tool_call", callId: name, name, arguments: args });
+      await settle();
+      return engine.last.toolResults.at(-1)?.result;
+    },
+    wait: async (ms: number) => {
+      clock.advance(ms);
+      await settle();
+    },
+  };
+}
+
+describe("the plan's quota runs out", () => {
+  test("during a call: the user hears why the assistant does nothing", { todo: true }, async () => {
+    const rpc = new FakeCodexRpc();
+    const engine = new CodexLiveEngine({
+      startAppServer: () => rpc,
+      clock: new FakeClock(),
+      acceptedVersions: ["0.163.0"],
+      threadModel: "gpt-6.1-terra",
+      threadReasoningEffort: "low",
+    });
+    await engine.openSession({ sdpOffer: "v=0", instructions: "", tasks: "", tools: [] }, () => {});
+
+    rpc.notifyClient("turn/completed", {
+      threadId: THREAD,
+      turn: {
+        id: "turn-1",
+        status: "failed",
+        error: { message: "Usage limit reached.", codexErrorInfo: "usageLimitExceeded" },
+      },
+    });
+
+    assert.equal(rpc.sent("thread/realtime/appendText").length, 1);
+  });
+
+  test("before a call: the phone does not get the answer of a Mac without voice", {
+    todo: true,
+  }, async () => {
+    const { quota, open } = setup();
+
+    quota.reading = { fiveHourPercentLeft: 0, weekPercentLeft: 40, limitReached: true };
+    const withoutQuota = await open();
+    quota.reading = "unreadable";
+    const withoutCodex = await open();
+
+    assert.notDeepEqual(withoutQuota, withoutCodex);
+  });
+
+  test("during a summary: a run whose questions nobody read is not told as done", {
+    todo: true,
+  }, async () => {
+    const { backend, engine, summarizer, update, open, wait } = setup([RUNNING]);
+    backend.messages.set("t1", [
+      { role: "user", text: "Corrige", runId: "run-1", createdAt: "2026-10-26T10:00:00Z" },
+      {
+        role: "assistant",
+        text: "Je supprime l'ancienne table, ou je la garde ?",
+        runId: "run-1",
+        createdAt: "2026-10-26T10:05:00Z",
+      },
+    ]);
+    summarizer.failNext = true;
+    await open();
+
+    update("t1", { status: "completed" });
+    await wait(5_000);
+    await wait(2_000);
+
+    assert.doesNotMatch(engine.last.spoken.join(" "), /c'est plié/);
+  });
+});
+
+describe("the call drops", () => {
+  test("the assistant says what it started just before", { todo: true }, async () => {
+    const { backend, engine, sessions, open, call } = setup();
+    await open();
+    const started = await call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
+    assert.equal((started as { status: string }).status, "started");
+
+    const again = await open();
+    assert.equal(again.status, "opened");
+    sessions.handleReconnected("d1", (again as { sessionId: string }).sessionId, 20);
+
+    assert.match(engine.last.spoken.join(" "), /panier/i);
+    // What the user repeats runs a second time.
+    await call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
+    assert.equal(backend.commands.filter(({ type }) => type === "launch").length, 1);
+  });
+
+  test("the news told to a phone that was gone comes with the next call", {
+    todo: true,
+  }, async () => {
+    const { engine, sessions, update, open, wait } = setup([RUNNING]);
+    await open();
+    // The phone is in a tunnel: the session is still open here.
+    update("t1", { status: "completed", updatedAt: "2026-10-26T10:00:01.000Z" });
+    await wait(5_000);
+    await wait(2_000);
+    assert.match(engine.last.spoken.join(" "), /checkout/i);
+    await wait(120_000);
+
+    const next = await open();
+    sessions.handleEvent("d1", (next as { sessionId: string }).sessionId, "connected");
+    await settle();
+
+    assert.match(engine.last.spoken.join(" "), /checkout/i);
+  });
+});
+
+test("an answer does not go to a question that came after the one the user heard", {
+  todo: true,
+}, async () => {
+  const asks = (text: string): AgentRequest => ({
+    type: "questions",
+    questions: [
+      {
+        id: "q",
+        text,
+        options: [
+          { label: "Oui", value: "yes" },
+          { label: "Non", value: "no" },
+        ],
+        multiSelect: false,
+        allowsFreeAnswer: false,
+      },
+    ],
+  });
+  const waitsFor = (id: string) => ({
+    pendingRequest: { id, kind: "user_input" as const, userOnly: false },
+  });
+  const { backend, update, open, call } = setup([{ ...RUNNING, ...waitsFor("r1") }]);
+  backend.requests.set("r1", asks("Je lance les tests ?"));
+  backend.requests.set("r2", asks("Je supprime la base de production ?"));
+  await open();
+  await call("read_request", { task: "Checkout" });
+
+  // Answered in T3 meanwhile, and the agent asks the next thing.
+  update("t1", waitsFor("r2"));
+  await call("answer_request", { task: "Checkout", answers: [["Oui"]] });
+
+  assert.deepEqual(
+    backend.commands.filter(({ type }) => type === "respond"),
+    [],
+  );
+});
+
+test("a companion that stops says so before it closes the call", { todo: true }, async () => {
+  const { engine, sessions, open } = setup();
+  await open();
+
+  await sessions.closeAll();
+
+  assert.equal(engine.last.spoken.length, 1);
+});
