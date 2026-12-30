@@ -62,7 +62,8 @@ export function tasksState(
 }
 
 /**
- * The first words of a conversation. `since` is when the last one ended (ISO date), or null.
+ * The first words of a conversation. `since` is when the last one ended (ISO date), or null, and
+ * `unheard` the threads whose news the user perhaps did not hear.
  * `request` is what the first waiting task asks. It comes last, so the user can answer it.
  * `warning` is what the user must do on their Mac, or null.
  */
@@ -70,6 +71,7 @@ export function briefing(
   shell: ShellState,
   registry: Pick<TaskRegistry, "decisionsSince" | "summaryOf">,
   since: string | null,
+  unheard: string[],
   request: AgentRequest | null,
   warning: string | null,
 ): string {
@@ -79,9 +81,14 @@ export function briefing(
   const working = shell
     .topLevelThreads()
     .filter((thread) => awarenessOf(thread) === "running").length;
-  const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
+  const isRecent = (item: ActivityItem) => since !== null && item.updatedAt >= since;
+  const news = finished.filter((item) => isRecent(item) || unheard.includes(item.threadId));
   const sentences = warning === null ? ["Salut !"] : ["Salut !", warning];
-  if (news.length > 0) {
+  if (!news.every(isRecent)) {
+    // The user perhaps heard some of them already.
+    const count = news.length === 1 ? "" : `${news.length} nouvelles. La dernière : `;
+    sentences.push(`Bon, ${count}${newsOf(shell, registry, news.slice(0, 1))}.`);
+  } else if (news.length > 0) {
     sentences.push(`Bon, depuis ton dernier appel, ${newsOf(shell, registry, news)}.`);
   }
   const [first] = waiting;

@@ -295,9 +295,9 @@ export async function runServe({
     await Promise.race([waitForStop(), failed]);
   } finally {
     watcher.stop();
-    queue.stop();
     // An open session keeps costing at OpenAI until it is closed.
     await voiceSessions.closeAll();
+    queue.stop();
     await server?.close();
     subscription.close();
     backend.close();

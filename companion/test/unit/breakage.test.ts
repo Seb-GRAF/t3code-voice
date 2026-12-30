@@ -1,5 +1,4 @@
-// Faults found by trying to break the companion. Each test says what should happen and fails
-// today: `todo` shows the failure without failing the suite. Drop it with the fix.
+// Faults found by trying to break the companion.
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -94,6 +93,7 @@ function setup(threads: Thread[] = [], t3AccessEndsAt: string | null = null) {
     backend,
     clock,
     engine,
+    push,
     quota,
     sessions,
     summarizer,
@@ -256,21 +256,123 @@ describe("the call drops", () => {
     );
   });
 
-  test("the news told to a phone that was gone comes with the next call", {
-    todo: true,
-  }, async () => {
-    const { engine, update, open, connect, wait } = setup([RUNNING]);
-    await open();
-    // The phone is in a tunnel: the session is still open here.
-    update("t1", { status: "completed", updatedAt: "2026-10-26T10:00:01.000Z" });
-    await wait(5_000);
-    await wait(2_000);
-    assert.match(engine.last.spoken.join(" "), /checkout/i);
-    await wait(120_000);
+  /** A call that tells these failures one after the other. */
+  async function hearFailures(count: number) {
+    const threads = [1, 2, 3].map((n) => ({ ...RUNNING, id: `t${n}`, title: `Page ${n}` }));
+    const run = setup(threads.slice(0, count));
+    await run.connect();
+    for (let n = 1; n <= count; n++) {
+      update(run, `t${n}`, "failed");
+      await run.wait(5_000);
+    }
+    const session = run.engine.last;
+    assert.match(session.spoken.at(-1) ?? "", new RegExp(`Page ${count}» a échoué`));
+    return { ...run, session, drop: () => session.emit({ type: "closed", reason: "closed" }) };
+  }
 
+  const update = (run: ReturnType<typeof setup>, id: string, status: Thread["status"]) =>
+    run.update(id, { status, updatedAt: new Date(run.clock.now()).toISOString() });
+
+  test("the next call tells the news again, in one sentence", async () => {
+    const { engine, drop, connect } = await hearFailures(1);
+    drop();
     await connect();
+    assert.deepEqual(engine.last.spoken, ["Salut ! Bon, «Page 1» a échoué."]);
+  });
 
-    assert.match(engine.last.spoken.join(" "), /checkout/i);
+  test("with more news, it tells how many and the last one", async () => {
+    const { engine, drop, connect } = await hearFailures(3);
+    drop();
+    await connect();
+    assert.deepEqual(engine.last.spoken, [
+      "Salut ! Bon, 3 nouvelles. La dernière : «Page 3» a échoué.",
+    ]);
+  });
+
+  test("a call that drops during its first words does not use up their news", async () => {
+    const { engine, drop, connect, wait } = await hearFailures(1);
+    drop();
+    await connect();
+    engine.last.emit({ type: "closed", reason: "closed" });
+    await wait(1_000);
+    await connect();
+    assert.deepEqual(engine.last.spoken, ["Salut ! Bon, «Page 1» a échoué."]);
+  });
+
+  test("news is not told again once the user spoke, or went on with the thread", async () => {
+    for (const goOn of [
+      ({ session }: Awaited<ReturnType<typeof hearFailures>>) =>
+        session.emit({ type: "speech", speaker: "user", text: "D'accord" }),
+      (run: Awaited<ReturnType<typeof hearFailures>>) =>
+        run.update("t1", { status: "running", latestRunId: "run-2" }),
+    ]) {
+      const run = await hearFailures(1);
+      goOn(run);
+      run.drop();
+      await run.wait(6 * 60_000);
+      assert.deepEqual(run.push.sent, []);
+      await run.connect();
+      assert.doesNotMatch(run.engine.last.spoken.join(), /Page 1/);
+    }
+  });
+
+  test("without another call, what failed or waits leaves as an alert, once", async () => {
+    const { drop, push, open, wait, engine } = await hearFailures(2);
+    drop();
+    await wait(6 * 60_000 - 1);
+    assert.deepEqual(push.sent, []);
+    await wait(1);
+    assert.deepEqual(
+      push.sent.map(({ threadId }) => threadId),
+      ["t1", "t2"],
+    );
+
+    // A call that never connects.
+    await open();
+    engine.last.emit({ type: "closed", reason: "failed" });
+    await wait(10 * 60_000);
+    assert.equal(push.sent.length, 2);
+  });
+
+  test("the alert does not leave when the call is back", async () => {
+    const { drop, push, connect, wait } = await hearFailures(1);
+    drop();
+    await wait(5 * 60_000);
+    await connect();
+    await wait(10 * 60_000);
+    assert.deepEqual(push.sent, []);
+  });
+
+  test("a call that never connects does not use up what came since the last one", async () => {
+    const run = setup([RUNNING]);
+    await run.sessions.close("d1", await run.connect());
+    await run.wait(60_000);
+    update(run, "t1", "failed");
+    await run.wait(60_000);
+
+    const { sessionId } = (await run.open()) as { sessionId: string };
+    await run.sessions.close("d1", sessionId);
+    await run.wait(1_000);
+    await run.connect();
+
+    assert.deepEqual(run.engine.last.spoken, [
+      "Salut ! Bon, depuis ton dernier appel, «Checkout» a échoué.",
+    ]);
+  });
+
+  test("what completes just before the user ends the call is told in the next one", async () => {
+    const run = setup([RUNNING]);
+    const id = await run.connect();
+    run.engine.last.emit({ type: "speech", speaker: "user", text: "Bon, à plus" });
+    update(run, "t1", "completed");
+    await run.wait(1_000);
+    await run.sessions.close("d1", id);
+    await run.wait(60_000);
+    await run.connect();
+
+    assert.deepEqual(run.engine.last.spoken, [
+      "Salut ! Bon, «Checkout» a fini, mais je n'ai pas pu lire sa réponse.",
+    ]);
   });
 });
 

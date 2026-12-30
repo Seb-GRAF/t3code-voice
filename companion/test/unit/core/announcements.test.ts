@@ -1134,8 +1134,24 @@ describe("when no voice session can speak", () => {
     queue.pauseAlerts(clock.now() + 60 * 60_000);
     update("t2", { status: "failed" });
     await wait(0);
-    (await open()).emit({ type: "closed", reason: "closed" });
+    const session = await open();
+    session.emit({ type: "speech", speaker: "user", text: "Bonjour" });
+    session.emit({ type: "closed", reason: "closed" });
     await wait(60 * 60_000);
+
+    assert.equal(push.sent.length, 1);
+  });
+
+  test("a call that never connects during a pause does not hide what the pause holds", async () => {
+    const { update, wait, push, queue, clock, open } = setup();
+    queue.pauseAlerts(clock.now() + 60 * 60_000);
+    update("t1", { status: "failed" });
+    await wait(0);
+
+    (await open()).emit({ type: "closed", reason: "failed" });
+    await wait(59 * 60_000);
+    assert.deepEqual(push.sent, []);
+    await wait(60_000);
 
     assert.equal(push.sent.length, 1);
   });
