@@ -192,6 +192,7 @@ private struct CallStatus: View {
         case .live where session.captions.speaker == .assistant: "Touche pour couper"
         case .live(muted: true): "Micro fermé, touche pour parler"
         case .live(muted: false): "Je t'écoute"
+        case .paused: "En pause, touche pour reprendre"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
     }

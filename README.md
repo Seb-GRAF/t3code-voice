@@ -34,9 +34,8 @@ https://github.com/user-attachments/assets/d106c9c4-7c14-4b84-953e-bb87429b6266
   Voice runs on your ChatGPT plan (Codex) or on the OpenAI API (GPT-Live) when the plan's
   quota runs low.
 
-On the roadmap: answer agent questions and permission requests by voice ([#23](https://github.com/thomaseude/t3code-voice/issues/23)), push
-notifications when no conversation is open ([#25](https://github.com/thomaseude/t3code-voice/issues/25)), and automatic resume after a phone call
-or a network drop ([#26](https://github.com/thomaseude/t3code-voice/issues/26)). The full spec is issue [#15](https://github.com/thomaseude/t3code-voice/issues/15).
+On the roadmap: answer agent questions and permission requests by voice ([#23](https://github.com/thomaseude/t3code-voice/issues/23)), and push
+notifications when no conversation is open ([#25](https://github.com/thomaseude/t3code-voice/issues/25)). The full spec is issue [#15](https://github.com/thomaseude/t3code-voice/issues/15).
 
 ## How it works
 

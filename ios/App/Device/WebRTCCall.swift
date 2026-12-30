@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import WebRTC
 
 /// One WebRTC call to the voice engine: the microphone, the audio session, and the
@@ -30,6 +31,8 @@ final class WebRTCCall: VoiceCall {
     /// Only the call that activated the audio session deactivates it.
     private var audioActive = false
     private var routeChangeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var openingObserver: NSObjectProtocol?
     private var heard = VoiceMeter()
     private var spoken = VoiceMeter()
     private var levelsReadAt = Date.distantPast
@@ -37,6 +40,7 @@ final class WebRTCCall: VoiceCall {
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
         self.onEvent = onEvent
+        watchInterruptions()
         return try await connect()
     }
 
@@ -71,6 +75,41 @@ final class WebRTCCall: VoiceCall {
             throw error
         } catch {
             throw VoiceCallError.failed
+        }
+    }
+
+    func disconnect() {
+        stopWatching()
+        microphone?.isEnabled = false
+        microphone = nil
+        dataChannel?.delegate = nil
+        let channel = dataChannel
+        dataChannel = nil
+        Self.slowWork.async {
+            try? AVAudioApplication.shared.setInputMuted(false)
+            channel?.close()
+        }
+        close(peer)
+        peer = nil
+        closeDroppedPeer()
+        observer = nil
+    }
+
+    /// iOS does not always say that an interruption ended, and WebRTC waits for that before it
+    /// activates the audio session again: this says it.
+    func takeAudioBack() async -> Bool {
+        await withCheckedContinuation { continuation in
+            Self.slowWork.async {
+                let audio = RTCAudioSession.sharedInstance()
+                if !audio.isActive {
+                    NotificationCenter.default.post(
+                        name: AVAudioSession.interruptionNotification,
+                        object: nil,
+                        userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue]
+                    )
+                }
+                continuation.resume(returning: audio.isActive)
+            }
         }
     }
 
@@ -163,6 +202,34 @@ final class WebRTCCall: VoiceCall {
         }
     }
 
+    /// After a phone call that the user answered, iOS often says nothing: the app then comes back
+    /// when it opens.
+    private func watchInterruptions() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            let info = notification.userInfo ?? [:]
+            let type = (info[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = (info[AVAudioSessionInterruptionOptionKey] as? UInt)
+                .map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
+            if type == .began {
+                Task { @MainActor in await self?.onEvent?(.interrupted) }
+            } else if options.contains(.shouldResume) {
+                Task { @MainActor in await self?.onEvent?(.canResume) }
+            }
+        }
+        openingObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.onEvent?(.canResume) }
+        }
+    }
+
     private func stopIfHungUp() throws {
         guard hungUp else { return }
         release()
@@ -189,22 +256,12 @@ final class WebRTCCall: VoiceCall {
 
     /// Closes the microphone at once, then the connection, and deactivates the audio session.
     private func release() {
-        stopWatching()
-        microphone?.isEnabled = false
-        microphone = nil
-        dataChannel?.delegate = nil
-        let (channel, wasActive) = (dataChannel, audioActive)
-        dataChannel = nil
-        audioActive = false
-        Self.slowWork.async {
-            try? AVAudioApplication.shared.setInputMuted(false)
-            channel?.close()
+        disconnect()
+        for token in [interruptionObserver, openingObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(token)
         }
-        close(peer)
-        peer = nil
-        closeDroppedPeer()
-        observer = nil
-        guard wasActive else { return }
+        guard audioActive else { return }
+        audioActive = false
         Self.slowWork.async {
             let audio = RTCAudioSession.sharedInstance()
             audio.isAudioEnabled = false

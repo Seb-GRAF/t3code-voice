@@ -90,6 +90,8 @@ final class FakeVoiceCall: VoiceCall {
     private(set) var acceptedAnswer: String?
     private(set) var reconnections = 0
     private(set) var hungUp = false
+    private(set) var isDisconnected = false
+    var isOnThePhone = false
     private(set) var muted = false
     private(set) var silenced = false
     var assistantLevel: Float = 0
@@ -103,8 +105,17 @@ final class FakeVoiceCall: VoiceCall {
 
     func reconnect() async throws -> String {
         reconnections += 1
+        isDisconnected = false
         return "\(offer) \(reconnections)"
     }
+
+    /// The phone call then takes the voice off the speaker, and nothing reports it.
+    func disconnect() {
+        isDisconnected = true
+        speakerOn = false
+    }
+
+    func takeAudioBack() async -> Bool { !isOnThePhone }
 
     func accept(answer: String) async throws {
         if let acceptError { throw acceptError }

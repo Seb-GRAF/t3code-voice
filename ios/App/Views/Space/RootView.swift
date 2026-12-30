@@ -204,7 +204,7 @@ private struct CallOrb: View {
         case .idle where voices.playing != nil: .microphoneClosed
         case .idle where store.isSearching: .searching(lost: false)
         case .idle: store.isLost || session.lastFailure != nil ? .failed : .rest
-        case .authenticating, .ending: .rest
+        case .authenticating, .paused, .ending: .rest
         case .connecting: .searching(lost: false)
         case .reconnecting: .searching(lost: true)
         case .live(muted: true): .microphoneClosed

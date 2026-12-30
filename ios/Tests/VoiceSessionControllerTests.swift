@@ -864,6 +864,88 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.sounds, [.start, .lost, .start, .lost, .start])
     }
 
+    // MARK: A phone call during the call
+
+    func testAPhoneCallPausesTheCallWhichIsBackAfterIt() async throws {
+        await startLiveSession()
+        controller.toggleSpeaker()
+        transport.responses = [response(204), response(204), openedAgain, response(204)]
+        await controller.toggleMute()
+
+        await call.emit(.interrupted)
+
+        XCTAssertEqual(controller.state, .paused)
+        XCTAssertTrue(call.isDisconnected)
+        // Its news then come as notifications.
+        XCTAssertEqual(transport.requests.last?.httpMethod, "DELETE")
+
+        now += 20 * 60
+        duringWait[1] = { [unowned self] in await call.emit(.sessionStarted) }
+        await call.emit(.canResume)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertFalse(controller.speaker)
+        XCTAssertEqual(authenticator.askCount, 1)
+        XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .start])
+        let event = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s2/events"))
+        XCTAssertEqual(try body(of: event), ["type": "reconnected", "lostSeconds": 1215])
+    }
+
+    func testOpeningTheAppDuringThePhoneCallKeepsThePauseAndATapEndsItLater() async {
+        await startLiveSession()
+        transport.responses = [response(204), openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in await call.emit(.sessionStarted) }
+        await call.emit(.interrupted)
+
+        call.isOnThePhone = true
+        await call.emit(.canResume)
+
+        XCTAssertEqual(controller.state, .paused)
+        XCTAssertEqual(call.reconnections, 0)
+
+        call.isOnThePhone = false
+        await controller.tap()
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(calls.count, 1)
+    }
+
+    func testAPhoneCallDuringADropStopsTheTries() async {
+        await startLiveSession()
+        duringWait[3] = { [unowned self] in await call.emit(.interrupted) }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .paused)
+        XCTAssertEqual(call.reconnections, 3)
+        XCTAssertEqual(feedback.sounds, [.start, .lost])
+    }
+
+    func testACallThatAPhoneCallKeptFromStartingSaysItsFirstWordsAfterIt() async {
+        transport.responses = [opened, response(204), openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in await call.emit(.sessionStarted) }
+        await controller.start()
+
+        await call.emit(.interrupted)
+        await call.emit(.canResume)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["type": "connected"])
+    }
+
+    func testAPausedCallCanEnd() async {
+        await startLiveSession()
+        transport.responses = [response(204)]
+        await call.emit(.interrupted)
+
+        await controller.end()
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertTrue(call.hungUp)
+        XCTAssertNil(controller.lastFailure)
+    }
+
     // MARK: Speaker
 
     func testTheSpeakerButtonSendsTheVoiceToTheSpeakerAndBack() async {

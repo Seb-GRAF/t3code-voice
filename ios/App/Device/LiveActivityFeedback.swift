@@ -38,7 +38,7 @@ final class LiveActivityFeedback: SessionFeedback {
             break
         case .connecting:
             start()
-        case .live, .reconnecting, .ending:
+        case .live, .reconnecting, .paused, .ending:
             update()
         }
     }

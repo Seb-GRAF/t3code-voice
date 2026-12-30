@@ -56,6 +56,11 @@ open again if you had left it open. If the network does not come back, three fal
 say that the conversation is over. You hear them also when a conversation does not start, or
 ends without you, and the app shows why.
 
+A phone call, an alarm or Siri pauses the conversation: the app and the Live Activity show "En
+pause", and what your agents need comes as notifications. The conversation goes on when iOS gives
+the sound back, or as soon as you open the app or tap the orb. You hear the start sound, then the
+assistant as after a network drop. The microphone is closed, unless you chose "Toujours activé".
+
 ## Settings
 
 The gear at the top of the home screen opens them, also during a conversation: each one applies
