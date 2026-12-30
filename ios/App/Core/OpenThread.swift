@@ -43,9 +43,15 @@ final class OpenThread: Identifiable {
 
     let id: String
     /// The thread a subagent works for, or the subagent that started it.
-    let parent: OpenThread?
+    private(set) var parent: OpenThread?
     /// When a subagent started.
-    let startedAt: Date?
+    private(set) var startedAt: Date?
+    /// Where a thread that the user writes here starts. Its first message has its id.
+    let startsIn: ModelCatalog.Project?
+    /// T3 has the thread, or its first message has not left yet.
+    private var hasStarted: Bool
+    /// It did not start: the user writes it again.
+    private(set) var isTakenBack = false
     private(set) var item: ThreadItem?
     /// Oldest first.
     private(set) var messages: [ThreadMessage] = []
@@ -77,6 +83,10 @@ final class OpenThread: Identifiable {
     private var leaving: Task<Void, Never>?
     /// The messages that the user sent from here.
     private var ownIds: Set<String> = []
+    /// What the user writes as an answer, while it is on its way.
+    private var leavingAnswer: (text: String, photos: [Photo])?
+    /// The answers of the last time the app ran, until the thread is read.
+    private var formerAnswers: [GivenAnswer] = []
     /// Their photos, by the id they have in T3.
     private var sentPhotos: [String: Photo] = [:]
 
@@ -88,23 +98,82 @@ final class OpenThread: Identifiable {
     init(
         id: String,
         item: ThreadItem?,
-        parent: OpenThread? = nil,
-        startedAt: Date? = nil,
+        startsIn: ModelCatalog.Project? = nil,
         client: CompanionClient,
         authenticator: Authenticator,
         store: ThreadStore
     ) {
         self.id = id
         self.item = item
-        self.parent = parent
-        self.startedAt = startedAt
+        self.startsIn = startsIn
+        hasStarted = startsIn == nil
+        if startsIn != nil { status = .live }
         self.client = client
         self.authenticator = authenticator
         self.store = store
         decisions = Self.decisions(of: item)
     }
 
+    /// Brings back what the user wrote here the last time the app ran.
+    func take(_ kept: Kept.Thread, photos photo: (UUID) -> Photo) {
+        (draft, photos, nextModel, ownIds) = (kept.text, kept.photos.map(photo), kept.model, kept.ownIds)
+        formerAnswers = kept.answers.map { GivenAnswer(question: $0.question, values: $0.values, photos: $0.photos.map(photo)) }
+        outgoing = kept.messages.map { message in
+            Outgoing(
+                id: message.id,
+                text: message.text,
+                photos: message.photos.map(photo),
+                mode: message.mode,
+                model: message.model,
+                decisions: [],
+                waitsForTurn: false,
+                writtenAt: message.writtenAt,
+                lastOfOthers: message.lastOfOthers,
+                delay: .macAway
+            )
+        }
+    }
+
+    /// What T3 does not have yet, or nil.
+    var kept: Kept.Thread? {
+        let (text, photos) = leavingAnswer ?? (draft, photos)
+        let messages = outgoing.filter { !$0.isTaken && $0.decisions.isEmpty }
+        guard !text.isEmpty || !photos.isEmpty || !messages.isEmpty || !givenAnswers.isEmpty else { return nil }
+        return Kept.Thread(
+            startsIn: hasStarted ? nil : startsIn,
+            text: text,
+            photos: photos.map(\.id),
+            model: nextModel,
+            answers: givenAnswers.map { Kept.Answer(question: $0.question, values: $0.values, photos: $0.photos.map(\.id)) },
+            messages: messages.map {
+                Kept.Message(
+                    id: $0.id,
+                    text: $0.text,
+                    photos: $0.photos.map(\.id),
+                    mode: $0.mode,
+                    model: $0.model,
+                    writtenAt: $0.writtenAt,
+                    lastOfOthers: $0.lastOfOthers
+                )
+            },
+            ownIds: ownIds
+        )
+    }
+
+    /// The last one is on its way with the others: until it arrives, it is what the user writes.
+    private var givenAnswers: [GivenAnswer] {
+        let given = request.flatMap { answers?.given(in: $0.id) } ?? decisions?.given ?? []
+        return formerAnswers + (isAnswering ? given.dropLast() : given)
+    }
+
+    func works(for parent: OpenThread, since startedAt: Date?) {
+        (self.parent, self.startedAt) = (parent, startedAt)
+    }
+
     var isRunning: Bool { item?.state == .running }
+
+    /// T3 has the thread, also when its answer about that did not arrive.
+    var isInT3: Bool { hasStarted || store.thread(id) != nil }
 
     /// The next message answers the question on screen.
     var takesAnswer: Bool {
@@ -112,12 +181,13 @@ final class OpenThread: Identifiable {
     }
 
     /// The model the next message goes to.
-    var model: ModelChoice? { nextModel ?? item?.model }
+    var model: ModelChoice? { nextModel ?? item?.model ?? startsIn?.defaultModel }
 
     var pictures: [Picture] { messages.flatMap { $0.pictures(in: id) } }
 
     /// Follows the thread until the task is cancelled, when its screen goes away.
     func follow() async {
+        for await isInT3 in Observations({ self.isInT3 }) where isInT3 { break }
         var delay = 1.0
         while !Task.isCancelled {
             do {
@@ -149,8 +219,9 @@ final class OpenThread: Identifiable {
     func apply(_ event: ThreadEvent) {
         switch event {
         case let .snapshot(snapshot):
-            status = .live
+            (status, hasStarted) = (.live, true)
             show(snapshot.thread)
+            let isFirst = messages.isEmpty
             let recent = snapshot.messages.map(withOwnPhotos)
             // Older messages the user loaded stay above.
             let ids = Set(recent.map(\.id))
@@ -160,7 +231,13 @@ final class OpenThread: Identifiable {
             } else {
                 messages = kept + recent
             }
+            // The user wrote before they could read anybody.
+            for index in outgoing.indices where isFirst && outgoing[index].lastOfOthers == nil {
+                outgoing[index].lastOfOthers = lastOfOthers
+            }
             show(snapshot.request)
+            // The others are for questions that do not wait any more.
+            formerAnswers = []
             doing = snapshot.doing
         case let .message(message):
             let message = withOwnPhotos(message)
@@ -194,6 +271,12 @@ final class OpenThread: Identifiable {
         await sendOutgoing()
     }
 
+    /// Writes the message that starts the thread.
+    func start(with draft: NewThread) {
+        nextModel = draft.model
+        write(draft.text.trimmingCharacters(in: .whitespacesAndNewlines), photos: draft.photos, mode: .queue, id: id)
+    }
+
     /// The user still wants it to leave, in the thread as it is now.
     func sendAgain(_ message: Outgoing) async {
         change(message) { ($0.writtenAt, $0.lastOfOthers, $0.delay) = (store.now(), lastOfOthers, nil) }
@@ -208,6 +291,8 @@ final class OpenThread: Identifiable {
     /// Answers the question on screen with the draft.
     func sendAnswer() async {
         let (text, photos) = (draft, photos)
+        leavingAnswer = (text, photos)
+        defer { leavingAnswer = nil }
         (draft, self.photos) = ("", [])
         var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if words.isEmpty { words = photos.count == 1 ? "Voir la photo" : "Voir les photos" }
@@ -287,9 +372,15 @@ final class OpenThread: Identifiable {
     }
 
     @discardableResult
-    private func write(_ text: String, photos: [Photo], mode: SendMode, decisions: [String] = []) -> Outgoing {
+    private func write(
+        _ text: String,
+        photos: [Photo],
+        mode: SendMode,
+        decisions: [String] = [],
+        id: String = UUID().uuidString
+    ) -> Outgoing {
         let message = Outgoing(
-            id: UUID().uuidString,
+            id: id,
             text: text,
             photos: photos,
             mode: mode,
@@ -304,10 +395,11 @@ final class OpenThread: Identifiable {
         return message
     }
 
-    /// One after the other, in the order the user wrote them.
-    private func sendOutgoing() async {
+    /// One after the other, in the order the user wrote them. The first one of a new thread starts it:
+    /// no other one leaves before it.
+    func sendOutgoing() async {
         guard leaving == nil else { return }
-        while let message = outgoing.first(where: \.leavesAlone) {
+        while let message = outgoing.first(where: { !isInT3 || $0.leavesAlone }), message.leavesAlone {
             leaving = Task { await leave(message) }
             await leaving?.value
         }
@@ -318,12 +410,14 @@ final class OpenThread: Identifiable {
     private func leave(_ message: Outgoing) async {
         var delay = 1.0
         // The user wrote it for the thread as it was: when it is late, the thread is read first.
-        var isLate = !message.photos.allSatisfy(\.hasArrived)
+        var isLate = message.delay != nil || !message.photos.allSatisfy(\.hasArrived)
         while outgoing.contains(where: { $0.id == message.id }) {
             do {
                 _ = try await message.photos.attachments
                 if isLate {
-                    try await read()
+                    if isInT3 { try await read() }
+                    // It had arrived, but not the answer to it.
+                    guard outgoing.contains(where: { $0.id == message.id }) else { return }
                     if let doubt = doubt(about: message) { return change(message) { $0.delay = doubt } }
                     change(message) { $0.waitsForTurn = isRunning && $0.mode == .queue }
                 }
@@ -348,33 +442,54 @@ final class OpenThread: Identifiable {
 
     /// Why a late message no longer leaves alone.
     private func doubt(about message: Outgoing) -> Outgoing.Delay? {
-        if message.lastOfOthers != lastOfOthers { return .threadWentOn }
+        // Before the thread is read, nobody knows. Its first reading tells which one was the last.
+        let last = outgoing.first { $0.id == message.id }?.lastOfOthers
+        if !messages.isEmpty, last != lastOfOthers { return .threadWentOn }
         return store.now().timeIntervalSince(message.writtenAt) < Self.longestWait ? nil : .old
     }
 
     private func post(_ message: Outgoing) async throws {
-        try await client.send(
-            NewMessage(
-                id: message.id,
-                text: message.text,
-                attachments: message.photos.attachments,
-                mode: message.mode,
-                model: message.model,
-                decisions: message.decisions
-            ),
-            to: id
-        )
+        let attachments = try await message.photos.attachments
+        if let startsIn, message.id == id {
+            try await client.startThread(
+                ThreadStart(
+                    id: id,
+                    projectId: startsIn.id,
+                    text: message.text,
+                    attachments: attachments,
+                    model: message.model
+                )
+            )
+            hasStarted = true
+        } else {
+            try await client.send(
+                NewMessage(
+                    id: message.id,
+                    text: message.text,
+                    attachments: attachments,
+                    mode: message.mode,
+                    model: message.model,
+                    decisions: message.decisions
+                ),
+                to: id
+            )
+        }
         // T3 sends the thread with its new model a little later.
         if let model = message.model { item?.model = model }
         if nextModel == message.model { nextModel = nil }
         change(message) { ($0.isTaken, $0.delay) = (true, nil) }
     }
 
-    /// It comes back into the field, before what the user wrote there since.
+    /// It comes back into the field, before what the user wrote there since. Without its first message,
+    /// a thread does not start: all of it comes back.
     private func takeBack(_ message: Outgoing) {
-        outgoing.removeAll { $0.id == message.id }
-        draft = [message.text, draft].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        photos = message.photos + photos
+        let startsThread = message.id == id, back = startsThread ? outgoing : [message]
+        outgoing.removeAll(where: back.contains)
+        draft = (back.map(\.text) + [draft]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        photos = back.flatMap(\.photos) + photos
+        guard startsThread, let startsIn else { return }
+        isTakenBack = true
+        store.takeBack(self, first: NewThread(project: startsIn, model: message.model, text: message.text, photos: message.photos))
     }
 
     private func change(_ message: Outgoing, _ change: (inout Outgoing) -> Void) {
@@ -397,13 +512,20 @@ final class OpenThread: Identifiable {
     }
 
     private func show(_ thread: ThreadItem) {
-        if thread.decisions != item?.decisions { decisions = Self.decisions(of: thread) }
+        if thread.decisions != item?.decisions {
+            decisions = Self.decisions(of: thread)
+            decisions?.take(formerAnswers)
+        }
         item = thread
     }
 
     private func show(_ request: AgentRequest?) {
         if request != self.request {
-            if case let .questions(_, questions) = request { answers = QuestionAnswers(questions) } else { answers = nil }
+            answers = nil
+            if case let .questions(id, questions) = request {
+                answers = QuestionAnswers(questions)
+                answers?.take(formerAnswers, in: id)
+            }
         }
         self.request = request
     }

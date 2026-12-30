@@ -28,12 +28,16 @@ enum Services {
         modelName: UIDevice.current.model,
         endSession: { await session.end() }
     )
-    static let threads = ThreadStore(
-        client: client,
-        authenticator: authenticator,
-        settings: settings,
-        onUnauthorized: { await model.forget() }
-    )
+    static let threads = {
+        let threads = ThreadStore(
+            client: client,
+            authenticator: authenticator,
+            settings: settings,
+            onUnauthorized: { await model.forget() }
+        )
+        if model.isPaired { threads.takeKept() }
+        return threads
+    }()
     static let phoneLock = PhoneLock()
     static let lockScreen = LockScreen(
         store: threads,
@@ -56,7 +60,7 @@ struct T3VoiceApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if model.isPaired { RootView() } else { PairingView() }
+                if model.isPaired { RootView(store: threads) } else { PairingView() }
             }
             .transition(.opacity)
             .animation(.smooth(duration: 0.6), value: model.isPaired)
@@ -82,6 +86,7 @@ struct T3VoiceApp: App {
                 }
             }
             .task { await Services.lockScreen.follow() }
+            .task { await threads.keep() }
             .task(id: model.isPaired) {
                 if model.isPaired {
                     await PushNotifications.start()

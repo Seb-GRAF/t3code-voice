@@ -18,17 +18,32 @@ final class ThreadStoreTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 2_000_000)
     /// Runs while the store waits, like the network that comes back.
     private var whileAsleep: () -> Void = {}
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    /// Those of the times the app was closed.
+    private var closed: [ThreadStore] = []
 
     override func setUp() async throws {
         transport = FakeTransport()
         authenticator = FakeAuthenticator()
         settings = newSettings()
-        store = ThreadStore(
+        store = newStore()
+    }
+
+    override func tearDown() async throws {
+        try FileManager.default.removeItem(at: folder)
+    }
+
+    private func newStore() -> ThreadStore {
+        let number = closed.count
+        return ThreadStore(
             client: CompanionClient(transport: transport, store: InMemoryConnectionStore(paired)),
             authenticator: authenticator,
             settings: settings,
+            files: KeptFiles(folder: folder),
             onUnauthorized: { [unowned self] in refused = true },
             sleep: { [unowned self] seconds in
+                // A closed app does nothing more.
+                if closed.count > number { try? await Task.sleep(for: .seconds(3600)) }
                 clock += seconds
                 whileAsleep()
                 await Task.yield()
@@ -318,7 +333,8 @@ final class ThreadStoreTests: XCTestCase {
         transport.responses = [response(201), response(201), response(201)]
         let start = { [unowned self] (model: ModelChoice?) async throws -> NSDictionary? in
             let project = try XCTUnwrap(store.catalog?.projects.first)
-            _ = await store.start(in: project, text: "Refais le menu", photos: [], model: model)
+            let thread = store.start(NewThread(project: project, model: model, text: "Refais le menu"))
+            while !thread.isInT3 { await Task.yield() }
             let body = try XCTUnwrap(transport.requests.last?.httpBody)
             return try JSONSerialization.jsonObject(with: body) as? NSDictionary
         }
@@ -512,6 +528,19 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(transport.requests.filter { $0.httpMethod == "POST" }.count, 1)
     }
 
+    func testAMessageWrittenBeforeTheThreadWasReadLeavesAlone() async {
+        let thread = store.open("t1")
+        thread.draft = "Publie"
+        whileAsleep = { [unowned self] in
+            transport.streams = [snapshotLines("t1", messages: [("m1", "user")])]
+            transport.responses = [response(202)]
+        }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.outgoing.map(\.isTaken), [true])
+    }
+
     func testACancelledMessageGoesBackIntoTheFieldAndNeverLeaves() async {
         let thread = store.open("t1")
         thread.draft = "Publie"
@@ -525,18 +554,180 @@ final class ThreadStoreTests: XCTestCase {
     }
 
     func testAThreadThatMayHaveStartedKeepsItsIdUntilTheUserChangesIt() async throws {
-        let project = ModelCatalog.Project(id: "p1", title: "Menu", defaultModel: nil)
-        let start = { [unowned self] (text: String) in await store.start(in: project, text: text, photos: [], model: nil) }
+        var ids: [String] = []
+        for text in ["Refais", "Refais", "Refais le menu"] {
+            let thread = store.start(NewThread(project: menu, text: text))
+            while thread.outgoing.first?.delay == nil { await Task.yield() }
+            ids.append(thread.id)
+            thread.cancel(thread.outgoing[0])
+            XCTAssertEqual(store.newThread, NewThread(project: menu, text: text))
+        }
 
-        for text in ["Refais", "Refais", "Refais le menu"] { _ = await start(text) }
-        transport.responses = [response(201)]
-        let id = await start("Refais le menu")
-
-        let ids = try transport.requests.map { try body($0)["commandId"] as? String }
         XCTAssertEqual(ids[0], ids[1])
         XCTAssertNotEqual(ids[1], ids[2])
-        XCTAssertEqual(ids[2], ids[3])
-        XCTAssertEqual(id, ids[3])
+    }
+
+    private let menu = ModelCatalog.Project(id: "p1", title: "Menu", defaultModel: nil)
+
+    func testWhatIsWrittenInANewThreadWaitsForItsFirstMessageAndComesBackWithIt() async throws {
+        let thread = store.start(NewThread(project: menu, text: "Refais le menu"))
+        while thread.outgoing[0].delay == nil { await Task.yield() }
+        clock += 300
+        while !thread.outgoing[0].needsUser { await Task.yield() }
+        thread.draft = "En bleu"
+        await thread.send(mode: .queue)
+        XCTAssertEqual(Set(try transport.requests.map { try body($0)["text"] as? String }), ["Refais le menu"])
+
+        thread.cancel(thread.outgoing[0])
+
+        XCTAssertEqual(store.newThread?.text, "Refais le menu\n\nEn bleu")
+        XCTAssertTrue(store.unlisted.isEmpty)
+    }
+
+    // MARK: When iOS closes the app
+
+    /// The app is closed and opens again: only the files stay.
+    private func openAgain() async {
+        closed.append(store)
+        let keeping = Task { [store] in await store!.keep() }
+        try? await Task.sleep(for: .milliseconds(50))
+        keeping.cancel()
+        store = newStore()
+        store.takeKept()
+    }
+
+    /// The id of the message, once it waits.
+    private func sendWithoutTheMac(_ thread: OpenThread) async -> String {
+        Task { await thread.send(mode: .queue) }
+        while thread.outgoing.last?.delay == nil { await Task.yield() }
+        return thread.outgoing[0].id
+    }
+
+    func testTheDraftsAreThereWhenTheAppOpensAgain() async throws {
+        let first = AgentRequest.Question(id: "q1", text: "A ?", options: [], multiSelect: false, allowsFreeAnswer: true)
+        let second = AgentRequest.Question(id: "q2", text: "B ?", options: [], multiSelect: false, allowsFreeAnswer: true)
+        let asks = snapshot(item("asks", .waitingForInput), request: .questions(id: "r1", [first, second]))
+        let ends = snapshot(item("ends", .waitingForInput, decisions: ["Le menu ?", "On publie ?", "En bleu ?"]))
+        store.open("asks").apply(asks)
+        store.open("ends").apply(ends)
+        store.open("empty").apply(snapshot(item("empty")))
+        store.newThread = NewThread(project: menu, text: "Refais", photos: [try photo()])
+        let jpeg = await store.newThread?.photos[0].jpeg
+        await store.open("asks").answer(first, with: ["oui"])
+        store.open("asks").draft = "peut"
+        await store.open("ends").putOffDecision()
+        await store.open("ends").answerDecision("Demain")
+
+        await openAgain()
+
+        XCTAssertEqual(store.newThread?.text, "Refais")
+        let kept = await store.newThread?.photos[0].jpeg
+        XCTAssertNotNil(kept)
+        XCTAssertEqual(kept, jpeg)
+        store.open("asks").apply(asks)
+        XCTAssertEqual(store.open("asks").answers?.values, ["q1": ["oui"]])
+        XCTAssertEqual(store.open("asks").draft, "peut")
+        store.open("ends").apply(ends)
+        XCTAssertEqual(store.open("ends").decisions?.answers, ["Demain"])
+        XCTAssertEqual(store.open("ends").decisions?.next, "En bleu ?")
+    }
+
+    func testAnAnswerOnItsWayIsADraftWhenTheAppOpensAgain() async throws {
+        let ends = snapshot(item("t1", .waitingForInput, decisions: ["Le menu ?", "On publie ?"]))
+        let thread = store.open("t1")
+        thread.apply(ends)
+        await thread.answerDecision("Oui")
+        thread.draft = "Demain"
+        transport.whileWaiting = { [unowned self] in await openAgain() }
+
+        await thread.sendAnswer()
+
+        store.open("t1").apply(ends)
+        XCTAssertEqual(store.open("t1").decisions?.next, "On publie ?")
+        XCTAssertEqual(store.open("t1").draft, "Demain")
+    }
+
+    func testAWaitingMessageLeavesOnceWithItsIdWhenTheAppOpensAgain() async throws {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1"), [others("m1")]))
+        transport.responses = [response(202)]
+        thread.draft = "Un"
+        await thread.send(mode: .queue)
+        let sent = thread.outgoing[0].id
+        thread.apply(.message(others(sent)))
+        thread.draft = "Deux"
+        let id = await sendWithoutTheMac(thread)
+        await openAgain()
+        XCTAssertEqual(store.waitingMessages, 1)
+        XCTAssertEqual(store.unlisted.map(\.id), ["t1"])
+
+        // The user's own message is not the one of somebody else.
+        transport.streams = [snapshotLines("t1", messages: [("m1", "user"), (sent, "user")])]
+        transport.responses = [response(202)]
+        await store.open("t1").sendOutgoing()
+
+        XCTAssertEqual(store.open("t1").outgoing.map(\.isTaken), [true])
+        let last = try body(XCTUnwrap(transport.requests.last))
+        XCTAssertEqual(last["commandId"] as? String, id)
+        XCTAssertEqual(last["text"] as? String, "Deux")
+        await openAgain()
+        XCTAssertEqual(store.waitingMessages, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "kept.json").path))
+    }
+
+    func testAMessageThatHadArrivedOrGotOldDoesNotLeaveWhenTheAppOpensAgain() async throws {
+        for hasArrived in [true, false] {
+            let name = "arrived: \(hasArrived)"
+            store.open(name).draft = "Publie"
+            let id = await sendWithoutTheMac(store.open(name))
+            await openAgain()
+            clock += 301
+            let count = transport.requests.count
+
+            transport.streams = [snapshotLines(name, messages: hasArrived ? [(id, "user")] : [])]
+            await store.open(name).sendOutgoing()
+
+            XCTAssertEqual(store.open(name).outgoing.map(\.delay), hasArrived ? [] : [.old])
+            XCTAssertEqual(transport.requests.dropFirst(count).map(\.httpMethod), ["GET"])
+        }
+    }
+
+    func testANewThreadStartsOnceWithItsIdWhenTheAppOpensAgain() async throws {
+        let model = ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: "high")
+        let thread = store.start(NewThread(project: menu, model: model, text: "Refais le menu", photos: [try photo()]))
+        while thread.outgoing[0].delay == nil { await Task.yield() }
+        await openAgain()
+        XCTAssertEqual(store.unlisted.map(\.id), [thread.id])
+
+        transport.uploads = [uploaded]
+        transport.responses = [response(201)]
+        await store.open(thread.id).sendOutgoing()
+
+        let start = try body(XCTUnwrap(transport.requests.last))
+        XCTAssertEqual(transport.requests.last?.url?.lastPathComponent, "threads")
+        XCTAssertEqual(start["commandId"] as? String, thread.id)
+        XCTAssertEqual(start["projectId"] as? String, "p1")
+        XCTAssertEqual((start["model"] as? NSDictionary)?["effort"] as? String, "high")
+        XCTAssertEqual((start["attachments"] as? NSArray)?.count, 1)
+        XCTAssertEqual(store.sentCount, 1)
+        store.apply(.thread(item(thread.id, .running)))
+        XCTAssertTrue(store.unlisted.isEmpty)
+        await openAgain()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    func testAForgottenMacLeavesNothingOnTheIPhone() async throws {
+        store.open("t1").draft = "Publie"
+        store.newThread = NewThread(project: menu, photos: [try photo()])
+        _ = await store.newThread?.photos[0].jpeg
+        await openAgain()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 2)
+
+        store.forget()
+        await openAgain()
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+        XCTAssertNil(store.newThread)
     }
 
     // MARK: Photos

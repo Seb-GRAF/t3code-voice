@@ -24,6 +24,7 @@ struct ThreadsSheet: View {
 
 /// The page of one thread. It can be there before the user opens it.
 private struct ThreadPageView: View {
+    @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let thread: OpenThread
     /// The place it has and the height of the bar at the bottom, before the thread opens.
@@ -56,6 +57,11 @@ private struct ThreadPageView: View {
             rows = .max
         }
         .accessibilityAction(.escape) { space.closeThread() }
+        .onChange(of: thread.isTakenBack) {
+            guard isOpen, space.showsThread, let draft = store.newThread else { return }
+            space.closeThread()
+            space.writeThread(in: draft.project)
+        }
     }
 }
 
@@ -83,10 +89,12 @@ private struct ThreadsView: View {
                 if let found = store.found {
                     results(found)
                 } else {
+                    unlisted
                     sections(ThreadSections(store.threads, now: Date()))
                 }
             }
             .animation(Space.spring, value: store.threads.map { [$0.id] + $0.agents.map(\.id) })
+            .animation(Space.spring, value: store.unlisted.map(\.id))
         }
         .contentMargins(.bottom, 24, for: .scrollContent)
         .goesUnder(top: layout.top + 4, bottom: layout.barBottom + space.barHeight) { handle }
@@ -114,6 +122,21 @@ private struct ThreadsView: View {
         .padding(.top, space.layout.top - 16)
     }
 
+    /// They leave once the Mac answers. Nothing else shows where they are.
+    @ViewBuilder
+    private var unlisted: some View {
+        let threads = store.unlisted
+        if !threads.isEmpty {
+            // Apart from the lazy stack, which would keep this row for the thread once the list has it.
+            VStack(alignment: .leading, spacing: 0) {
+                title("Pas encore parti")
+                ForEach(threads) { thread in
+                    Button { space.open(thread) } label: { UnlistedRow(thread: thread) }.buttonStyle(.row)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func sections(_ sections: ThreadSections) -> some View {
         section("À toi", sections.waiting) {
@@ -139,17 +162,21 @@ private struct ThreadsView: View {
         @ViewBuilder action: () -> some View = { EmptyView() }
     ) -> some View {
         if !threads.isEmpty {
-            HStack(spacing: 0) {
-                Text(title).foregroundStyle(Color.inkSoft).accessibilityAddTraits(.isHeader)
-                Spacer()
-                action().padding(.vertical, -12)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 24)
-            .padding(.top, 22)
-            .padding(.bottom, 2)
+            self.title(title, action: action)
             ForEach(threads) { row($0) }
         }
+    }
+
+    private func title(_ title: String, @ViewBuilder action: () -> some View = { EmptyView() }) -> some View {
+        HStack(spacing: 0) {
+            Text(title).foregroundStyle(Color.inkSoft).accessibilityAddTraits(.isHeader)
+            Spacer()
+            action().padding(.vertical, -12)
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 2)
     }
 
     @ViewBuilder

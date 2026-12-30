@@ -29,7 +29,7 @@ final class Photo: Identifiable {
         case refused(Error)
     }
 
-    let id = UUID()
+    let id: UUID
     private(set) var state = State.leaving
     /// How much of it has left, from 0 to 1.
     private(set) var sent = 0.0
@@ -41,11 +41,14 @@ final class Photo: Identifiable {
     private let client: CompanionClient
     private let sleep: (TimeInterval) async -> Void
 
-    init(read: @escaping () async -> Data?, client: CompanionClient, sleep: @escaping (TimeInterval) async -> Void) {
-        reading = Task {
-            guard let data = await read() else { return nil }
-            return await photoJPEG(from: data)
-        }
+    init(
+        id: UUID,
+        read: @escaping () async -> Data?,
+        client: CompanionClient,
+        sleep: @escaping (TimeInterval) async -> Void
+    ) {
+        self.id = id
+        reading = Task { await read() }
         self.client = client
         self.sleep = sleep
         leave()

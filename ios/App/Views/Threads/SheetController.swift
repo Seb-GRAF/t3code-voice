@@ -141,8 +141,8 @@ final class SheetController: UIViewController {
 
     /// Builds the page of a thread, when it can out of sight before the user opens it.
     func build(_ thread: OpenThread) {
-        guard !isReady(thread.id) else { return }
         let page = page(of: thread)
+        guard page.bar != bar else { return }
         page.bar = bar
         if let host = page.host {
             host.rootView = content(thread, bar)

@@ -30,7 +30,7 @@ struct ThreadView: View {
             .glassEffect(.regular, in: .capsule)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            if thread.parent == nil {
+            if thread.parent == nil, thread.isInT3 {
                 Menu {
                     ThreadActions(id: thread.id, state: thread.item?.state ?? .idle)
                 } label: {
@@ -46,7 +46,7 @@ struct ThreadView: View {
 
     @ViewBuilder
     private var title: some View {
-        let title = Text(thread.item?.title ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+        let title = Text(thread.item?.title ?? (thread.startsIn == nil ? "Thread" : "Nouveau thread")).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
         if thread.parent != nil, let item = thread.item {
             VStack(alignment: .leading, spacing: 1) {
                 title
@@ -60,7 +60,7 @@ struct ThreadView: View {
             ViewThatFits(in: .horizontal) {
                 VStack(alignment: .leading, spacing: 1) {
                     title
-                    Text(thread.item?.project?.title ?? "").font(.caption).foregroundStyle(Color.inkSoft)
+                    Text(thread.item?.project?.title ?? thread.startsIn?.title ?? "").font(.caption).foregroundStyle(Color.inkSoft)
                 }
                 .lineLimit(1)
                 title.lineLimit(2).lineSpacing(-1)

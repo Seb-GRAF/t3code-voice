@@ -94,6 +94,17 @@ at once. They stay on this iPhone.
   each project's own.
 - **Ton Mac**: the connection, what is left of the ChatGPT plan, and "Oublier ce Mac".
 
+## Without a network, or when iOS closes the app
+
+What you write in a thread, in a new thread or as an answer stays on this iPhone until T3 has it,
+with its photos, also when iOS closes the app. A message or a new thread that waits for the Mac
+leaves by itself once the app is open and the Mac answers, once only. After 5 minutes, or when
+somebody else wrote in the thread since, it leaves only when you touch "Envoyer".
+
+The files are encrypted by iOS until you unlock the iPhone once after a restart, and no backup has
+them. What left is erased from them, and "Oublier ce Mac" empties them. They hold neither the
+threads nor anything that was said or typed to the assistant.
+
 ## Notifications
 
 Outside a conversation, a notification says that a task waits for you or failed: its name, its

@@ -37,8 +37,9 @@ struct NewThreadView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 4)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(store.catalog?.projects ?? []) { project in
-                let isChosen = project == draft.project
+            // Before the Mac answers, only the one of the draft is known.
+            ForEach(store.catalog?.projects ?? [draft.project]) { project in
+                let isChosen = project.id == draft.project.id
                 Button {
                     // The new project has its own model.
                     space.newThread = NewThread(project: project, text: draft.text, photos: draft.photos)

@@ -34,7 +34,7 @@ struct MacSettings: View {
             .confirmationDialog("Oublier ce Mac ?", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("Oublier", role: .destructive) { Task { await model.forget() } }
             } message: {
-                Text("Le jeton est effacé de cet iPhone. Pour le révoquer sur le Mac, lance « t3-voice devices revoke ».")
+                Text("Le jeton est effacé de cet iPhone, avec ce que tu as écrit et qui n'est pas parti. Pour le révoquer sur le Mac, lance « t3-voice devices revoke ».")
             }
         }
         .animation(.smooth(duration: 0.3), value: planLeft)

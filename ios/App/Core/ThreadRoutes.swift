@@ -240,8 +240,8 @@ struct NewMessage: Encodable {
     }
 }
 
-struct ThreadStart: Encodable, Equatable {
-    var id: String
+struct ThreadStart: Encodable {
+    let id: String
     let projectId: String
     let text: String
     let attachments: [PhotoAttachment]
