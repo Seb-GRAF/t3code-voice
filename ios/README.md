@@ -70,7 +70,7 @@ at once. They stay on this iPhone.
   agent asks always needs Face ID.
 - **Démarrer sur le haut-parleur** (off): only when no headset is there.
 - **Annoncer les tâches terminées** (on): when off, a task that completes during a conversation
-  comes as a notification after it. Questions, permissions and failures are always told.
+  is only seen in the app. Questions, permissions and failures are always told.
 - **Bips d'attente** (on): the two low beeps while you wait for a result.
 - **Garder l'écran allumé** (off): during a conversation, while the app is on screen.
 - **Modèle**: the model and effort of the threads you start, typed or by voice, in place of
@@ -79,10 +79,17 @@ at once. They stay on this iPhone.
 
 ## Notifications
 
-Outside a conversation, the news of your tasks comes as notifications: the task, its project
-and its state. Tap one to open the app on that thread, without starting a conversation: on its
-question when it waits for you. So does a link `t3voice://thread?id=<thread id>`. No notification
-covers the thread already on screen. The app asks for the permission once it is paired.
+Outside a conversation, a notification says that a task waits for you or failed: its name, its
+project and its state. What completed is told at the start of the next conversation. Tap one to
+open the app on that thread, without starting a conversation: on its question when it waits for
+you. So does a link `t3voice://thread?id=<thread id>`. No notification covers the thread already
+on screen. The app asks for the permission once it is paired.
+
+"Alertes", at the top of the settings, pauses them for an hour, until this evening (19:00) or until
+tomorrow morning (08:00), never for good. The home then shows when the pause ends, and a touch ends
+it. At the end, what still waits for you or failed meanwhile is sent. The pause starts only if the
+Mac answers.
+
 The companion needs a key from Apple to send them: see "Notifications" in
 `companion/README.md`. The app then needs a paid Apple Developer team. The first build after this
 change adds Push Notifications to the app's id: with `xcodebuild`, pass

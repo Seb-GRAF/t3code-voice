@@ -10,6 +10,10 @@ final class PushNotifications: NSObject, UIApplicationDelegate, UNUserNotificati
         UIApplication.shared.registerForRemoteNotifications()
     }
 
+    static var areRefused: Bool {
+        get async { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied }
+    }
+
     static func stop() {
         UIApplication.shared.unregisterForRemoteNotifications()
     }

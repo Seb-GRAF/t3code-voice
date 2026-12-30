@@ -108,6 +108,10 @@ final class AppSettings {
     var previews: Previews {
         didSet { defaults.set(previews.rawValue, forKey: "previews") }
     }
+    /// The companion sends no alert before this time.
+    var alertsPausedUntil: Date? {
+        didSet { defaults.set(alertsPausedUntil, forKey: "alertsPausedUntil") }
+    }
     /// The model of the threads the user starts, or nil for each project's own.
     var newThreadModel: ModelChoice? {
         didSet { defaults.set(newThreadModel.flatMap { try? JSONEncoder().encode($0) }, forKey: "newThreadModel") }
@@ -138,6 +142,7 @@ final class AppSettings {
         isCalm = defaults.bool(forKey: "isCalm")
         vibrates = defaults.bool(forKey: "vibrates")
         previews = defaults.string(forKey: "previews").flatMap(Previews.init) ?? .whenUnlocked
+        alertsPausedUntil = defaults.object(forKey: "alertsPausedUntil") as? Date
         newThreadModel = defaults.data(forKey: "newThreadModel")
             .flatMap { try? JSONDecoder().decode(ModelChoice.self, from: $0) }
     }
