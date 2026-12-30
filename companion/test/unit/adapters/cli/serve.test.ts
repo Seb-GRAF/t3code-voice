@@ -708,9 +708,7 @@ describe("announcements", () => {
     fail();
     await settle();
 
-    assert.deepEqual(run.engine.last.spoken, [
-      "«tests Reviews» sur Joombo a échoué : erreur inconnue.",
-    ]);
+    assert.deepEqual(run.engine.last.spoken, ["«tests Reviews» a échoué : erreur inconnue."]);
     run.stop();
     await run.done;
   });

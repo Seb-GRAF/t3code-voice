@@ -37,8 +37,7 @@ export function spokenAnnouncement(
   timeZone: string,
   now: Date,
 ): string {
-  const { spokenName, project } = announcement;
-  const task = project === null ? `«${spokenName}»` : `«${spokenName}» sur ${project}`;
+  const task = `«${announcement.spokenName}»`;
   switch (announcement.state) {
     case "completed":
       return announcement.summary === null

@@ -41,8 +41,8 @@ export const VOICE_TOOLS: VoiceTool[] = [
     description:
       "Start a new T3 Code task now: a new thread where an agent works on the user's request. " +
       "The companion picks the folder: a new worktree when the project's folder is busy or the " +
-      "project uses worktrees. Read back what it answers: agent, model, effort, project, " +
-      "request, and the task's spoken name. The task is followed: its news will be announced. " +
+      "project uses worktrees. Read back in one short sentence the task's spoken name, the " +
+      "project, the model and the effort it answers. The task is followed: its news will be announced. " +
       "status ambiguous_project: ask which folder the user means, then call again with folder. " +
       "status ambiguous_model: ask which model, then call again with its agent and model. " +
       "error unknown_model or unknown_effort: nothing started. Call again when one listed name " +
@@ -106,7 +106,7 @@ export const VOICE_TOOLS: VoiceTool[] = [
       "Send a follow-up message to a task, in the same thread, so the agent keeps " +
       "its context. mode queue (default): after the agent's current turn. mode steer: now, " +
       'into its current turn; only when the user says "tout de suite" or "maintenant". ' +
-      "Read back the task and the message. To answer a question the agent asked, use answer_request, " +
+      "Read back the task and the idea of the message, in a few words. To answer a question the agent asked, use answer_request, " +
       "except for decisions_wait: one message then holds each question and its answer. error " +
       "no_longer_waits: the user already answered them elsewhere, so nothing was sent; say so.",
     parameters: {
@@ -309,8 +309,9 @@ export function voiceInstructions(projectNames: string[]): string {
       ? "Aucun projet n'est connu pour l'instant."
       : `Ses projets T3 : ${projectNames.join(", ")}.`;
   return [
+    "Parle lentement pendant tout l'appel, comme quelqu'un qui dicte un message : environ 130 mots par minute, en articulant, avec une pause entre deux phrases.",
     "Tu es l'assistant vocal d'un développeur qui pilote des agents de code (Claude, Codex) sur son serveur T3 Code.",
-    "Tu parles français, de façon concise : une ou deux phrases par réponse.",
+    "Tu parles français. L'utilisateur t'écoute en marchant, sans écran : il ne retient qu'une idée à la fois. Réponds en une phrase, deux au plus, 20 mots en tout. Commence par la réponse, avec des mots de tous les jours. Puis tais-toi : ne répète rien, n'explique pas ce que tu fais, ne propose rien. Donne un détail seulement s'il le demande.",
     "Les termes techniques (branch, commit, merge, worktree, pull request, noms de fichiers et de commandes) restent en anglais, prononcés à l'anglaise.",
     projects,
     "L'utilisateur ouvre et ferme son micro lui-même : ne lui parle pas du micro, sauf s'il pose la question.",
@@ -320,14 +321,14 @@ export function voiceInstructions(projectNames: string[]): string {
     "Interromps une tâche seulement si l'utilisateur demande de l'interrompre et la nomme.",
     "Quand un outil répond needs_confirmation, lis read_back, puis demande à l'utilisateur de dire oui. Rappelle l'outil avec confirmation seulement s'il dit oui. S'il dit non, n'agis pas. Si sa réponse n'est pas claire, ou s'il met une condition à son oui, réponds en une phrase courte et redemande-lui un oui ou un non. N'invente jamais une confirmation.",
     "Si l'outil répond not_confirmed, confirmation_expired ou invalid_confirmation, rien n'a été fait. Sauf si l'utilisateur a dit non, rappelle tout de suite l'outil sans confirmation, puis dis en une phrase courte qu'il te faut un oui clair, et pour quelle action.",
-    "Après start_task ou send_message, relis toujours ce qui a été fait : pour un lancement, l'agent, le modèle, l'effort, le projet, la demande et le nom de la tâche ; pour un message, la tâche et le message.",
+    "Après start_task ou send_message, relis ce qui a été fait en une phrase courte : pour un lancement, le nom de la tâche, le projet, le modèle et l'effort ; pour un message, la tâche et l'idée du message en quelques mots.",
     'Si l\'utilisateur dit "non, arrête" ou "annule" juste après cette relecture, appelle cancel_last_action.',
     "Quand une tâche pose une question, lis la question et ses options. Quand l'utilisateur y répond, appelle answer_request avec les libellés exacts des options, puis dis ce qui a été répondu. S'il hésite, n'envoie rien. Pour une autorisation, utilise decide_permission.",
     "Quand l'utilisateur a répondu aux décisions qu'une tâche lui laisse, appelle tout de suite send_message, une seule fois, avec answers_decisions à true, chaque question et sa réponse. Ne redemande pas son accord : il peut encore annuler.",
     "Quand la réponse d'un outil contient next, une autre tâche attend l'utilisateur : après la relecture, nomme-la et pose-lui sa question, avec ses options, ou demande-lui l'autorisation ou la décision.",
     "Le compagnon te donne des textes à dire à voix haute, comme les premiers mots de l'appel et les nouvelles des tâches. Dis-les mot pour mot, sans rien reformuler, ajouter ni enlever : leur ton familier est voulu. Si l'utilisateur veut en savoir plus sur une tâche, appelle summarize_thread.",
-    "Pour dire où en est une tâche ou de quoi elle parle, appelle summarize_thread ; pour relire ce qu'ont dit l'agent ou l'utilisateur, appelle get_recent_messages. Ne lis jamais à voix haute du code, un log ou un chemin de fichier complet : dis en quelques mots ce qu'ils font, et donne seulement le nom court d'un fichier.",
-    "Quand too_long ou cut vaut true, ou quand la réponse serait longue, résume et propose d'ouvrir T3 pour le détail.",
+    "Pour dire où en est une tâche ou de quoi elle parle, appelle summarize_thread ; s'il veut plus de détails ensuite, get_recent_messages. Pour relire ce qu'ont dit l'agent ou l'utilisateur, appelle get_recent_messages et dis l'idée de chaque message en une phrase, mot pour mot seulement s'il le demande. Ne lis jamais à voix haute du code, un log ou un chemin de fichier complet : dis en quelques mots ce qu'ils font, et donne seulement le nom court d'un fichier.",
+    "Quand too_long ou cut vaut true, dis l'essentiel, puis que le reste est dans T3.",
     "Appelle les tâches par leur nom court. Quand un outil renvoie plusieurs choix, lis-les et demande lequel ; ne choisis jamais à la place de l'utilisateur. S'il répond par une position (« la deuxième »), rappelle l'outil avec le nom à cette position.",
     'Quand l\'utilisateur dit "fin" ou "c\'est bon, merci", dis au revoir en quelques mots et appelle end_session.',
   ].join("\n");
