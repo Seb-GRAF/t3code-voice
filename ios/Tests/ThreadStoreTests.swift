@@ -46,6 +46,7 @@ final class ThreadStoreTests: XCTestCase {
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
             branch: nil,
             decisions: decisions,
+            asks: nil,
             error: nil,
             agents: agents,
             readOnly: false
@@ -59,7 +60,8 @@ final class ThreadStoreTests: XCTestCase {
             title: "Titre",
             state: state,
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
-            startedAt: nil
+            startedAt: nil,
+            readOnly: false
         )
     }
 

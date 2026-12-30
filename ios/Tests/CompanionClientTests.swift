@@ -61,7 +61,8 @@ final class CompanionClientTests: XCTestCase {
           "updatedAt":"2026-10-26T10:00:00.250Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},
           "branch":null,"decisions":["On garde l'ancien menu ?"],"error":null,"readOnly":false,"newerField":1,
           "agents":[{"id":"t2","parentId":"t1","title":"Read the tests","state":"running",
-            "model":{"instanceId":"claude","model":"haiku-5.5","effort":null},"startedAt":"2026-10-26T09:59:00.000Z"}]}],
+            "model":{"instanceId":"claude","model":"haiku-5.5","effort":null},"startedAt":"2026-10-26T09:59:00.000Z",
+            "readOnly":true}]}],
          "older":"cursor-1"}
         """)]
         let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))

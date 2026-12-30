@@ -38,7 +38,7 @@ struct ThreadRow: View {
     @ViewBuilder
     private var detail: some View {
         switch thread.state {
-        case .waitingForInput: Text(thread.decisions.first ?? "A une question pour toi").foregroundStyle(Color.yours)
+        case .waitingForInput: Text(thread.decisions.first ?? thread.asks ?? "A une question pour toi").foregroundStyle(Color.yours)
         case .waitingForApproval: Text(thread.state.label).foregroundStyle(Color.yours)
         case .failed: Text(thread.error ?? thread.state.label).foregroundStyle(Color.broken)
         case .running, .completed, .idle: EmptyView()
