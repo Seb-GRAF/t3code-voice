@@ -18,6 +18,9 @@ struct ThreadRow: View {
                 detail
                     .font(.subheadline)
                     .lineLimit(2)
+                if store.hasWaitingMessage(thread.id) {
+                    Label("Ton message n'est pas parti", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
+                }
                 Text(place)
                     .font(.footnote)
                     .foregroundStyle(Color.inkSoft)
@@ -38,7 +41,7 @@ struct ThreadRow: View {
     @ViewBuilder
     private var detail: some View {
         switch thread.state {
-        case .waitingForInput: Text(thread.decisions.first ?? "A une question pour toi").foregroundStyle(Color.yours)
+        case .waitingForInput: Text(thread.decisions.first ?? thread.asks ?? "A une question pour toi").foregroundStyle(Color.yours)
         case .waitingForApproval: Text(thread.state.label).foregroundStyle(Color.yours)
         case .failed: Text(thread.error ?? thread.state.label).foregroundStyle(Color.broken)
         case .running, .completed, .idle: EmptyView()

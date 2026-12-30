@@ -118,8 +118,7 @@ final class LockScreen {
         isAnswering = true
         defer { isAnswering = false }
         // The question may have been settled since it was drawn: only the Mac knows.
-        await thread.read()
-        guard thread.request?.id == ask else { return }
+        guard (try? await thread.read()) != nil, thread.request?.id == ask else { return }
         let count = thread.answerCount
         await send(thread)
         guard thread.answerCount > count else {
@@ -136,8 +135,9 @@ final class LockScreen {
 
     /// "Autoriser", once the app is open.
     func allow(_ ask: String, of thread: OpenThread) async {
-        await thread.read()
-        guard case let .permission(permission) = thread.request, permission.id == ask else { return }
+        guard (try? await thread.read()) != nil,
+              case let .permission(permission) = thread.request, permission.id == ask
+        else { return }
         await thread.decide(permission, allow: true)
     }
 }

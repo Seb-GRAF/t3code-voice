@@ -7,6 +7,10 @@ struct ThreadMessage: Decodable, Equatable, Identifiable {
     struct Attachment: Decodable, Hashable, Identifiable {
         let id: String
         let name: String
+        /// It left from this iPhone, which still has it.
+        var photo: Photo?
+
+        private enum CodingKeys: String, CodingKey { case id, name }
     }
 
     let id: String
@@ -108,6 +112,7 @@ enum SendMode: String, Encodable {
 struct QuestionAnswers: Equatable {
     let questions: [AgentRequest.Question]
     private(set) var values: [String: [String]] = [:]
+    private(set) var photos: [String: [Photo]] = [:]
 
     init(_ questions: [AgentRequest.Question]) {
         self.questions = questions
@@ -118,14 +123,17 @@ struct QuestionAnswers: Equatable {
         questions.first { values[$0.id] == nil }
     }
 
-    mutating func answer(_ question: AgentRequest.Question, with values: [String]) {
+    mutating func answer(_ question: AgentRequest.Question, with values: [String], photos: [Photo]) {
         self.values[question.id] = values
+        self.photos[question.id] = photos
     }
 
-    /// Goes back to the question before the one on screen.
-    mutating func undo() {
-        guard let last = questions.last(where: { values[$0.id] != nil }) else { return }
+    /// Goes back to the question before the one on screen. Gives back the photos of its answer.
+    @discardableResult
+    mutating func undo() -> [Photo] {
+        guard let last = questions.last(where: { values[$0.id] != nil }) else { return [] }
         values[last.id] = nil
+        return photos.removeValue(forKey: last.id) ?? []
     }
 }
 
@@ -134,6 +142,8 @@ struct QuestionAnswers: Equatable {
 struct DecisionAnswers: Equatable {
     private(set) var decisions: [String]
     private(set) var answers: [String] = []
+    /// Those of each answer.
+    private(set) var photos: [[Photo]] = []
     /// With several decisions, the agent must read which one each answer is for.
     private let quotes: Bool
 
@@ -147,12 +157,15 @@ struct DecisionAnswers: Equatable {
         answers.count < decisions.count ? decisions[answers.count] : nil
     }
 
-    mutating func answer(_ text: String) {
+    mutating func answer(_ text: String, photos: [Photo]) {
         answers.append(text)
+        self.photos.append(photos)
     }
 
-    mutating func undo() {
+    @discardableResult
+    mutating func undo() -> [Photo] {
         answers.removeLast()
+        return photos.removeLast()
     }
 
     /// Leaves the decision on screen for later: the agent hears nothing about it.

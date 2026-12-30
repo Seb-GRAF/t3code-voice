@@ -37,7 +37,7 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSCameraUsageDescription: T3 Voice uses the camera to scan the pairing QR code that the companion shows.
+        NSCameraUsageDescription: T3 Voice uses the camera to scan the code that pairs it with your Mac, and to take the photos you send to your agents.
         NSMicrophoneUsageDescription: T3 Voice sends your voice to the voice engine your companion opens, to talk to T3.
         NSFaceIDUsageDescription: T3 Voice asks for Face ID before each conversation, so that nobody else can drive T3 from your phone.
         NSSupportsLiveActivities: true

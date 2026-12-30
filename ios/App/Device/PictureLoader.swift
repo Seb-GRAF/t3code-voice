@@ -22,8 +22,24 @@ final class PictureLoader {
     /// The picture, no larger than the pixels given: a screenshot of a big screen would fill the
     /// memory of a long conversation. Nil when it cannot be read.
     func picture(_ source: PictureSource, maxPixels: CGFloat) async -> UIImage? {
-        let key = "\(source) \(Int(maxPixels))" as NSString
-        if let picture = decoded.object(forKey: key) { return picture }
+        if let picture = ready(source, maxPixels: maxPixels) { return picture }
+        guard let data = await data(of: source), let picture = await Self.decode(data, maxPixels: maxPixels) else { return nil }
+        decoded.setObject(picture, forKey: key(source, maxPixels), cost: Int(picture.size.width * picture.size.height * 4))
+        return picture
+    }
+
+    /// The picture, when it was shown a short while ago.
+    func ready(_ source: PictureSource, maxPixels: CGFloat) -> UIImage? {
+        decoded.object(forKey: key(source, maxPixels))
+    }
+
+    private func key(_ source: PictureSource, _ maxPixels: CGFloat) -> NSString {
+        let name = if case let .photo(photo) = source { photo.id.uuidString } else { "\(source)" }
+        return "\(name) \(Int(maxPixels))" as NSString
+    }
+
+    private func data(of source: PictureSource) async -> Data? {
+        if case let .photo(photo) = source { return await photo.jpeg }
         guard let connection = try? client.storedConnection(), let request = try? client.request(for: source),
               let (data, response) = try? await Self.session.data(for: request),
               let answer = response as? HTTPURLResponse, answer.statusCode == 200
@@ -31,9 +47,7 @@ final class PictureLoader {
         if source.isPrivate, let token = answer.value(forHTTPHeaderField: "t3voice-token") {
             try? client.storeNewToken(["t3voice-token": token], of: connection)
         }
-        guard let picture = await Self.decode(data, maxPixels: maxPixels) else { return nil }
-        decoded.setObject(picture, forKey: key, cost: Int(picture.size.width * picture.size.height * 4))
-        return picture
+        return data
     }
 
     func forget() {

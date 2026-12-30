@@ -7,13 +7,38 @@ import Observation
 final class OpenThread: Identifiable {
     /// A message the user sent, until T3 shows it in the thread.
     struct Outgoing: Equatable, Identifiable {
-        let id: UUID
+        enum Delay {
+            /// The iPhone has no network. The message leaves as soon as it has.
+            case offline
+            /// The same, when only the companion does not answer.
+            case macAway
+            /// Too old to leave without the user.
+            case old
+            /// Somebody else wrote in the thread since: also for the user to decide.
+            case threadWentOn
+        }
+
+        /// The one it has in the thread.
+        let id: String
         let text: String
+        let photos: [Photo]
         let mode: SendMode
+        let model: ModelChoice?
+        /// The open decisions that it answers.
+        let decisions: [String]
         /// The agent was working: the message waits for its turn.
-        let waitsForTurn: Bool
-        /// The id the message has in the thread, once the companion took it.
-        var messageId: String?
+        fileprivate(set) var waitsForTurn: Bool
+        fileprivate(set) var writtenAt: Date
+        /// The last message of somebody else that the user could read.
+        fileprivate var lastOfOthers: String?
+        fileprivate(set) var delay: Delay?
+        /// The companion took it.
+        fileprivate(set) var isTaken = false
+
+        /// It no longer leaves alone.
+        var needsUser: Bool { delay == .old || delay == .threadWentOn }
+
+        var leavesAlone: Bool { !isTaken && decisions.isEmpty && !needsUser }
     }
 
     let id: String
@@ -31,8 +56,9 @@ final class OpenThread: Identifiable {
     private(set) var status = FollowStatus.loading
     private(set) var older: String?
 
-    /// What the user is writing.
+    /// What the user is writing, and the photos they add to it.
     var draft = ""
+    var photos: [Photo] = []
     /// The model the next message changes to. Nil keeps the thread's own.
     var nextModel: ModelChoice?
     /// How far the user is in the agent's questions, and in its open decisions.
@@ -45,6 +71,14 @@ final class OpenThread: Identifiable {
     private(set) var answerCount = 0
     /// Why the last answer did not arrive.
     private(set) var answerProblem: String?
+
+    /// A message can wait this long for the companion and still leave alone.
+    private static let longestWait: TimeInterval = 5 * 60
+    private var leaving: Task<Void, Never>?
+    /// The messages that the user sent from here.
+    private var ownIds: Set<String> = []
+    /// Their photos, by the id they have in T3.
+    private var sentPhotos: [String: Photo] = [:]
 
     private var loadsOlder = false
     private let client: CompanionClient
@@ -106,10 +140,10 @@ final class OpenThread: Identifiable {
     }
 
     /// Reads the thread as it is now, without following it.
-    func read() async {
-        guard let events = try? await client.threadEvents(id) else { return }
-        var first = events.makeAsyncIterator()
-        if let snapshot = try? await first.next() { apply(snapshot) }
+    func read() async throws {
+        var events = try await client.threadEvents(id).makeAsyncIterator()
+        guard let snapshot = try await events.next() else { throw CompanionError.unreachable }
+        apply(snapshot)
     }
 
     func apply(_ event: ThreadEvent) {
@@ -117,23 +151,23 @@ final class OpenThread: Identifiable {
         case let .snapshot(snapshot):
             status = .live
             show(snapshot.thread)
+            let recent = snapshot.messages.map(withOwnPhotos)
             // Older messages the user loaded stay above.
-            let ids = Set(snapshot.messages.map(\.id))
+            let ids = Set(recent.map(\.id))
             let kept = messages.prefix { !ids.contains($0.id) }
             if ids.isDisjoint(with: messages.map(\.id)) {
-                (messages, older) = (snapshot.messages, snapshot.older)
+                (messages, older) = (recent, snapshot.older)
             } else {
-                messages = kept + snapshot.messages
+                messages = kept + recent
             }
-            snapshot.messages.forEach(clearOutgoing)
             show(snapshot.request)
             doing = snapshot.doing
         case let .message(message):
+            let message = withOwnPhotos(message)
             if let index = messages.lastIndex(where: { $0.id == message.id }) {
                 messages[index] = message
             } else {
                 messages.append(message)
-                clearOutgoing(message)
             }
         case let .thread(thread):
             show(thread)
@@ -153,17 +187,44 @@ final class OpenThread: Identifiable {
         self.older = page.older
     }
 
-    /// Sends the draft. It comes back into the field when it could not go.
+    /// Sends the draft. It waits when the companion does not answer.
     func send(mode: SendMode) async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = ""
-        if await !send(text, mode: mode) { draft = text }
+        write(draft.trimmingCharacters(in: .whitespacesAndNewlines), photos: photos, mode: mode)
+        (draft, photos) = ("", [])
+        await sendOutgoing()
+    }
+
+    /// The user still wants it to leave, in the thread as it is now.
+    func sendAgain(_ message: Outgoing) async {
+        change(message) { ($0.writtenAt, $0.lastOfOthers, $0.delay) = (store.now(), lastOfOthers, nil) }
+        await sendOutgoing()
+    }
+
+    func cancel(_ message: Outgoing) {
+        if outgoing.first(where: \.leavesAlone)?.id == message.id { leaving?.cancel() }
+        takeBack(message)
+    }
+
+    /// Answers the question on screen with the draft.
+    func sendAnswer() async {
+        let (text, photos) = (draft, photos)
+        (draft, self.photos) = ("", [])
+        var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words.isEmpty { words = photos.count == 1 ? "Voir la photo" : "Voir les photos" }
+        let worked = if let question = answers?.next {
+            await answer(question, with: [words], photos: photos)
+        } else {
+            await answerDecision(words, photos: photos)
+        }
+        if !worked { (draft, self.photos) = (text, photos) }
     }
 
     /// Sends what the user answered to each open decision, once the last one has its answer.
-    func answerDecision(_ text: String) async {
-        decisions?.answer(text)
-        await sendDecisions()
+    /// False when that did not arrive.
+    @discardableResult
+    func answerDecision(_ text: String, photos: [Photo] = []) async -> Bool {
+        decisions?.answer(text, photos: photos)
+        return await sendDecisions()
     }
 
     func putOffDecision() async {
@@ -172,58 +233,160 @@ final class OpenThread: Identifiable {
         await sendDecisions()
     }
 
-    private func sendDecisions() async {
-        guard let done = decisions, done.next == nil else { return }
-        // They stay on screen until T3 says that the agent goes on.
-        if await !deliver({ await send(done.message, mode: .queue) }) { decisions?.undo() }
+    /// Goes back to the question before the one on screen.
+    func goBack() {
+        photos = (answers?.undo() ?? decisions?.undo() ?? []) + photos
     }
 
-    private func deliver(_ send: () async -> Bool) async -> Bool {
+    @discardableResult
+    private func sendDecisions() async -> Bool {
+        guard let done = decisions, done.next == nil else { return true }
+        // They stay on screen until T3 says that the agent goes on.
+        let message = write(done.message, photos: Array(done.photos.joined()), mode: .queue, decisions: done.decisions)
+        let worked = await deliver { try await post(message) }
+        if !worked {
+            outgoing.removeAll { $0.id == message.id }
+            decisions?.undo()
+        }
+        return worked
+    }
+
+    private func deliver(_ send: () async throws -> Void) async -> Bool {
         (isAnswering, answerProblem) = (true, nil)
-        let worked = await send()
+        let worked = await store.attempt(send)
         isAnswering = false
         if worked { answerCount += 1 } else { answerProblem = store.problem }
         return worked
     }
 
-    /// Answers one question. The answers go out together, after the last one.
-    func answer(_ question: AgentRequest.Question, with values: [String]) async {
-        guard let request else { return }
-        answers?.answer(question, with: values)
-        guard let done = answers, done.next == nil else { return }
-        if await !deliver({ await store.attempt { try await client.answer(request.id, of: id, with: done.values) } }) {
-            answers?.undo()
+    /// Answers one question. The answers go out together, after the last one. False when they did
+    /// not arrive.
+    @discardableResult
+    func answer(_ question: AgentRequest.Question, with values: [String], photos: [Photo] = []) async -> Bool {
+        guard let request else { return false }
+        answers?.answer(question, with: values, photos: photos)
+        guard let done = answers, done.next == nil else { return true }
+        let worked = await deliver {
+            var attachments: [String: [PhotoAttachment]] = [:]
+            for (question, photos) in done.photos where !photos.isEmpty { attachments[question] = try await photos.attachments }
+            try await client.answer(request.id, of: id, with: done.values, attachments: attachments)
         }
+        if !worked { answers?.undo() }
+        return worked
     }
 
     /// Allowing asks for Face ID, like the start of a call: it lets the agent act on the Mac.
     func decide(_ permission: AgentRequest.Permission, allow: Bool) async {
         if allow, await !authenticator.authenticate(to: "Autoriser l'agent") { return }
-        _ = await deliver { await store.attempt { try await client.decide(permission.id, of: id, allow: allow) } }
+        _ = await deliver { try await client.decide(permission.id, of: id, allow: allow) }
     }
 
-    private func send(_ text: String, mode: SendMode) async -> Bool {
-        let sent = Outgoing(id: UUID(), text: text, mode: mode, waitsForTurn: isRunning && mode == .queue)
-        let model = nextModel
-        outgoing.append(sent)
-        let worked = await store.attempt {
-            let messageId = try await client.send(text, to: id, mode: mode, model: model)
-            // T3 sends the thread with its new model a little later.
-            if let model { item?.model = model }
-            if nextModel == model { nextModel = nil }
-            // T3 can show the message before the companion's answer arrives.
-            if messages.contains(where: { $0.id == messageId }) {
-                outgoing.removeAll { $0.id == sent.id }
-            } else if let index = outgoing.firstIndex(where: { $0.id == sent.id }) {
-                outgoing[index].messageId = messageId
-            }
+    @discardableResult
+    private func write(_ text: String, photos: [Photo], mode: SendMode, decisions: [String] = []) -> Outgoing {
+        let message = Outgoing(
+            id: UUID().uuidString,
+            text: text,
+            photos: photos,
+            mode: mode,
+            model: nextModel,
+            decisions: decisions,
+            waitsForTurn: isRunning && mode == .queue,
+            writtenAt: store.now(),
+            lastOfOthers: lastOfOthers
+        )
+        outgoing.append(message)
+        ownIds.insert(message.id)
+        return message
+    }
+
+    /// One after the other, in the order the user wrote them.
+    private func sendOutgoing() async {
+        guard leaving == nil else { return }
+        while let message = outgoing.first(where: \.leavesAlone) {
+            leaving = Task { await leave(message) }
+            await leaving?.value
         }
-        if !worked { outgoing.removeAll { $0.id == sent.id } }
-        return worked
+        leaving = nil
     }
 
-    private func clearOutgoing(_ message: ThreadMessage) {
-        outgoing.removeAll { $0.messageId == message.id }
+    /// Tries until the companion has the message, or until only the user can say that it still goes.
+    private func leave(_ message: Outgoing) async {
+        var delay = 1.0
+        // The user wrote it for the thread as it was: when it is late, the thread is read first.
+        var isLate = !message.photos.allSatisfy(\.hasArrived)
+        while outgoing.contains(where: { $0.id == message.id }) {
+            do {
+                _ = try await message.photos.attachments
+                if isLate {
+                    try await read()
+                    if let doubt = doubt(about: message) { return change(message) { $0.delay = doubt } }
+                    change(message) { $0.waitsForTurn = isRunning && $0.mode == .queue }
+                }
+                return try await post(message)
+            } catch {
+                guard !Task.isCancelled else { return }
+                guard canWorkLater(error) else {
+                    takeBack(message)
+                    return await store.tell(error)
+                }
+                isLate = true
+                let doubt = doubt(about: message)
+                change(message) { $0.delay = doubt ?? (isOffline(error) ? .offline : .macAway) }
+                if doubt != nil { return }
+            }
+            await store.sleep(delay)
+            delay = min(delay * 2, 4)
+        }
+    }
+
+    /// Why a late message no longer leaves alone.
+    private func doubt(about message: Outgoing) -> Outgoing.Delay? {
+        if message.lastOfOthers != lastOfOthers { return .threadWentOn }
+        return store.now().timeIntervalSince(message.writtenAt) < Self.longestWait ? nil : .old
+    }
+
+    private func post(_ message: Outgoing) async throws {
+        try await client.send(
+            NewMessage(
+                id: message.id,
+                text: message.text,
+                attachments: message.photos.attachments,
+                mode: message.mode,
+                model: message.model,
+                decisions: message.decisions
+            ),
+            to: id
+        )
+        // T3 sends the thread with its new model a little later.
+        if let model = message.model { item?.model = model }
+        if nextModel == message.model { nextModel = nil }
+        change(message) { ($0.isTaken, $0.delay) = (true, nil) }
+    }
+
+    /// It comes back into the field, before what the user wrote there since.
+    private func takeBack(_ message: Outgoing) {
+        outgoing.removeAll { $0.id == message.id }
+        draft = [message.text, draft].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        photos = message.photos + photos
+    }
+
+    private func change(_ message: Outgoing, _ change: (inout Outgoing) -> Void) {
+        guard let index = outgoing.firstIndex(where: { $0.id == message.id }) else { return }
+        change(&outgoing[index])
+    }
+
+    private var lastOfOthers: String? {
+        messages.last { $0.role == .user && !ownIds.contains($0.id) }?.id
+    }
+
+    /// A message from here has arrived. Its photos show at once, without a way back from the Mac.
+    private func withOwnPhotos(_ message: ThreadMessage) -> ThreadMessage {
+        var message = message
+        if let index = outgoing.firstIndex(where: { $0.id == message.id }) {
+            for (attachment, photo) in zip(message.attachments, outgoing.remove(at: index).photos) { sentPhotos[attachment.id] = photo }
+        }
+        for index in message.attachments.indices { message.attachments[index].photo = sentPhotos[message.attachments[index].id] }
+        return message
     }
 
     private func show(_ thread: ThreadItem) {

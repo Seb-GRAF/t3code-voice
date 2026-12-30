@@ -61,7 +61,8 @@ final class CompanionClientTests: XCTestCase {
           "updatedAt":"2026-10-26T10:00:00.250Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},
           "branch":null,"decisions":["On garde l'ancien menu ?"],"error":null,"readOnly":false,"newerField":1,
           "agents":[{"id":"t2","parentId":"t1","title":"Read the tests","state":"running",
-            "model":{"instanceId":"claude","model":"haiku-5.5","effort":null},"startedAt":"2026-10-26T09:59:00.000Z"}]}],
+            "model":{"instanceId":"claude","model":"haiku-5.5","effort":null},"startedAt":"2026-10-26T09:59:00.000Z",
+            "readOnly":true}]}],
          "older":"cursor-1"}
         """)]
         let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
@@ -146,21 +147,35 @@ final class CompanionClientTests: XCTestCase {
 
     func testAMessageAlwaysSaysItsModelEvenWhenItKeepsTheThreadsOwn() async throws {
         let transport = FakeTransport()
-        transport.responses = [response(202, json: #"{"messageId":"m9"}"#), response(202, json: #"{"messageId":"m10"}"#)]
+        transport.responses = [response(202), response(202)]
         let client = CompanionClient(transport: transport, store: InMemoryConnectionStore(paired))
         let opus = ModelChoice(instanceId: "claudeAgent", model: "claude-opus-5-6", effort: nil)
 
-        let id = try await client.send("Continue", to: "t1", mode: .steer, model: nil)
-        _ = try await client.send("Continue", to: "t1", mode: .queue, model: opus)
+        try await client.send(
+            NewMessage(id: "m9", text: "Continue", attachments: [], mode: .steer, model: nil, decisions: []),
+            to: "t1"
+        )
+        try await client.send(
+            NewMessage(id: "m10", text: "Oui", attachments: [], mode: .queue, model: opus, decisions: ["On publie ?"]),
+            to: "t1"
+        )
 
-        XCTAssertEqual(id, "m9")
         XCTAssertEqual(transport.requests[0].url, URL(string: "https://voice.example.com/threads/t1/messages"))
         let bodies = try transport.requests.map { try JSONSerialization.jsonObject(with: $0.httpBody!) as? NSDictionary }
-        XCTAssertEqual(bodies[0], ["text": "Continue", "mode": "steer", "model": NSNull()])
-        XCTAssertEqual(bodies[1], [
+        XCTAssertEqual(bodies[0], [
+            "commandId": "m9",
             "text": "Continue",
+            "attachments": NSArray(),
+            "mode": "steer",
+            "model": NSNull(),
+        ])
+        XCTAssertEqual(bodies[1], [
+            "commandId": "m10",
+            "text": "Oui",
+            "attachments": NSArray(),
             "mode": "queue",
             "model": ["instanceId": "claudeAgent", "model": "claude-opus-5-6", "effort": NSNull()],
+            "decisions": ["On publie ?"],
         ])
     }
 
@@ -180,8 +195,8 @@ final class CompanionClientTests: XCTestCase {
     func testAPictureOfTheMacIsAskedToTheCompanionAndOneOfTheWebGetsNoToken() throws {
         let client = CompanionClient(transport: FakeTransport(), store: InMemoryConnectionStore(paired))
 
-        let file = try client.request(for: PictureSource("/tmp/Écran 1+2.png", in: "t1"))
-        let web = try client.request(for: PictureSource("https://example.com/a.png", in: "t1"))
+        let file = try XCTUnwrap(client.request(for: PictureSource("/tmp/Écran 1+2.png", in: "t1")))
+        let web = try XCTUnwrap(client.request(for: PictureSource("https://example.com/a.png", in: "t1")))
 
         XCTAssertEqual(
             file.url?.absoluteString,

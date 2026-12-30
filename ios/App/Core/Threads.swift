@@ -58,6 +58,8 @@ struct ThreadItem: Decodable, Hashable, Identifiable {
     var branch: String?
     /// The questions a finished run left to the user, in spoken French.
     var decisions: [String]
+    /// The first question it waits for, once T3 gave it. Nil for a permission.
+    var asks: String?
     /// Why the last run failed.
     var error: String?
     /// The subagents at work for this thread, at any depth, the first started first.
@@ -99,9 +101,10 @@ struct ThreadItem: Decodable, Hashable, Identifiable {
             model: agent.model,
             branch: nil,
             decisions: [],
+            asks: nil,
             error: nil,
             agents: [],
-            readOnly: false
+            readOnly: agent.readOnly
         )
     }
 }
@@ -115,6 +118,8 @@ struct Subagent: Decodable, Hashable, Identifiable {
     var state: ThreadState
     var model: ModelChoice
     var startedAt: Date?
+    /// See `ThreadItem.readOnly`.
+    var readOnly: Bool
 }
 
 /// A subagent in the tree of its thread.

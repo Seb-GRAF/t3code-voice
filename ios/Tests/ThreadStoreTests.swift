@@ -15,6 +15,9 @@ final class ThreadStoreTests: XCTestCase {
     private var settings: AppSettings!
     private var refused = false
     private var store: ThreadStore!
+    private var clock = Date(timeIntervalSince1970: 2_000_000)
+    /// Runs while the store waits, like the network that comes back.
+    private var whileAsleep: () -> Void = {}
 
     override func setUp() async throws {
         transport = FakeTransport()
@@ -25,7 +28,12 @@ final class ThreadStoreTests: XCTestCase {
             authenticator: authenticator,
             settings: settings,
             onUnauthorized: { [unowned self] in refused = true },
-            sleep: { _ in }
+            sleep: { [unowned self] seconds in
+                clock += seconds
+                whileAsleep()
+                await Task.yield()
+            },
+            now: { [unowned self] in clock }
         )
     }
 
@@ -46,6 +54,7 @@ final class ThreadStoreTests: XCTestCase {
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
             branch: nil,
             decisions: decisions,
+            asks: nil,
             error: nil,
             agents: agents,
             readOnly: false
@@ -59,7 +68,8 @@ final class ThreadStoreTests: XCTestCase {
             title: "Titre",
             state: state,
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
-            startedAt: nil
+            startedAt: nil,
+            readOnly: false
         )
     }
 
@@ -187,11 +197,10 @@ final class ThreadStoreTests: XCTestCase {
         let following = Task { await store.follow() }
         while store.catalog == nil { await Task.yield() }
         following.cancel()
-        let started = response(201, json: #"{"threadId":"t1"}"#)
-        transport.responses = [started, started, started]
+        transport.responses = [response(201), response(201), response(201)]
         let start = { [unowned self] (model: ModelChoice?) async throws -> NSDictionary? in
             let project = try XCTUnwrap(store.catalog?.projects.first)
-            _ = await store.start(in: project, text: "Refais le menu", model: model)
+            _ = await store.start(in: project, text: "Refais le menu", photos: [], model: model)
             let body = try XCTUnwrap(transport.requests.last?.httpBody)
             return try JSONSerialization.jsonObject(with: body) as? NSDictionary
         }
@@ -288,33 +297,192 @@ final class ThreadStoreTests: XCTestCase {
         let thread = store.open("t1")
         thread.apply(snapshot(item("t1", .running)))
         thread.draft = " Ajoute un test "
-        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        transport.responses = [response(202)]
         transport.whileWaiting = { XCTAssertEqual(thread.outgoing.map(\.waitsForTurn), [true]) }
 
         await thread.send(mode: .queue)
 
         XCTAssertEqual(thread.draft, "")
         XCTAssertEqual(thread.outgoing.map(\.text), ["Ajoute un test"])
-        thread.apply(.message(message("m5")))
+        thread.apply(.message(message(thread.outgoing[0].id)))
         XCTAssertTrue(thread.outgoing.isEmpty)
     }
 
-    func testAMessageThatCannotGoComesBackIntoTheField() async {
+    func testARefusedMessageComesBackBeforeWhatTheUserWroteSince() async {
         let thread = store.open("t1")
+        thread.draft = "Ajoute un test"
+        transport.responses = [response(500)]
+        transport.whileWaiting = { thread.draft = "Et un autre" }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "Ajoute un test\n\nEt un autre")
+        XCTAssertTrue(thread.outgoing.isEmpty)
+        XCTAssertNotNil(store.problem)
+    }
+
+    // MARK: A message that waits
+
+    private func others(_ id: String) -> ThreadMessage {
+        ThreadMessage(id: id, role: .user, text: Markdown("Stop"), createdAt: Date(), streaming: false, attachments: [])
+    }
+
+    private func body(_ request: URLRequest) throws -> NSDictionary {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? NSDictionary)
+    }
+
+    func testMessagesLeaveInOrderOnceTheCompanionAnswersAndTheThreadWasRead() async throws {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1"), [others("m1")]))
+        thread.draft = "Un"
+        whileAsleep = { [unowned self] in
+            XCTAssertEqual(thread.outgoing.map(\.delay), [.macAway, nil])
+            transport.streams = [snapshotLines("t1", messages: [("m1", "user"), ("m2", "assistant")])]
+            transport.responses = [response(202), response(202)]
+        }
+        transport.whileWaiting = { [unowned self] in
+            transport.whileWaiting = nil
+            thread.draft = "Deux"
+            await thread.send(mode: .queue)
+        }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.outgoing.map(\.isTaken), [true, true])
+        XCTAssertEqual(transport.requests.map { $0.url!.lastPathComponent }, ["messages", "events", "messages", "messages"])
+        let bodies = try [0, 2, 3].map { try body(transport.requests[$0]) }
+        XCTAssertEqual(bodies.map { $0["text"] as? String }, ["Un", "Un", "Deux"])
+        XCTAssertEqual(bodies[0]["commandId"] as? String, thread.outgoing[0].id)
+        XCTAssertEqual(bodies[1]["commandId"] as? String, thread.outgoing[0].id)
+        // The agent started to work meanwhile.
+        XCTAssertEqual(thread.outgoing[0].waitsForTurn, true)
+    }
+
+    func testAMessageThatWaitedFiveMinutesLeavesOnlyWithTheUser() async throws {
+        let thread = store.open("t1")
+        let start = clock
         thread.draft = "Ajoute un test"
 
         await thread.send(mode: .queue)
 
-        XCTAssertEqual(thread.draft, "Ajoute un test")
+        XCTAssertEqual(thread.outgoing.map(\.delay), [.old])
+        XCTAssertEqual(clock.timeIntervalSince(start), 300, accuracy: 5)
+
+        transport.responses = [response(202)]
+        await thread.sendAgain(thread.outgoing[0])
+        XCTAssertEqual(thread.outgoing.map(\.isTaken), [true])
+    }
+
+    func testALateMessageDoesNotLeaveAfterTheOneOfSomebodyElse() async {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1"), [others("m1")]))
+        thread.draft = "Publie"
+        whileAsleep = { [unowned self] in transport.streams = [snapshotLines("t1", messages: [("m1", "user"), ("m2", "user")])] }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.outgoing.map(\.delay), [.threadWentOn])
+        XCTAssertEqual(transport.requests.filter { $0.httpMethod == "POST" }.count, 1)
+    }
+
+    func testACancelledMessageGoesBackIntoTheFieldAndNeverLeaves() async {
+        let thread = store.open("t1")
+        thread.draft = "Publie"
+        whileAsleep = { thread.cancel(thread.outgoing[0]) }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "Publie")
         XCTAssertTrue(thread.outgoing.isEmpty)
-        XCTAssertEqual(store.problem, "Le companion ne répond pas.")
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
+    func testAThreadThatMayHaveStartedKeepsItsIdUntilTheUserChangesIt() async throws {
+        let project = ModelCatalog.Project(id: "p1", title: "Menu", defaultModel: nil)
+        let start = { [unowned self] (text: String) in await store.start(in: project, text: text, photos: [], model: nil) }
+
+        for text in ["Refais", "Refais", "Refais le menu"] { _ = await start(text) }
+        transport.responses = [response(201)]
+        let id = await start("Refais le menu")
+
+        let ids = try transport.requests.map { try body($0)["commandId"] as? String }
+        XCTAssertEqual(ids[0], ids[1])
+        XCTAssertNotEqual(ids[1], ids[2])
+        XCTAssertEqual(ids[2], ids[3])
+        XCTAssertEqual(id, ids[3])
+    }
+
+    // MARK: Photos
+
+    private let uploaded = response(201, json: #"{"type":"image","id":"a1","name":"photo.jpg","mimeType":"image/jpeg","sizeBytes":12}"#)
+
+    private func photo() throws -> Photo {
+        let data = try picture(width: 8, height: 4)
+        return store.photo { data }
+    }
+
+    func testAMessageWaitsForItsPhotoAndKeepsItOnceItIsInTheThread() async throws {
+        let thread = store.open("t1")
+        let photo = try photo()
+        thread.photos = [photo]
+        whileAsleep = { [unowned self] in
+            transport.uploads = [uploaded]
+            transport.streams = [snapshotLines("t1")]
+            transport.responses = [response(202)]
+        }
+
+        await thread.send(mode: .queue)
+
+        XCTAssertTrue(thread.photos.isEmpty)
+        XCTAssertEqual(thread.outgoing.map(\.isTaken), [true])
+        let sent = try body(XCTUnwrap(transport.requests.last))
+        XCTAssertEqual(sent["text"] as? String, "")
+        XCTAssertEqual(sent["attachments"] as? NSArray, [
+            ["type": "image", "id": "a1", "name": "photo.jpg", "mimeType": "image/jpeg", "sizeBytes": 12],
+        ])
+
+        // T3 gives the photo another id.
+        var arrived = others(thread.outgoing[0].id)
+        arrived.attachments = [.init(id: "b1", name: "photo.jpg")]
+        thread.apply(.message(arrived))
+        XCTAssertEqual(thread.pictures.map(\.source), [.photo(photo)])
+        thread.apply(snapshot(item("t1"), [arrived]))
+        XCTAssertEqual(thread.pictures.map(\.source), [.photo(photo)])
+    }
+
+    func testAPhotoThatCannotBeReadComesBackWithItsMessage() async {
+        let thread = store.open("t1")
+        thread.draft = "Regarde"
+        thread.photos = [store.photo { nil }]
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "Regarde")
+        XCTAssertEqual(thread.photos.count, 1)
+        XCTAssertEqual(store.problem, "Cette photo n'a pas pu être lue.")
+    }
+
+    func testAnAnswerWithAPhotoDoesNotWaitAndComesBackIntoTheField() async throws {
+        let thread = store.open("t1")
+        thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["Quel bouton ?"])))
+        let photo = try photo()
+        while case .leaving = photo.state { await Task.yield() }
+        thread.photos = [photo]
+
+        await thread.sendAnswer()
+
+        XCTAssertEqual(thread.photos, [photo])
+        XCTAssertEqual(thread.decisions?.next, "Quel bouton ?")
+        XCTAssertTrue(thread.outgoing.isEmpty)
+        XCTAssertTrue(transport.requests.isEmpty)
+        photo.discard()
     }
 
     func testANewModelGoesWithTheNextMessageOnly() async {
         let thread = store.open("t1")
         thread.nextModel = ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: "high")
         thread.draft = "Continue"
-        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        transport.responses = [response(202)]
 
         await thread.send(mode: .queue)
 
@@ -328,7 +496,7 @@ final class ThreadStoreTests: XCTestCase {
         thread.apply(snapshot(item("t1", .running)))
         thread.nextModel = high
         thread.draft = "Continue"
-        transport.responses = [response(202, json: #"{"messageId":"m5"}"#), response(202, json: #"{"messageId":"m6"}"#)]
+        transport.responses = [response(202), response(202)]
 
         await thread.send(mode: .queue)
         XCTAssertEqual(thread.model, high)
@@ -341,9 +509,12 @@ final class ThreadStoreTests: XCTestCase {
 
     // MARK: Read ahead
 
-    private func snapshotLines(_ id: String) -> [String] {
+    private func snapshotLines(_ id: String, messages: [(id: String, role: String)] = []) -> [String] {
         let thread = #"{"id":"\#(id)","title":"Menu","project":null,"state":"running","updatedAt":"2026-12-29T10:00:00.000Z","model":{"instanceId":"codex","model":"gpt-5.5","effort":null},"branch":null,"decisions":[],"error":null,"agents":[],"readOnly":false}"#
-        return ["event: snapshot", #"data: {"thread":\#(thread),"messages":[],"older":null,"request":null,"doing":null}"#, ""]
+        let messages = messages.map {
+            #"{"id":"\#($0.id)","role":"\#($0.role)","text":"Bonjour","createdAt":"2026-12-29T10:00:00.000Z","streaming":false,"attachments":[]}"#
+        }
+        return ["event: snapshot", #"data: {"thread":\#(thread),"messages":[\#(messages.joined(separator: ","))],"older":null,"request":null,"doing":null}"#, ""]
     }
 
     func testOnlyTheThreadsInSightAreReadAheadAndAFailedOneLetsTheNextOneGo() async {
@@ -507,7 +678,7 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(request.url, URL(string: "https://voice.example.com/threads/t1/requests/r1"))
         XCTAssertEqual(
             try JSONSerialization.jsonObject(with: request.httpBody!) as? NSDictionary,
-            ["answers": ["q1": ["oui"], "q2": ["x", "y"]]]
+            ["answers": ["q1": ["oui"], "q2": ["x", "y"]], "attachments": NSDictionary()]
         )
     }
 
@@ -530,7 +701,7 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertTrue(transport.requests.isEmpty)
         XCTAssertEqual(thread.decisions?.next, "On publie ?")
 
-        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        transport.responses = [response(202)]
         await thread.answerDecision("Pas encore")
 
         XCTAssertNil(thread.decisions?.next)
@@ -542,7 +713,7 @@ final class ThreadStoreTests: XCTestCase {
         let thread = store.open("t1")
         thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["On garde le menu ?", "Déverrouille ton iPhone."])))
         await thread.answerDecision("Oui")
-        transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
+        transport.responses = [response(202)]
 
         await thread.putOffDecision()
 

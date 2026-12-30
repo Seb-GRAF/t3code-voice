@@ -129,11 +129,11 @@ final class DecisionStack {
 
     /// Reads the cards that are not on screen yet, to know which ones only the Mac can answer.
     func readAhead() async {
-        for card in cards where card.thread.status == .loading { await card.thread.read() }
+        for card in cards where card.thread.status == .loading { try? await card.thread.read() }
     }
 
     /// An agent can ask something else before the list says that it went on.
     func readAnswered() async {
-        for id in answered.keys { await store.open(id).read() }
+        for id in answered.keys { try? await store.open(id).read() }
     }
 }

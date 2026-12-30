@@ -324,6 +324,7 @@ struct NewThread {
     /// Nil is the project's own model, else T3's.
     var model: ModelChoice?
     var text = ""
+    var photos: [Photo] = []
 }
 
 /// The pictures of a thread on the whole screen.
@@ -331,7 +332,7 @@ struct Gallery: Equatable {
     let pictures: [Picture]
     var current: PictureSource
     /// Where the picture was in the conversation: it grows from there and goes back.
-    let origin: CGRect
+    var origin: CGRect
 }
 
 /// The size of the screen, and where the orb goes in it.

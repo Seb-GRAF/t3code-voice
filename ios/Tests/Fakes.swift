@@ -7,6 +7,8 @@ import Foundation
 final class FakeTransport: HTTPTransport {
     private(set) var requests: [URLRequest] = []
     var responses: [HTTPResponse] = []
+    /// The answers to the photos, which leave while other requests do.
+    var uploads: [HTTPResponse] = []
     /// The lines of the next streams, one array for each. A stream stays open after its last line.
     var streams: [[String]] = []
     /// Runs while a request waits for its answer, like the user acting during a slow network.
@@ -17,6 +19,12 @@ final class FakeTransport: HTTPTransport {
         await whileWaiting?()
         guard !responses.isEmpty else { throw URLError(.cannotConnectToHost) }
         return responses.removeFirst()
+    }
+
+    func upload(_ body: Data, with request: URLRequest, onProgress: @escaping (Double) -> Void) async throws -> HTTPResponse {
+        guard !uploads.isEmpty else { throw URLError(.notConnectedToInternet) }
+        onProgress(1)
+        return uploads.removeFirst()
     }
 
     func stream(_ request: URLRequest) async throws -> HTTPStream {
