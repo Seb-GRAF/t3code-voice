@@ -269,6 +269,8 @@ export interface NewMessage {
   mode: "queue" | "steer";
   /** The thread's model from this message on; null keeps its own. */
   model: ModelChoice | null;
+  /** The thread's open decisions that the text answers: when one no longer waits, nothing is sent. */
+  decisions: string[];
 }
 
 export interface NewThread {

@@ -28,6 +28,7 @@ import type {
 import type { FollowedTask, TaskRegistry } from "../ports/taskRegistry.ts";
 import { allActivity, openDecisions } from "./activity.ts";
 import { awarenessOf, eventKeyOf, readingStatusOf } from "./awareness.ts";
+import type { DecisionAnswers } from "./decisionAnswers.ts";
 import type { FolderClaim } from "./folderClaims.ts";
 import { errorKind } from "./secrets.ts";
 import { hasQueuedOrLiveRun, type ShellState } from "./shellState.ts";
@@ -44,6 +45,7 @@ export interface VoiceTasksOptions {
   /** The summaries summarize_thread reads. */
   summaries: TaskSummaries;
   launcher: ThreadLauncher;
+  decisionAnswers: DecisionAnswers;
   /** Shows the thread the assistant acts on or talks about on the phone's screen. */
   focus(threadId: string, reason: FocusReason): void;
   /** Called once `requests` has what the thread asks. */
@@ -263,7 +265,12 @@ export class VoiceTasks {
     if (match.kind !== "found") return { result: match.result };
     const { thread, name } = match;
 
-    const answersDecisions = openDecisions(this.options.registry, thread).length > 0;
+    const { registry, decisionAnswers } = this.options;
+    const answersDecisions = openDecisions(registry, thread).length > 0;
+    const isAnswer = input?.answers_decisions === true;
+    if (isAnswer && !decisionAnswers.take("voice", thread)) {
+      return { result: { error: "no_longer_waits", task: name } };
+    }
     // On a thread with no run, the message starts a new run at once instead of waiting.
     const wasRunning = hasQueuedOrLiveRun(thread);
     const commandId = this.options.newId();
@@ -279,6 +286,7 @@ export class VoiceTasks {
         model: null,
       });
     } catch (error) {
+      if (isAnswer) decisionAnswers.release(thread.id);
       return { result: this.failed("send_message", error) };
     }
     this.options.focus(thread.id, "message_sent");

@@ -83,9 +83,11 @@ export async function answerThreadRoute(
         const body = await readJson(request, MAX_TEXT_BYTES);
         const commandId = body?.commandId ?? null;
         const attachments = body?.attachments ?? [];
+        const decisions = body?.decisions ?? [];
         if (
           !isCommandId(commandId) ||
           !isAttachments(attachments) ||
+          !isTexts(decisions) ||
           !isContent(body?.text, attachments) ||
           !(body.mode === "queue" || body.mode === "steer") ||
           !isModel(body.model)
@@ -93,7 +95,7 @@ export async function answerThreadRoute(
           return refuse(response, "invalid_message");
         }
         const { text, mode, model } = body;
-        const message = { commandId, text, attachments, mode, model };
+        const message = { commandId, text, attachments, mode, model, decisions };
         sendJson(response, 202, await threads.send(id, message));
         return true;
       }
@@ -245,11 +247,9 @@ export function isModel(value: unknown): value is ModelChoice | null {
 }
 
 function isAnswers(value: unknown): value is Record<string, string[]> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    Object.values(value).every(
-      (said) => Array.isArray(said) && said.every((answer) => typeof answer === "string"),
-    )
-  );
+  return typeof value === "object" && value !== null && Object.values(value).every(isTexts);
+}
+
+function isTexts(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((text) => typeof text === "string");
 }

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { AnnouncementQueue } from "../../../src/core/announcementQueue.ts";
 import { TaskWatcher } from "../../../src/core/announcements.ts";
+import { DecisionAnswers } from "../../../src/core/decisionAnswers.ts";
 import { ShellState } from "../../../src/core/shellState.ts";
 import { TaskSummaries } from "../../../src/core/taskSummaries.ts";
 import { ThreadLauncher } from "../../../src/core/threadLauncher.ts";
@@ -70,6 +71,7 @@ function setup({
     shell,
     summaries,
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    decisionAnswers: new DecisionAnswers(registry),
     focus: () => {},
     onRequestRead: () => {},
     clock,

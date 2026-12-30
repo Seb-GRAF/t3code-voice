@@ -38,6 +38,7 @@ import {
 } from "../ports/t3Backend.ts";
 import { activityStateOf, type Decisions, openDecisions } from "./activity.ts";
 import { readingStatusOf } from "./awareness.ts";
+import type { DecisionAnswers } from "./decisionAnswers.ts";
 import type { ShellState } from "./shellState.ts";
 import { keyOf } from "./spokenNames.ts";
 import type { ThreadLauncher } from "./threadLauncher.ts";
@@ -48,6 +49,7 @@ export interface AppThreadsOptions {
   /** The current T3 state, or null while the companion is not connected to T3. */
   shell(): ShellState | null;
   launcher: ThreadLauncher;
+  decisionAnswers: DecisionAnswers;
   imageFiles: ImageFiles;
   /** What the threads that wait ask, by request id: null until T3 gives it. */
   requests(): ReadonlyMap<string, AgentRequest | null>;
@@ -275,13 +277,17 @@ export class AppThreads implements Threads {
   }
 
   async send(threadId: string, message: NewMessage): Promise<{ messageId: string }> {
-    const { backend, newId } = this.options;
+    const { backend, decisionAnswers, newId } = this.options;
     const thread = this.thread(threadId);
-    const { text, attachments, mode, model } = message;
+    const { text, attachments, mode, model, decisions } = message;
     const settings = model === null ? null : settingsFor(await backend.getConfig(), model, thread);
     const messageId = message.commandId ?? newId();
-    await backend
-      .sendMessage({
+    const answers = decisions.length > 0;
+    if (answers && !decisionAnswers.take(messageId, this.thread(threadId), decisions)) {
+      throw new ThreadsError("no_longer_waits");
+    }
+    try {
+      await backend.sendMessage({
         commandId: messageId,
         threadId,
         messageId,
@@ -289,8 +295,11 @@ export class AppThreads implements Threads {
         attachments,
         mode,
         model: settings,
-      })
-      .catch(orInvalidAttachment);
+      });
+    } catch (error) {
+      if (answers) decisionAnswers.release(threadId);
+      orInvalidAttachment(error);
+    }
     return { messageId };
   }
 

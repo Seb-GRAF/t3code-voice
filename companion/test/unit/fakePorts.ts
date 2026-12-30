@@ -1,6 +1,7 @@
 // In-memory implementations of the ports, to test the core and the CLI without T3 or files.
 
 import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
+import { DecisionAnswers } from "../../src/core/decisionAnswers.ts";
 import { TaskSummaries } from "../../src/core/taskSummaries.ts";
 import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
@@ -644,6 +645,7 @@ export function unusedVoiceTasks(clock: Clock = new FakeClock()): VoiceTasks {
     shell: () => null,
     summaries: unusedSummaries(clock),
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
+    decisionAnswers: new DecisionAnswers(new InMemoryTaskRegistry()),
     focus: () => {},
     onRequestRead: () => {},
     clock,

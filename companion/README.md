@@ -138,6 +138,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   `invalid_attachment` for another type. `DELETE /attachments/:id` drops one that was not sent.
 - `POST /threads/:id/messages` writes to a thread. Body `{"text", "mode", "model"}`: `mode` is
   `queue` or `steer`, and a `model` that is not null is the thread's from then on.
+  `decisions` can hold the open decisions of the thread that the text answers: `409`
+  `no_longer_waits`, with nothing sent, when one of them was answered meanwhile, by voice too.
 - Both of these can hold a `commandId`, a new UUID the app keeps to try again: the same one
   starts one thread or sends one message, and gets the same answer. They can also hold
   `attachments`, a list, and `text` may then be empty. `400` `invalid_attachment` when T3 no
@@ -191,7 +193,8 @@ During a session the companion answers the voice model's tools from T3's state:
   model;
 - `send_message` sends a follow-up to any task, in its thread. A task is named by its spoken
   name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
-  after the agent's current turn, `steer` into it;
+  after the agent's current turn, `steer` into it. An answer to decisions the app already
+  answered is not sent (`no_longer_waits`);
 - `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
   started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
   a waiting message is taken back from the queue, a message that started an idle thread

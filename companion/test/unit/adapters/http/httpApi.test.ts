@@ -8,6 +8,7 @@ import { revokeDevice } from "../../../../src/adapters/cli/devices.ts";
 import { OpaqueTokenAuth } from "../../../../src/adapters/device-auth/opaqueTokenAuth.ts";
 import { type HttpApiOptions, startHttpApi } from "../../../../src/adapters/http/httpApi.ts";
 import { AppThreads } from "../../../../src/core/appThreads.ts";
+import { DecisionAnswers } from "../../../../src/core/decisionAnswers.ts";
 import { DevicePairing, openPairingWindow } from "../../../../src/core/pairing.ts";
 import { ShellState } from "../../../../src/core/shellState.ts";
 import { ThreadLauncher } from "../../../../src/core/threadLauncher.ts";
@@ -77,6 +78,7 @@ function appThreads(threads: Thread[] | null = []) {
     registry: new InMemoryTaskRegistry(),
     shell: () => (threads === null ? null : shell),
     launcher: new ThreadLauncher({ backend, clock: new FakeClock(), newId: () => "id" }),
+    decisionAnswers: new DecisionAnswers(new InMemoryTaskRegistry()),
     imageFiles: {
       read: async () => ({ contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) }),
     },
