@@ -21,8 +21,6 @@ final class Space {
     private(set) var decisions: DecisionStack?
     /// How far a finger pulls the card on screen to the side.
     private(set) var cardPull: CGFloat = 0
-    /// The side by which the last card put off went away: 1 is the right.
-    private(set) var cardSide: CGFloat = -1
     /// Where the user was when the decisions came.
     @ObservationIgnored private var cameFromList = false
     /// 0 with the models in their chip, 1 with their panel open.
@@ -207,9 +205,8 @@ final class Space {
 
     /// Puts the card on screen under the others.
     func putOffCard() {
-        cardSide = cardPull > 0 ? 1 : -1
         withAnimation(Self.spring) {
-            decisions?.putOff()
+            decisions?.putOff(toRight: cardPull > 0)
             cardPull = 0
         }
     }

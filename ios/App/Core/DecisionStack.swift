@@ -21,7 +21,7 @@ final class DecisionStack {
         @MainActor var isForTheMac: Bool { DecisionStack.isForTheMac(thread) }
     }
 
-    enum Exit { case answered, putOff, settled }
+    enum Exit: Equatable { case answered, putOff(toRight: Bool), settled }
 
     /// The first one is on screen, and the next one is ready under it.
     private(set) var cards: [Card] = []
@@ -91,9 +91,9 @@ final class DecisionStack {
     }
 
     /// Puts the card on screen at the end, from where it comes back once. Nothing is sent.
-    func putOff() {
+    func putOff(toRight: Bool = false) {
         var card = cards.removeFirst()
-        lastExit = .putOff
+        lastExit = .putOff(toRight: toRight)
         if card.wasPutOff || card.isForTheMac || cards.isEmpty {
             aside.insert(card.id)
         } else {

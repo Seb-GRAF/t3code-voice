@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var space = Space()
     @FocusState private var writing: Bool
 
@@ -45,7 +46,8 @@ struct RootView: View {
                 // The flying threads go behind the words.
                 .zIndex(space.dock == 0 && !space.coversOrb ? 1 : 0)
             if let stack = space.decisions {
-                DecisionsView(stack: stack, layout: layout).transition(Departure(stack: stack, height: layout.size.height))
+                DecisionsView(stack: stack, layout: layout)
+                    .transition(Departure(stack: stack, height: layout.size.height, reduceMotion: reduceMotion))
             }
             ThreadsSheet(layout: layout)
             if let draft = space.newThread {

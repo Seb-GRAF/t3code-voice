@@ -7,9 +7,9 @@ extension EnvironmentValues {
 
 /// The card goes back under the screen. SwiftUI no longer updates a view that leaves, only this.
 struct Departure: Transition {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stack: DecisionStack
     let height: CGFloat
+    let reduceMotion: Bool
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         let leaves = phase == .didDisappear, fades = stack.cards.isEmpty || reduceMotion
@@ -53,7 +53,7 @@ struct DecisionsView: View {
                     ForEach(stack.cards.prefix(2)) { card in
                         DecisionCard(stack: stack, card: card, isFront: card.id == stack.cards.first?.id)
                             .zIndex(-Double(card.depth))
-                            .transition(CardExit(stack: stack, width: layout.size.width))
+                            .transition(CardExit(stack: stack, width: layout.size.width, reduceMotion: reduceMotion))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -103,17 +103,21 @@ struct DecisionsButton: View {
 
 /// Answered, the card goes into its knot. Put off, it goes to the side and under the others.
 private struct CardExit: Transition {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(Space.self) private var space
     let stack: DecisionStack
     let width: CGFloat
+    let reduceMotion: Bool
 
     func body(content: Content, phase: TransitionPhase) -> some View {
-        let leaves = phase == .didDisappear, isPutOff = leaves && stack.lastExit == .putOff
+        let leaves = phase == .didDisappear && !reduceMotion
         content
-            .offset(x: isPutOff && !reduceMotion ? space.cardSide * width : 0)
-            .scaleEffect(leaves && !isPutOff && !reduceMotion ? 0.03 : 1, anchor: UnitPoint(x: 0.23, y: -0.055))
-            .opacity(phase.isIdentity || isPutOff && !reduceMotion ? 1 : 0)
+            .offset(x: leaves ? side * width : 0)
+            .scaleEffect(leaves && side == 0 ? 0.03 : 1, anchor: UnitPoint(x: 0.23, y: -0.055))
+            .opacity(phase.isIdentity || leaves && side != 0 ? 1 : 0)
+    }
+
+    private var side: CGFloat {
+        guard case let .putOff(toRight) = stack.lastExit else { return 0 }
+        return toRight ? 1 : -1
     }
 }
 
@@ -123,6 +127,7 @@ private struct DecisionCard: View {
     let stack: DecisionStack
     let card: DecisionStack.Card
     let isFront: Bool
+    private static let question = "question"
     /// The height of all but the picture, which gets what is left.
     @State private var words: CGFloat = 0
     @State private var asked: CGFloat = 0
@@ -134,20 +139,27 @@ private struct DecisionCard: View {
         VStack(spacing: 0) {
             Button { space.open(thread) } label: { title }.buttonStyle(.plain)
             GeometryReader { place in
-                ScrollView {
-                    content(height: place.size.height)
-                        .padding(.horizontal, 22)
-                        .padding(.top, 14)
-                        .padding(.bottom, 22)
-                        .frame(minHeight: place.size.height)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        content(height: place.size.height)
+                            .padding(.horizontal, 22)
+                            .padding(.top, 14)
+                            .padding(.bottom, 22)
+                            .frame(minHeight: place.size.height)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollBounceBehavior(.basedOnSize)
+                    // A question longer than the card starts with its first words, not with its answers.
+                    .onChange(of: [asked, words, isFront ? 1 : 0]) {
+                        if asked + 36 > place.size.height { scroll.scrollTo(Self.question, anchor: .top) }
+                    }
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollBounceBehavior(.basedOnSize)
-                // What scrolls fades under the title.
+                // What scrolls fades under the title, and before the edge that shows under the card in front.
                 .mask {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
                         Color.black
+                        LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
                     }
                 }
             }
@@ -220,6 +232,7 @@ private struct DecisionCard: View {
                     }
                 }
             }
+            .id(Self.question)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { asked = $0 }
         }
     }

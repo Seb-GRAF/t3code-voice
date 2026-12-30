@@ -105,14 +105,18 @@ private struct LaterButton: View {
         Button(action: space.putOffCard) {
             Text(isForTheMac ? "Compris" : "Plus tard")
                 .font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(isPulled ? Color.yours : Color.ink)
                 .padding(.horizontal, 18)
                 .frame(minHeight: SpaceLayout.bar)
                 .contentShape(.capsule)
         }
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .scaleEffect(isPulled ? 1.06 : 1)
+        .scaleEffect(isPulled ? 1.08 : 1)
         .animation(.snappy(duration: 0.2), value: isPulled)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(.accessibility, .capsule)
         .sensoryFeedback(.selection, trigger: isPulled)
     }
 }
