@@ -186,7 +186,8 @@ struct OrbMotion {
     var pace: Pace {
         let isWinding = [uniforms.user, uniforms.assistant].contains { $0 > 0 && $0 < 1 }
         let isPulled = finger != nil || length(pull.velocity) > 0.02 || length(turning) > 0.05
-            || knots.contains { length($0.orbit.velocity) > 0.02 }
+            // Their sway alone never goes faster than 0.05.
+            || knots.contains { length($0.orbit.velocity) > 0.08 }
         let isStill = max(level.x, level.y) < 0.04 && uniforms.flash < 0.02 && uniforms.unwind < 0.02
             && uniforms.acting < 0.02 && newestFlightAge > 1.5
         if isWinding || isPulled || !isStill { return .lively }

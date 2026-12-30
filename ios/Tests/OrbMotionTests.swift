@@ -77,6 +77,15 @@ final class OrbMotionTests: XCTestCase {
         XCTAssertEqual(motion.pace, .awake)
     }
 
+    func testTheThreadsThatSwayAroundTheOrbDoNotKeepItAwake() {
+        motion.threads = [OrbThread(id: "a", waits: true), OrbThread(id: "b", waits: false), OrbThread(id: "c", waits: false)]
+        run(5)
+        for _ in 0..<60 {
+            run(1)
+            XCTAssertEqual(motion.pace, .calm)
+        }
+    }
+
     func testAClosedMicrophoneShowsNoVoice() {
         motion.mood = .microphoneClosed
         motion.levels.user = 0.9
