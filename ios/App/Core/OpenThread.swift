@@ -8,8 +8,10 @@ final class OpenThread: Identifiable {
     /// A message the user sent, until T3 shows it in the thread.
     struct Outgoing: Equatable, Identifiable {
         enum Delay {
-            /// The companion does not answer. The message leaves as soon as it does.
-            case away
+            /// The iPhone has no network. The message leaves as soon as it has.
+            case offline
+            /// The same, when only the companion does not answer.
+            case macAway
             /// Too old to leave without the user.
             case old
             /// Somebody else wrote in the thread since: also for the user to decide.
@@ -33,7 +35,10 @@ final class OpenThread: Identifiable {
         /// The companion took it.
         fileprivate(set) var isTaken = false
 
-        fileprivate var leavesAlone: Bool { !isTaken && decisions.isEmpty && (delay == nil || delay == .away) }
+        /// It no longer leaves alone.
+        var needsUser: Bool { delay == .old || delay == .threadWentOn }
+
+        var leavesAlone: Bool { !isTaken && decisions.isEmpty && !needsUser }
     }
 
     let id: String
@@ -324,10 +329,10 @@ final class OpenThread: Identifiable {
                     return await store.tell(error)
                 }
                 isLate = true
+                let doubt = doubt(about: message)
+                change(message) { $0.delay = doubt ?? (isOffline(error) ? .offline : .macAway) }
+                if doubt != nil { return }
             }
-            let doubt = doubt(about: message)
-            change(message) { $0.delay = doubt ?? .away }
-            if doubt != nil { return }
             await store.sleep(delay)
             delay = min(delay * 2, 4)
         }

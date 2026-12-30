@@ -39,7 +39,7 @@ final class PictureLoader {
     }
 
     private func data(of source: PictureSource) async -> Data? {
-        if case let .photo(photo) = source { return photo.jpeg }
+        if case let .photo(photo) = source { return await photo.jpeg }
         guard let connection = try? client.storedConnection(), let request = try? client.request(for: source),
               let (data, response) = try? await Self.session.data(for: request),
               let answer = response as? HTTPURLResponse, answer.statusCode == 200

@@ -12,6 +12,10 @@ struct PhotoAttachment: Codable, Equatable {
     let sizeBytes: Int
 }
 
+enum PhotoError: Error {
+    case unreadable
+}
+
 /// A photo the user adds to a message. It leaves as soon as it is chosen, so that the message
 /// itself has little to carry.
 @MainActor
@@ -20,32 +24,45 @@ final class Photo: Identifiable {
     enum State {
         case leaving
         /// The companion does not answer: it tries again by itself.
-        case waiting
+        case waiting(Error)
         case arrived(PhotoAttachment)
         case refused(Error)
     }
 
     let id = UUID()
-    let jpeg: Data
     private(set) var state = State.leaving
     /// How much of it has left, from 0 to 1.
     private(set) var sent = 0.0
 
     private var arrivedAt = Date.distantPast
     private var upload: Task<Void, Never>?
+    /// One of the library can come from iCloud first.
+    private let reading: Task<Data?, Never>
     private let client: CompanionClient
     private let sleep: (TimeInterval) async -> Void
 
-    init(jpeg: Data, client: CompanionClient, sleep: @escaping (TimeInterval) async -> Void) {
-        self.jpeg = jpeg
+    init(read: @escaping () async -> Data?, client: CompanionClient, sleep: @escaping (TimeInterval) async -> Void) {
+        reading = Task {
+            guard let data = await read() else { return nil }
+            return await photoJPEG(from: data)
+        }
         self.client = client
         self.sleep = sleep
         leave()
     }
 
+    /// Nil when it could not be read.
+    var jpeg: Data? {
+        get async { await reading.value }
+    }
+
     private func leave() {
         (state, sent) = (.leaving, 0)
         upload = Task {
+            guard let jpeg = await jpeg else {
+                state = .refused(PhotoError.unreadable)
+                return
+            }
             var delay = 1.0
             while !Task.isCancelled {
                 do {
@@ -62,7 +79,7 @@ final class Photo: Identifiable {
                         state = .refused(error)
                         return
                     }
-                    state = .waiting
+                    state = .waiting(error)
                 }
                 await sleep(delay)
                 delay = min(delay * 2, 4)
@@ -82,9 +99,8 @@ final class Photo: Identifiable {
             for await state in Observations({ self.state }) {
                 switch state {
                 case .leaving: continue
-                case .waiting: throw CompanionError.unreachable
+                case let .waiting(error), let .refused(error): throw error
                 case let .arrived(attachment): return attachment
-                case let .refused(error): throw error
                 }
             }
             throw CancellationError()

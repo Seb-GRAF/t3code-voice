@@ -29,8 +29,10 @@ struct GalleryView: View {
                     let frame = phase == .closing ? gallery.origin : fitted(flying.size)
                     Image(uiImage: flying)
                         .resizable()
-                        .clipShape(.rect(cornerRadius: phase == .closing ? 14 : 0, style: .continuous))
+                        // Where it comes from can show only its middle.
+                        .scaledToFill()
                         .frame(width: frame.width, height: frame.height)
+                        .clipShape(.rect(cornerRadius: phase == .closing ? 14 : 0, style: .continuous))
                         .position(x: frame.midX, y: frame.midY)
                         .offset(pull)
                         .scaleEffect(1 - min(0.25, abs(pull.height) / 1400))

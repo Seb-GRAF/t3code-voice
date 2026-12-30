@@ -61,7 +61,9 @@ struct T3VoiceApp: App {
             .environment(\.pictures, Services.pictures)
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
-                case .background: isOpen = false
+                case .background:
+                    isOpen = false
+                    finishSending()
                 // Face ID and the Control Center make the app inactive, then active again.
                 case .active where !isOpen:
                     isOpen = true
@@ -78,6 +80,17 @@ struct T3VoiceApp: App {
                     threads.forget()
                 }
             }
+        }
+    }
+
+    /// iOS leaves about half a minute to the messages on their way when the user goes elsewhere.
+    private func finishSending() {
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = app.beginBackgroundTask { app.endBackgroundTask(task) }
+        Task {
+            while threads.isSending { try? await Task.sleep(for: .seconds(0.5)) }
+            app.endBackgroundTask(task)
         }
     }
 }

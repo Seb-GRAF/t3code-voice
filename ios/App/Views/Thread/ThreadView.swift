@@ -153,7 +153,7 @@ private struct ConversationView: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Group {
-                        ForEach(thread.outgoing) { OutgoingView(message: $0) }
+                        ForEach(thread.outgoing) { OutgoingView(thread: thread, message: $0, onPicture: show) }
                         if case let .lost(message) = thread.status {
                             Label(message, systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
                         }

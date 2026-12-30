@@ -9,54 +9,73 @@ struct WritingField: View {
     /// The message goes into the agent's current turn, instead of after it.
     @State private var steers = false
     @State private var chipWidth: CGFloat = 0
+    /// The camera or the library, over the app.
+    @State private var origin: AddPhotos.Origin?
     @ScaledMetric private var line: CGFloat = 22
 
     var body: some View {
         let field = space.field
         let hasChip = field == .thread || field == .newThread
-        ZStack(alignment: .bottom) {
-            TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical)
-                .padding(.leading, field == .thread ? 28 : 0)
-                .lineLimit(1...7)
-                .focused($writing)
-                .foregroundStyle(Color.ink)
-                .tint(Color.yours)
-                .submitLabel(field == .search ? .search : .return)
-                .padding(.leading, 18)
-                .padding(.trailing, isRoomy || space.choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
-                .padding(.top, 15)
-                .padding(.bottom, isRoomy ? 56 : 15)
-                .frame(minHeight: SpaceLayout.bar)
-                // The panel of the models covers it, except for a slice.
-                .opacity(space.choosesModel ? 0 : 1)
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                if hasChip {
-                    chips.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
-                }
-                if let button { button.transition(.scale(scale: 0.4).combined(with: .opacity)) }
-            }
-            .padding(6)
-        }
-        .overlay(alignment: .topLeading) {
-            // Whom the text goes to.
-            if field == .thread, let thread = space.thread {
-                Knot(id: thread.id, state: thread.item?.state ?? .idle)
-                    .frame(width: 22, height: line)
-                    .padding(15)
+        VStack(spacing: 0) {
+            if !photos.wrappedValue.isEmpty {
+                PhotosInField(photos: photos, onOpen: open)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
                     .opacity(space.choosesModel ? 0 : 1)
-                    .id(thread.id)
-                    // Once the text has made room for it.
-                    .transition(.asymmetric(
-                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
-                        removal: .opacity.animation(.easeOut(duration: 0.12))
-                    ))
+            }
+            ZStack(alignment: .bottom) {
+                TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical)
+                    .padding(.leading, field == .thread ? 28 : 0)
+                    .lineLimit(1...7)
+                    .focused($writing)
+                    .foregroundStyle(Color.ink)
+                    .tint(Color.yours)
+                    .submitLabel(field == .search ? .search : .return)
+                    .padding(.leading, 18)
+                    .padding(.trailing, isRoomy || space.choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
+                    .padding(.top, 15)
+                    .padding(.bottom, isRoomy ? 56 : 15)
+                    .frame(minHeight: SpaceLayout.bar)
+                    // The panel of the models covers it, except for a slice.
+                    .opacity(space.choosesModel ? 0 : 1)
+                HStack(spacing: 6) {
+                    if isRoomy {
+                        AddPhotos(photos: photos, opened: $origin)
+                            .opacity(space.choosesModel ? 0 : 1)
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
+                    Spacer(minLength: 0)
+                    if hasChip {
+                        chips.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
+                    }
+                    if let button { button.transition(.scale(scale: 0.4).combined(with: .opacity)) }
+                }
+                .padding(6)
+            }
+            .overlay(alignment: .topLeading) {
+                // Whom the text goes to.
+                if field == .thread, let thread = space.thread {
+                    Knot(id: thread.id, state: thread.item?.state ?? .idle)
+                        .frame(width: 22, height: line)
+                        .padding(15)
+                        .opacity(space.choosesModel ? 0 : 1)
+                        .id(thread.id)
+                        // Once the text has made room for it.
+                        .transition(.asymmetric(
+                            insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+                            removal: .opacity.animation(.easeOut(duration: 0.12))
+                        ))
+                }
             }
         }
         .contentShape(.rect)
         .onTapGesture { writing = true }
         .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
+        .animation(Space.spring, value: photos.wrappedValue)
+        .modifier(PhotoOrigins(photos: photos, opened: $origin))
+        // Back to what they were writing.
+        .onChange(of: origin) { old, new in if old != nil, new == nil { writing = true } }
         .onChange(of: text.wrappedValue) { _, new in
             if space.choosesModel { space.showModels(false) }
             // The return key makes a new line in a message, and ends a search.
@@ -68,7 +87,15 @@ struct WritingField: View {
 
     /// Text on its own lines, and the choices under it.
     private var isRoomy: Bool {
-        space.field == .newThread || space.field == .thread && (writing || !text.wrappedValue.isEmpty)
+        switch space.field {
+        case .newThread: true
+        case .thread, .decision: writing || !isEmpty
+        case .assistant, .search: false
+        }
+    }
+
+    private var isEmpty: Bool {
+        photos.wrappedValue.isEmpty && text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var text: Binding<String> {
@@ -80,6 +107,16 @@ struct WritingField: View {
         case .thread, .decision:
             guard let thread = space.recipient else { return .constant("") }
             return Binding { thread.draft } set: { thread.draft = $0 }
+        }
+    }
+
+    private var photos: Binding<[Photo]> {
+        switch space.field {
+        case .assistant, .search: return .constant([])
+        case .newThread: return Binding { space.newThread?.photos ?? [] } set: { space.newThread?.photos = $0 }
+        case .thread, .decision:
+            guard let thread = space.recipient else { return .constant([]) }
+            return Binding { thread.photos } set: { thread.photos = $0 }
         }
     }
 
@@ -98,7 +135,7 @@ struct WritingField: View {
     @ViewBuilder
     private var chips: some View {
         HStack(spacing: 6) {
-            if space.field == .thread, space.thread?.isRunning == true, !text.wrappedValue.isEmpty {
+            if space.field == .thread, space.thread?.isRunning == true, !isEmpty {
                 Button { steers.toggle() } label: { Text(steers ? "Tout de suite" : "Après ce tour").modifier(ChipText()) }
                     .buttonStyle(ChipStyle())
                     .accessibilityHint("Change quand l'agent reçoit le message")
@@ -119,7 +156,7 @@ struct WritingField: View {
         if space.field == .search {
             return space.search.isEmpty ? nil : FieldButton(title: "Effacer", symbol: "xmark", strong: false) { space.search = "" }
         }
-        if !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !isEmpty {
             return FieldButton(title: "Envoyer", symbol: "arrow.up", strong: true, action: send)
         }
         if space.field == .thread, let thread = space.thread, thread.isRunning {
@@ -130,9 +167,20 @@ struct WritingField: View {
         return nil
     }
 
+    private func open(_ photo: Photo, from frame: CGRect) {
+        writing = false
+        withAnimation(Space.spring) {
+            space.gallery = Gallery(
+                pictures: photos.wrappedValue.map { Picture(source: .photo($0), caption: "") },
+                current: .photo(photo),
+                origin: frame
+            )
+        }
+    }
+
     private func send() {
         let words = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
+        guard !isEmpty else { return }
         switch space.field {
         case .search: break
         case .assistant:

@@ -187,6 +187,16 @@ final class ThreadStore {
         found = page.threads
     }
 
+    /// A message of the user has not left yet.
+    var isSending: Bool {
+        opened.values.contains { $0.outgoing.contains(where: \.leavesAlone) }
+    }
+
+    /// A message of the user waits in this thread, and is lost when the app closes.
+    func hasWaitingMessage(_ id: String) -> Bool {
+        opened[id]?.outgoing.contains { $0.delay != nil } == true
+    }
+
     func open(_ id: String) -> OpenThread {
         if let thread = opened[id] { return thread }
         let thread = OpenThread(id: id, item: thread(id), client: client, authenticator: authenticator, store: self)
@@ -262,10 +272,9 @@ final class ThreadStore {
         return id
     }
 
-    /// The photo of a picture that the user took, chose or pasted. Nil when it is not a picture.
-    func photo(from data: Data) async -> Photo? {
-        guard let jpeg = await photoJPEG(from: data) else { return nil }
-        return Photo(jpeg: jpeg, client: client, sleep: sleep)
+    /// A photo that the user took, chose or pasted. It leaves already.
+    func photo(read: @escaping () async -> Data?) -> Photo {
+        Photo(read: read, client: client, sleep: sleep)
     }
 
     func settle(_ id: String) async {

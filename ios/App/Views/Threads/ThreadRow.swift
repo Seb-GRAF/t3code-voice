@@ -18,6 +18,9 @@ struct ThreadRow: View {
                 detail
                     .font(.subheadline)
                     .lineLimit(2)
+                if store.hasWaitingMessage(thread.id) {
+                    Label("Ton message n'est pas parti", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
+                }
                 Text(place)
                     .font(.footnote)
                     .foregroundStyle(Color.inkSoft)

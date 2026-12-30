@@ -336,7 +336,7 @@ final class ThreadStoreTests: XCTestCase {
         thread.apply(snapshot(item("t1"), [others("m1")]))
         thread.draft = "Un"
         whileAsleep = { [unowned self] in
-            XCTAssertEqual(thread.outgoing.map(\.delay), [.away, nil])
+            XCTAssertEqual(thread.outgoing.map(\.delay), [.macAway, nil])
             transport.streams = [snapshotLines("t1", messages: [("m1", "user"), ("m2", "assistant")])]
             transport.responses = [response(202), response(202)]
         }
@@ -414,14 +414,14 @@ final class ThreadStoreTests: XCTestCase {
 
     private let uploaded = response(201, json: #"{"type":"image","id":"a1","name":"photo.jpg","mimeType":"image/jpeg","sizeBytes":12}"#)
 
-    private func photo() async throws -> Photo {
-        let photo = await store.photo(from: try picture(width: 8, height: 4))
-        return try XCTUnwrap(photo)
+    private func photo() throws -> Photo {
+        let data = try picture(width: 8, height: 4)
+        return store.photo { data }
     }
 
     func testAMessageWaitsForItsPhotoAndKeepsItOnceItIsInTheThread() async throws {
         let thread = store.open("t1")
-        let photo = try await photo()
+        let photo = try photo()
         thread.photos = [photo]
         whileAsleep = { [unowned self] in
             transport.uploads = [uploaded]
@@ -448,10 +448,22 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(thread.pictures.map(\.source), [.photo(photo)])
     }
 
+    func testAPhotoThatCannotBeReadComesBackWithItsMessage() async {
+        let thread = store.open("t1")
+        thread.draft = "Regarde"
+        thread.photos = [store.photo { nil }]
+
+        await thread.send(mode: .queue)
+
+        XCTAssertEqual(thread.draft, "Regarde")
+        XCTAssertEqual(thread.photos.count, 1)
+        XCTAssertEqual(store.problem, "Cette photo n'a pas pu être lue.")
+    }
+
     func testAnAnswerWithAPhotoDoesNotWaitAndComesBackIntoTheField() async throws {
         let thread = store.open("t1")
         thread.apply(snapshot(item("t1", .waitingForInput, decisions: ["Quel bouton ?"])))
-        let photo = try await photo()
+        let photo = try photo()
         while case .leaving = photo.state { await Task.yield() }
         thread.photos = [photo]
 
