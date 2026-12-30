@@ -109,6 +109,13 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         if (quota === null) return sendJson(response, 503, { error: "quota_unavailable" });
         return sendJson(response, 200, quota);
       }
+      case "GET /voices": {
+        const voices = await options.accountVoices.read().catch(() => null);
+        if (voices === null) return sendJson(response, 503, { error: "voices_unavailable" });
+        return sendJson(response, 200, voices);
+      }
+      case "PUT /voices/selected":
+        return chooseVoice(request, response);
       case "PUT /devices/me/push":
         return savePushAddress(request, response, authentication.device.id);
     }
@@ -224,6 +231,19 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     const preferences = { announceFinished, newThreadModel };
     if (!options.voiceSessions.setPreferences(deviceId, sessionId, preferences)) {
       return sendJson(response, 404, { error: "not_found" });
+    }
+    response.writeHead(204);
+    return response.end();
+  }
+
+  /** Changes the voice of the ChatGPT account, for its own app too. */
+  async function chooseVoice(request: IncomingMessage, response: ServerResponse) {
+    const id = (await readJson(request))?.id;
+    if (typeof id !== "string") return sendJson(response, 400, { error: "invalid_voice" });
+    try {
+      await options.accountVoices.choose(id);
+    } catch {
+      return sendJson(response, 503, { error: "voices_unavailable" });
     }
     response.writeHead(204);
     return response.end();

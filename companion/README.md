@@ -100,6 +100,13 @@ Routes:
   `{"fiveHourPercentLeft", "weekPercentLeft", "callsStopUnder"}`, in whole percents, a window
   the plan does not have being null. `callsStopUnder` is `voice.minPlanQuotaPercent`, or null
   when calls then open on GPT-Live. `503` `quota_unavailable` when Codex cannot tell it.
+- `GET /voices` gives the voices of the ChatGPT account, read when it is asked (about 1 s):
+  `{"selected": "<id>", "voices": [{"id", "name", "description", "accent", "sampleUrl"}]}`.
+  `sampleUrl` is a public address of a few seconds of the voice, in French. The last three can be
+  null. `503` `voices_unavailable` when Codex cannot tell them.
+- `PUT /voices/selected` changes the voice. Body `{"id": "<id>"}`. It is a setting of the ChatGPT
+  account: the ChatGPT app speaks with it too, and the calls from the next one on. It answers
+  `204`, `400` `invalid_voice`, or `503` `voices_unavailable`.
 - `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
   from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
   `invalid_push_address`.
@@ -624,6 +631,7 @@ src/
     voiceEngine.ts           VoiceEngine: the speech model the phone streams audio to,
                              billed in dollars or to a ChatGPT plan
     planQuota.ts             PlanQuota: what is left of the ChatGPT plan's quota
+    accountVoices.ts         AccountVoices: the voices of the ChatGPT account, and its choice
     taskRegistry.ts          TaskRegistry: followed tasks, what was announced, summaries,
                              usage of voice sessions
     summarizer.ts            Summarizer: the text model that tells what an agent did

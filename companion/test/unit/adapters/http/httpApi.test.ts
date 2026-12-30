@@ -18,6 +18,7 @@ import type { PairedDevice } from "../../../../src/ports/deviceAuth.ts";
 import type { Thread } from "../../../../src/ports/t3Backend.ts";
 import { pairedDevice, project, thread } from "../../builders.ts";
 import {
+  FakeAccountVoices,
   FakeClock,
   FakeDeviceAuth,
   FakeT3Backend,
@@ -41,6 +42,8 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/sessions/s1/text"],
   ["PUT", "/sessions/s1/preferences"],
   ["GET", "/quota"],
+  ["GET", "/voices"],
+  ["PUT", "/voices/selected"],
   ["GET", "/events"],
   ["GET", "/models"],
   ["GET", "/threads"],
@@ -111,6 +114,7 @@ async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> 
     }),
     threads: appThreads().app,
     planQuota: async () => null,
+    accountVoices: new FakeAccountVoices(),
     isRevoked: async () => false,
     savePushAddress: async () => {},
     ...options,
@@ -256,6 +260,26 @@ describe("GET /quota", () => {
     const unreadable = await read();
     assert.equal(unreadable.status, 503);
     assert.deepEqual(await unreadable.json(), { error: "quota_unavailable" });
+  });
+});
+
+describe("the voices of the account", () => {
+  test("gives them, changes the one that speaks, and answers 503 without Codex", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const accountVoices = new FakeAccountVoices();
+    const url = await startApi({ auth, accountVoices });
+    const headers = { authorization: "Bearer phone-1" };
+    const read = () => fetch(`${url}/voices`, { headers });
+    const choose = (body: unknown) =>
+      fetch(`${url}/voices/selected`, { method: "PUT", headers, body: JSON.stringify(body) });
+
+    assert.equal((await choose({ id: "aube" })).status, 204);
+    assert.deepEqual(await (await read()).json(), { ...accountVoices.list, selected: "aube" });
+    assert.equal((await choose({ id: 3 })).status, 400);
+    accountVoices.isAway = true;
+    assert.equal((await read()).status, 503);
+    assert.equal((await choose({ id: "flint" })).status, 503);
   });
 });
 

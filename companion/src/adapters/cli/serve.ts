@@ -13,6 +13,7 @@ import { TaskSummaries } from "../../core/taskSummaries.ts";
 import { ThreadLauncher } from "../../core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../core/voiceSessions.ts";
 import { VoiceTasks } from "../../core/voiceTasks.ts";
+import type { AccountVoices } from "../../ports/accountVoices.ts";
 import type { ApiServerOptions, RunningApiServer } from "../../ports/apiServer.ts";
 import type { Clock } from "../../ports/clock.ts";
 import {
@@ -49,10 +50,11 @@ export interface CodexVoiceSettings {
   acceptedVersions?: string[];
 }
 
-/** What runs on the ChatGPT plan: the voice engine, its quota, and the summaries. */
+/** What runs on the ChatGPT plan: the voice engine, its quota, its voices, and the summaries. */
 export interface CodexVoice {
   engine: VoiceEngine;
   quota: PlanQuota;
+  voices: AccountVoices;
   /** Used when there is no API key. */
   summarizer: Summarizer;
 }
@@ -259,6 +261,7 @@ export async function runServe({
         const callsStopUnder = engine === null ? minPlanQuotaPercent : null;
         return { fiveHourPercentLeft, weekPercentLeft, callsStopUnder };
       },
+      accountVoices: codex.voices,
       isRevoked,
       savePushAddress: async (deviceId, address) => {
         await store.updateDevices((paired) =>

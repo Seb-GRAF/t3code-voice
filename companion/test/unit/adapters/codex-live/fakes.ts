@@ -1,5 +1,6 @@
 // A fake `codex app-server`: it records what the adapter asks and answers like Codex 0.163.
-// No test runs the real Codex: a voice session or a quota read draws on the user's plan.
+// No test runs the real Codex: a voice session or a quota read draws on the user's plan,
+// and the voice is the one of their ChatGPT app too.
 
 import type { CodexRpc, WireJson } from "../../../../src/adapters/codex-live/codexRpc.ts";
 
@@ -48,6 +49,8 @@ export class FakeCodexRpc implements CodexRpc {
   answersStop = true;
   /** What `account/rateLimits/read` answers (a promise that never settles: no answer), or an Error it fails with. */
   limits: WireJson | Error = rateLimits();
+  /** What `account/voiceSettings/read` answers, and what `account/voiceSettings/write` changes. */
+  voiceSettings: WireJson = { selected: "flint", voices: [] };
   closed = false;
   private notificationListeners: Array<(method: string, params: WireJson) => void> = [];
   private requestListeners: Array<
@@ -69,6 +72,11 @@ export class FakeCodexRpc implements CodexRpc {
       case "account/rateLimits/read":
         if (this.limits instanceof Error) throw this.limits;
         return await this.limits;
+      case "account/voiceSettings/read":
+        return this.voiceSettings;
+      case "account/voiceSettings/write":
+        this.voiceSettings.selected = params.voice;
+        return {};
       case "config/read":
         return { config: { mcp_servers: { node_repl: { command: "node_repl" } } } };
       case "thread/start":

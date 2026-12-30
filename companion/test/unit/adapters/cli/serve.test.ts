@@ -21,6 +21,7 @@ import {
   thread,
 } from "../../builders.ts";
 import {
+  FakeAccountVoices,
   FakeClock,
   FakePlanQuota,
   FakePushSender,
@@ -93,7 +94,12 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     },
     codexVoice: (settings) => {
       codexSettings.push(settings);
-      return { engine: codexEngine, quota: planQuota, summarizer: new FakeSummarizer() };
+      return {
+        engine: codexEngine,
+        quota: planQuota,
+        voices: new FakeAccountVoices(),
+        summarizer: new FakeSummarizer(),
+      };
     },
     summarizer: (settings) => {
       summarizers.push(settings);
@@ -112,6 +118,7 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
         voiceSessions: _voiceSessions,
         threads: _threads,
         planQuota: _planQuota,
+        accountVoices: _accountVoices,
         isRevoked: _isRevoked,
         savePushAddress: _save,
         ...rest

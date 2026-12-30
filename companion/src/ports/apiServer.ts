@@ -1,5 +1,6 @@
 // The HTTP API as `t3-voice serve` starts it.
 
+import type { AccountVoices } from "./accountVoices.ts";
 import type { PushAddress } from "./deviceAuth.ts";
 import type { AgentRequest, AttachedImage, Attachment, ImageFile } from "./t3Backend.ts";
 
@@ -14,6 +15,7 @@ export interface ApiServerOptions {
   threads: Threads;
   /** What is left of the ChatGPT plan calls draw from, or null when it cannot be read. */
   planQuota(): Promise<PlanLeft | null>;
+  accountVoices: AccountVoices;
   isRevoked(deviceId: string): Promise<boolean>;
   savePushAddress(deviceId: string, address: PushAddress): Promise<void>;
 }

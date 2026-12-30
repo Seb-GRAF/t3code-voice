@@ -5,6 +5,7 @@ import { DecisionAnswers } from "../../src/core/decisionAnswers.ts";
 import { TaskSummaries } from "../../src/core/taskSummaries.ts";
 import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
+import type { AccountVoices, VoiceList } from "../../src/ports/accountVoices.ts";
 import type { Clock } from "../../src/ports/clock.ts";
 import type {
   ApnsKey,
@@ -436,6 +437,27 @@ export class FakePlanQuota implements PlanQuota {
   async read(): Promise<PlanQuotaReading> {
     if (this.reading === "unreadable") throw new PlanQuotaError("codex is not installed.");
     return this.reading;
+  }
+}
+
+export class FakeAccountVoices implements AccountVoices {
+  list: VoiceList = {
+    selected: "flint",
+    voices: [
+      { id: "flint", name: "Flint", description: null, accent: null, sampleUrl: null },
+      { id: "aube", name: "Aube", description: null, accent: "French", sampleUrl: null },
+    ],
+  };
+  isAway = false;
+
+  async read(): Promise<VoiceList> {
+    if (this.isAway) throw new Error("codex is not installed");
+    return this.list;
+  }
+
+  async choose(id: string): Promise<void> {
+    if (this.isAway) throw new Error("codex is not installed");
+    this.list.selected = id;
   }
 }
 

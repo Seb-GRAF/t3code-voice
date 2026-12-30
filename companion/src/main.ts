@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { APNS_DEVELOPMENT_URL, ApnsPushSender } from "./adapters/apns/apnsPushSender.ts";
 import { runCli } from "./adapters/cli/cli.ts";
 import { startCodexAppServer } from "./adapters/codex-live/appServer.ts";
+import { CodexAccountVoices } from "./adapters/codex-live/codexAccountVoices.ts";
 import { CodexLiveEngine } from "./adapters/codex-live/codexLiveEngine.ts";
 import { CodexPlanQuota } from "./adapters/codex-live/codexPlanQuota.ts";
 import { codexResponses } from "./adapters/codex-live/codexResponses.ts";
@@ -57,6 +58,7 @@ process.exitCode = await runCli(process.argv.slice(2), {
         threadReasoningEffort: reasoningEffort,
       }),
       quota: new CodexPlanQuota(appServer),
+      voices: new CodexAccountVoices(appServer),
       summarizer: new OpenAiSummarizer({
         transport: codexResponses(appServer),
         model: CODEX_SUMMARY_MODEL,
