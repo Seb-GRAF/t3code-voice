@@ -26,7 +26,13 @@ import { errorKind, randomSecret, scrubSecrets } from "./secrets.ts";
 import type { ShellState } from "./shellState.ts";
 import { briefing, tasksState } from "./tasksState.ts";
 import { VOICE_TOOLS, voiceInstructions } from "./voiceConversation.ts";
-import { ResultWithPhoto, type ToolOutcome, type Undo, type VoiceTasks } from "./voiceTasks.ts";
+import {
+  ResultWithPhoto,
+  type ToolOutcome,
+  type ToolResult,
+  type Undo,
+  type VoiceTasks,
+} from "./voiceTasks.ts";
 
 /** A voice engine that draws from a plan's quota instead of the API key (#56). */
 export interface PlanVoice {
@@ -65,6 +71,16 @@ export interface VoiceSessionManagerOptions {
   log(line: string): void;
 }
 
+/** The last start or message of a device, which "non, arrête" can take back. */
+interface LastAction {
+  undo: Undo;
+  result: ToolResult;
+  /** Clock time it was done. */
+  at: number;
+  /** Until when it can be taken back (clock time). */
+  until: number;
+}
+
 interface ActiveSession {
   id: string;
   deviceId: string;
@@ -92,8 +108,6 @@ interface ActiveSession {
   stopping: boolean;
   /** Cancels the close that end_session scheduled, if any. */
   cancelEnd?: () => void;
-  /** How to take back the session's last start or message, and until when (clock time). */
-  lastAction?: { undo: Undo; until: number };
   /** The question the user must answer "oui" to, before a risky action runs. */
   confirmations: Confirmations;
   /** The user's model for the tasks they start, or null for the project's own. */
@@ -144,6 +158,8 @@ export class VoiceSessionManager implements VoiceSessions {
   private readonly byDevice = new Map<string, ActiveSession>();
   /** Per device, the open or close in progress: they run one at a time. */
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** By device id: it outlives a session whose connection dropped. */
+  private readonly lastActions = new Map<string, LastAction>();
   /** Set by closeAll: the companion is stopping, so no session opens any more. */
   private stopping = false;
   private cancelRevocationCheck: (() => void) | null = null;
@@ -174,6 +190,7 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     if (event === "connected") {
+      this.lastActions.delete(deviceId);
       this.sayFirstWords(session);
       return true;
     }
@@ -193,6 +210,13 @@ export class VoiceSessionManager implements VoiceSessions {
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
+    const last = this.lastActions.get(deviceId);
+    // The call can drop before the user hears what was done. An action that failed names no task.
+    if (last !== undefined && last.at >= lostAt && last.result.task !== undefined) {
+      const done = last.result.status === "started" ? "lancé" : "écrit à";
+      missed.unshift(`Juste avant, j'ai ${done} «${last.result.task}».`);
+      last.until = this.options.clock.now() + CANCEL_WINDOW_MS;
+    }
     this.say(session, [RECONNECTED, ...missed].join(" "));
     return true;
   }
@@ -659,14 +683,16 @@ export class VoiceSessionManager implements VoiceSessions {
       case "decide_permission":
         return this.act(session, name, args, () => tasks.decidePermission(args));
       case "cancel_last_action": {
-        const last = session.lastAction;
+        const last = this.lastActions.get(session.deviceId);
         if (last === undefined || this.options.clock.now() > last.until) {
           return { error: "nothing_to_cancel" };
         }
-        session.lastAction = undefined;
+        this.lastActions.delete(session.deviceId);
         const result = await last.undo();
         // A failed undo can be asked again: each step is safe to send twice.
-        if ("error" in result && session.lastAction === undefined) session.lastAction = last;
+        if ("error" in result && !this.lastActions.has(session.deviceId)) {
+          this.lastActions.set(session.deviceId, last);
+        }
         return result;
       }
       case "list_projects":
@@ -721,14 +747,13 @@ export class VoiceSessionManager implements VoiceSessions {
    * reaches past it.
    */
   private answer(session: ActiveSession, tool: string, outcome: ToolOutcome): unknown {
-    if ("confirm" in outcome) {
-      session.lastAction = undefined;
-      return session.confirmations.ask({ tool, ...outcome.confirm });
+    this.lastActions.delete(session.deviceId);
+    if ("confirm" in outcome) return session.confirmations.ask({ tool, ...outcome.confirm });
+    if (outcome.undo !== undefined) {
+      const { undo, result } = outcome;
+      const at = this.options.clock.now();
+      this.lastActions.set(session.deviceId, { undo, result, at, until: at + CANCEL_WINDOW_MS });
     }
-    session.lastAction =
-      outcome.undo === undefined
-        ? undefined
-        : { undo: outcome.undo, until: this.options.clock.now() + CANCEL_WINDOW_MS };
     return outcome.result;
   }
 

@@ -177,20 +177,45 @@ describe("the plan's quota runs out", () => {
 });
 
 describe("the call drops", () => {
-  test("the assistant says what it started just before", { todo: true }, async () => {
-    const { backend, engine, sessions, open, call } = setup();
-    await open();
-    const started = await call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
-    assert.equal((started as { status: string }).status, "started");
-
+  /** Goes through a drop of 20 s, and returns what the user hears when they are back. */
+  async function reconnect({ sessions, engine, clock, open }: ReturnType<typeof setup>) {
+    clock.advance(20_000);
     const again = await open();
-    assert.equal(again.status, "opened");
-    sessions.handleReconnected("d1", (again as { sessionId: string }).sessionId, 20);
+    sessions.handleReconnected("d1", (again as { sessionId: string }).sessionId, 35);
+    return engine.last.spoken;
+  }
 
-    assert.match(engine.last.spoken.join(" "), /panier/i);
-    // What the user repeats runs a second time.
-    await call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
-    assert.equal(backend.commands.filter(({ type }) => type === "launch").length, 1);
+  test("the assistant says what it started just before, and can still cancel it", async () => {
+    const run = setup();
+    await run.open();
+    await run.call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
+
+    assert.deepEqual(await reconnect(run), [
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. Juste avant, j'ai lancé «corrige panier».",
+    ]);
+    await run.wait(59_000);
+    const cancelled = await run.call("cancel_last_action", {});
+    assert.equal((cancelled as { status: string }).status, "cancelled");
+  });
+
+  test("the assistant says which thread it wrote to just before", async () => {
+    const run = setup([RUNNING]);
+    await run.open();
+    await run.call("send_message", { task: "Checkout", message: "Ajoute un test" });
+
+    assert.match(
+      (await reconnect(run)).join(),
+      /discussion\. Juste avant, j'ai écrit à «Checkout»\.$/,
+    );
+  });
+
+  test("what the user heard long before the drop is not told again", async () => {
+    const run = setup([RUNNING]);
+    await run.open();
+    await run.call("send_message", { task: "Checkout", message: "Ajoute un test" });
+    await run.wait(60_000);
+
+    assert.doesNotMatch((await reconnect(run)).join(), /Juste avant/);
   });
 
   test("the news told to a phone that was gone comes with the next call", {

@@ -79,7 +79,8 @@ Routes:
   one task waits, it reads its question with the options, or what its permission request
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
   connection dropped (the assistant then says that it is back, and tells again the news
-  it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
+  it told to nobody in these last seconds, and names the task it started or wrote to
+  meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
   the assistant: the app plays nothing more of the answer, the voice model drops it, and the
   news wait until the user spoke, 15 s at most. It answers `204`, `400`
@@ -204,8 +205,9 @@ During a session the companion answers the voice model's tools from T3's state:
   name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
   after the agent's current turn, `steer` into it. An answer to decisions the app already
   answered is not sent (`no_longer_waits`);
-- `cancel_last_action` undoes the last start or message, within 60 s ("non, arrête"): a
-  started thread is stopped (its run interrupted, its queued runs cancelled) and archived,
+- `cancel_last_action` undoes the last start or message, within 60 s, or 60 s after a call
+  that dropped is back ("non, arrête"): a started thread is stopped (its run interrupted, its
+  queued runs cancelled) and archived,
   a waiting message is taken back from the queue, a message that started an idle thread
   interrupts its run. An undo that failed can be asked again within the 60 s. A steered message, or
   one the agent already took, answers `too_late`;
