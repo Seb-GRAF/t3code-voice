@@ -80,7 +80,9 @@ Routes:
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
   connection dropped (the assistant then says that it is back, and tells again the news
   it told to nobody in these last seconds). `{"type": "mute"}` or `{"type": "unmute"}` are for
-  the microphone, which is closed when a session starts. It answers `204`, `400`
+  the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
+  the assistant: the app plays nothing more of the answer, the voice model drops it, and the
+  news wait until the user spoke, 15 s at most. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `POST /sessions/:id/text` is what the user types to the assistant instead of saying it. Body
   `{"text": "..."}`. The assistant answers aloud, and a typed "oui" confirms like a spoken one.

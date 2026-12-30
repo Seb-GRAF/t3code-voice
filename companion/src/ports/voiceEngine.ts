@@ -42,6 +42,8 @@ export interface VoiceSession {
   readonly sdpAnswer: string;
   /** Says `text` to the user now, outside of any tool call. */
   speak(text: string): void;
+  /** The user cut the assistant: what is left of its answer must not be said. */
+  stopSpeaking(): void;
   /** The user typed `text` instead of saying it: the assistant answers aloud. */
   userTyped(text: string): void;
   /** Replaces what the voice model knows of the tasks, without a word to the user. */

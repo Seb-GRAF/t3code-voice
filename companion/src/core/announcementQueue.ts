@@ -34,6 +34,8 @@ interface QueuedSession extends SpeakingSession {
   items: Announcement[];
   /** Clock time of the last sign that someone spoke. */
   lastSpeechAt: number;
+  /** The user cut the assistant and did not speak yet: they have the floor until this clock time. */
+  floorUntil: number;
   /** Tool calls the model still waits for: it speaks their result next. */
   pendingToolCalls: number;
   /** A confirmation question is open: an announcement would blur its answer. */
@@ -48,6 +50,9 @@ interface QueuedSession extends SpeakingSession {
  * "done speaking" event, so a silence is the absence of transcript for this long.
  */
 const QUIET_MS = 2_000;
+
+/** How long a user who cut the assistant has to say something before announcements go on. */
+const FLOOR_MS = 15_000;
 
 /** How long what was told can be told again to a phone that lost its call meanwhile. */
 const TOLD_AGAIN_MS = 3 * 60_000;
@@ -69,6 +74,7 @@ export class AnnouncementQueue {
       ...session,
       items: [],
       lastSpeechAt: Number.NEGATIVE_INFINITY,
+      floorUntil: Number.NEGATIVE_INFINITY,
       pendingToolCalls: 0,
       questionOpen: false,
       announcesFinished: true,
@@ -93,6 +99,20 @@ export class AnnouncementQueue {
     if (session === undefined) return;
     session.lastSpeechAt = this.options.clock.now();
     this.flush(session);
+  }
+
+  /** The user cut the assistant: it is their turn, and what it was telling is not told again. */
+  userCut(id: string): void {
+    const session = this.sessions.get(id);
+    if (session === undefined) return;
+    session.floorUntil = this.options.clock.now() + FLOOR_MS;
+    this.lastTold = [];
+    this.flush(session);
+  }
+
+  userSpoke(id: string): void {
+    const session = this.sessions.get(id);
+    if (session !== undefined) session.floorUntil = Number.NEGATIVE_INFINITY;
   }
 
   toolCallStarted(id: string): void {
@@ -125,8 +145,8 @@ export class AnnouncementQueue {
   }
 
   /**
-   * Whether the session is at a gap: nobody spoke for 2 s, no tool result is awaited and no
-   * confirmation question is open.
+   * Whether the session is at a gap: nobody spoke for 2 s, the user did not just cut the
+   * assistant, no tool result is awaited and no confirmation question is open.
    */
   isQuiet(id: string): boolean {
     const session = this.sessions.get(id);
@@ -134,7 +154,7 @@ export class AnnouncementQueue {
     return (
       session.pendingToolCalls === 0 &&
       !session.questionOpen &&
-      this.options.clock.now() - session.lastSpeechAt >= QUIET_MS
+      this.options.clock.now() >= quietAt(session)
     );
   }
 
@@ -177,7 +197,7 @@ export class AnnouncementQueue {
       return;
     }
     const now = this.options.clock.now();
-    const wait = session.lastSpeechAt + QUIET_MS - now;
+    const wait = quietAt(session) - now;
     if (wait > 0) {
       session.cancelFlush = this.options.clock.schedule(wait, () => this.flush(session));
       return;
@@ -251,6 +271,10 @@ export class AnnouncementQueue {
     this.lastTold.push({ item, at: now });
     this.options.registry.markAnnounced(item.threadId, item.state, item.eventKey);
   }
+}
+
+function quietAt({ lastSpeechAt, floorUntil }: QueuedSession): number {
+  return Math.max(lastSpeechAt + QUIET_MS, floorUntil);
 }
 
 function isWanted({ state }: Announcement, { announcesFinished }: QueuedSession): boolean {

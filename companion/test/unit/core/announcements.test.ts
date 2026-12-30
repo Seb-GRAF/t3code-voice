@@ -916,6 +916,63 @@ describe("speaking at the next gap", () => {
   });
 });
 
+describe("after the user cut the assistant", () => {
+  async function cutSession() {
+    const context = setup();
+    const { engine, sessions, wait } = context;
+    const opened = await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(opened.status, "opened");
+    const cut = () => sessions.handleEvent("d1", opened.sessionId, "cut");
+    await wait(2_000);
+    return { ...context, cut, session: engine.last };
+  }
+
+  test("an announcement waits until they spoke; a noise is not a word", async () => {
+    const { session, cut, update, wait } = await cutSession();
+
+    cut();
+    update("t1", { status: "failed" });
+    session.emit({ type: "speech", speaker: "assistant" });
+    session.emit({ type: "speech", speaker: "user", text: " " });
+    await wait(10_000);
+    assert.deepEqual(session.spoken, []);
+
+    session.emit({ type: "speech", speaker: "user", text: " Attends" });
+    await wait(1_999);
+    assert.deepEqual(session.spoken, []);
+    await wait(1);
+    assert.equal(session.spoken.length, 1);
+  });
+
+  test("an announcement is spoken after 15 s when they say nothing", async () => {
+    const { session, cut, update, wait } = await cutSession();
+
+    cut();
+    update("t1", { status: "failed" });
+    await wait(14_999);
+    assert.deepEqual(session.spoken, []);
+    await wait(1);
+
+    assert.equal(session.spoken.length, 1);
+  });
+
+  test("the announcement they cut is not told again to a call that comes back", async () => {
+    const { session, engine, sessions, cut, update, wait } = await cutSession();
+    update("t1", { status: "failed" });
+    await wait(1_000);
+    assert.equal(session.spoken.length, 1);
+
+    cut();
+    const back = await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
+    assert.equal(back.status, "opened");
+    sessions.handleReconnected("d1", back.sessionId, 30);
+
+    assert.deepEqual(engine.last.spoken, [
+      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
+    ]);
+  });
+});
+
 describe("when a phone lost its call and is back", () => {
   test("it hears again the news told since the loss, when it is still true", async () => {
     const { open, update, wait, watcher, sessions, engine } = setup({
