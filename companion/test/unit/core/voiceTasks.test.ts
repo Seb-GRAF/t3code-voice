@@ -72,6 +72,7 @@ async function setup({
     summaries: unusedSummaries(clock, registry),
     launcher: new ThreadLauncher({ backend, clock, newId }),
     focus: () => {},
+    onRequestRead: () => {},
     clock,
     newId,
     log: (line) => logs.push(line),

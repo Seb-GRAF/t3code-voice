@@ -173,6 +173,8 @@ export interface ThreadItem {
   branch: string | null;
   /** The questions the agent left to the user, in French. */
   decisions: string[];
+  /** The first question of the request the thread waits for, once T3 gave it, or null. */
+  asks: string | null;
   /** Why the last run failed, or null. */
   error: string | null;
   /** The subagents at work for it, at any depth, the first started first. */
@@ -190,6 +192,8 @@ export interface Subagent {
   state: ThreadItem["state"];
   model: ModelChoice;
   startedAt: string | null;
+  /** See `ThreadItem.readOnly`. */
+  readOnly: boolean;
 }
 
 /** `effort` is one of the model's levels, or null for its default. */

@@ -71,6 +71,7 @@ function setup({
     summaries,
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
     focus: () => {},
+    onRequestRead: () => {},
     clock,
     newId: () => "id",
     log,

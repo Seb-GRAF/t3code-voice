@@ -111,7 +111,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
 - `GET /threads?q=&before=` lists the threads, the latest first, 60 per page, without archived
   ones and subagents. `q` searches titles and projects; `before` is the `older` of the page
   before. Each thread has its `state` (those of `/activity`, or `idle`), model, branch, the
-  decisions the agent left to the user, why its last run failed, and its `agents`: the
+  decisions the agent left to the user, the first question of the request it waits for
+  (`asks`, null until T3 gave it), why its last run failed, and its `agents`: the
   subagents at work, at any depth. The routes of a thread also take the id of a subagent.
   `readOnly` marks a subagent that Claude or Codex runs itself: T3 takes no message for it.
 - `GET /events` streams what changes in the list as server-sent events: `thread`, `removed`,

@@ -150,7 +150,15 @@ export async function runServe({
   });
   const push = pushSender({ key: apnsKey, log: out });
   const launcher = new ThreadLauncher({ backend, clock, newId });
-  const threads = new AppThreads({ backend, registry, shell, launcher, imageFiles, newId });
+  const threads = new AppThreads({
+    backend,
+    registry,
+    shell,
+    launcher,
+    imageFiles,
+    requests: () => tasks.requests,
+    newId,
+  });
   const focus = threads.focus.bind(threads);
   const queue = new AnnouncementQueue({ registry, shell, push, focus, clock, log: out });
   const summaries = new TaskSummaries({
@@ -159,6 +167,18 @@ export async function runServe({
     registry,
     onSaved: (threadId) => threads.threadChanged(threadId),
     clock,
+    log: out,
+  });
+  const tasks = new VoiceTasks({
+    backend,
+    registry,
+    shell,
+    summaries,
+    launcher,
+    focus,
+    onRequestRead: (threadId) => threads.threadChanged(threadId),
+    clock,
+    newId,
     log: out,
   });
   const watcher = new TaskWatcher({ backend, registry, shell, summaries, queue, clock, log: out });
@@ -201,17 +221,7 @@ export async function runServe({
     engine,
     plan: { engine: codex.engine, quota: codex.quota, minPercentLeft: minPlanQuotaPercent },
     shell,
-    tasks: new VoiceTasks({
-      backend,
-      registry,
-      shell,
-      summaries,
-      launcher,
-      focus,
-      clock,
-      newId,
-      log: out,
-    }),
+    tasks,
     announcements: queue,
     registry,
     limits: { idleMinutes, idleMinutesWhileTasksRun, dailyBudgetUsd },

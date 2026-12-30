@@ -78,6 +78,7 @@ function appThreads(threads: Thread[] | null = []) {
     imageFiles: {
       read: async () => ({ contentType: "image/png", bytes: new Uint8Array([1, 2, 3]) }),
     },
+    requests: () => new Map(),
     newId: () => "id",
   });
   return { app, backend };

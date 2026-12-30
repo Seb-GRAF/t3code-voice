@@ -46,6 +46,8 @@ export interface VoiceTasksOptions {
   launcher: ThreadLauncher;
   /** Shows the thread the assistant acts on or talks about on the phone's screen. */
   focus(threadId: string, reason: FocusReason): void;
+  /** Called once `requests` has what the thread asks. */
+  onRequestRead(threadId: string): void;
   clock: Clock;
   /** A new unique id, for T3 command and message ids. */
   newId(): string;
@@ -481,6 +483,7 @@ export class VoiceTasks {
       added.map(async ({ threadId, id }) => {
         const request = await this.options.backend.readRequest(threadId, id).catch(() => null);
         this.requests.set(id, request);
+        this.options.onRequestRead(threadId);
       }),
     );
     return added.length > 0;

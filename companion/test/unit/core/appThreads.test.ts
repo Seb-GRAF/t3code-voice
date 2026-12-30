@@ -52,6 +52,7 @@ function setup(threads: Thread[], projects: Project[] = [project("p1", "Joombo")
         return { contentType: "image/png", bytes: new Uint8Array([1]) };
       },
     },
+    requests: () => new Map(),
     newId,
   });
   const update = (id: string, fields: Partial<Thread>) => {

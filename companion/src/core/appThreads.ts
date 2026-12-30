@@ -20,6 +20,7 @@ import {
 } from "../ports/apiServer.ts";
 import type { ImageFiles } from "../ports/imageFiles.ts";
 import type {
+  AgentRequest,
   ImageFile,
   LaunchThreadRequest,
   ModelOption,
@@ -45,6 +46,8 @@ export interface AppThreadsOptions {
   shell(): ShellState | null;
   launcher: ThreadLauncher;
   imageFiles: ImageFiles;
+  /** What the threads that wait ask, by request id: null until T3 gives it. */
+  requests(): ReadonlyMap<string, AgentRequest | null>;
   /** A new unique id, for T3 command and message ids. */
   newId(): string;
 }
@@ -140,7 +143,7 @@ export class AppThreads implements Threads {
     }
   }
 
-  /** Call it after each change of the thread, or of the decisions it left to the user. */
+  /** Call it after each change of the thread, or of what it asks the user. */
   threadChanged(threadId: string): void {
     const shell = this.options.shell();
     if (shell === null) return;
@@ -407,6 +410,7 @@ export class AppThreads implements Threads {
     const { registry } = this.options;
     const project = shell.projects.get(thread.projectId);
     const state = stateOf(registry, thread);
+    const request = this.options.requests().get(thread.pendingRequest?.id ?? "");
     return {
       id: thread.id,
       title: thread.title,
@@ -416,6 +420,7 @@ export class AppThreads implements Threads {
       model: modelOf(thread),
       branch: thread.branch,
       decisions: openDecisions(registry, thread),
+      asks: request?.type === "questions" ? (request.questions[0]?.text ?? null) : null,
       error: state === "failed" ? (thread.lastError?.message ?? null) : null,
       agents: this.subagentsAtWork(shell, thread.id),
       readOnly: thread.readOnly,
@@ -439,6 +444,7 @@ export class AppThreads implements Threads {
         state,
         model: modelOf(thread),
         startedAt: thread.runStartedAt,
+        readOnly: thread.readOnly,
       };
     });
   }
