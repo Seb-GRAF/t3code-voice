@@ -92,6 +92,7 @@ final class Voices {
         let wasPlaying = playing == voice.id
         stop()
         tried = voice.id
+        hasFailed = false
         guard !wasPlaying, let url = voice.sampleUrl else { return }
         playing = voice.id
         sample = Task {

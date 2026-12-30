@@ -31,13 +31,15 @@ private struct VoicesPage: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.inkSoft)
                         .scenePadding(.horizontal)
-                    if voices.hasFailed { problem("Ton Mac n'a pas pu changer la voix. Réessaie.") }
                     SettingsTitle("Voix françaises")
                     ForEach(list.voices.filter(\.isFrench)) { VoiceChoice(voice: $0) }
                     SettingsTitle("Avec un accent")
                     ForEach(list.voices.filter { !$0.isFrench }) { VoiceChoice(voice: $0) }
                 } else if voices.hasFailed {
-                    problem("Ton Mac ne donne pas les voix. Codex doit être connecté à ton compte ChatGPT.")
+                    Text("Ton Mac ne donne pas les voix. Codex doit être connecté à ton compte ChatGPT.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.broken)
+                        .scenePadding(.horizontal)
                     Button("Réessayer") { Task { await voices.load() } }
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.ink)
@@ -49,7 +51,6 @@ private struct VoicesPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 24)
-            .animation(.smooth(duration: 0.3), value: voices.hasFailed)
         }
         .containerBackground(.clear, for: .navigation)
         .navigationTitle("Voix")
@@ -57,15 +58,6 @@ private struct VoicesPage: View {
         .sensoryFeedback(.selection, trigger: voices.list?.selected) { old, _ in old != nil }
         .onChange(of: session.state == .idle) { voices.stop() }
         .onDisappear { voices.stop() }
-    }
-
-    private func problem(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(Color.broken)
-            .scenePadding(.horizontal)
-            .padding(.top, 8)
-            .transition(.opacity)
     }
 }
 
@@ -76,49 +68,60 @@ private struct VoiceChoice: View {
 
     var body: some View {
         let isChosen = voice.id == voices.list?.selected, isPlaying = voice.id == voices.playing
-        HStack(spacing: 14) {
-            Button { voices.listen(to: voice) } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: isPlaying ? "waveform" : "play.fill")
-                        .font(isPlaying ? .body.weight(.semibold) : .footnote)
-                        .foregroundStyle(isPlaying ? Color.theirs : Color.ink)
-                        .symbolEffect(.variableColor.iterative, isActive: isPlaying)
-                        .contentTransition(.symbolEffect(.replace))
-                        .frame(width: 40, height: 40)
-                        .background(isPlaying ? Color.theirs.opacity(0.14) : Color.ink.opacity(0.07), in: .circle)
-                    SettingsLabel(title: voice.name, detail: voice.detail)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(isPlaying ? "Arrête l'extrait" : "Écoute un extrait")
-            .accessibilityAddTraits(isChosen ? .isSelected : [])
-            if isChosen {
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.yours)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else if voice.id == voices.tried {
-                Button { Task { await voices.choose(voice) } } label: {
-                    Text("Choisir")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.yours)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(Color.yoursFill, in: .capsule)
-                        .frame(minHeight: 48)
-                        .contentShape(.rect)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Button { voices.listen(to: voice) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: isPlaying ? "waveform" : "play.fill")
+                            .font(isPlaying ? .body.weight(.semibold) : .footnote)
+                            .foregroundStyle(isPlaying ? Color.theirs : Color.ink)
+                            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 40, height: 40)
+                            .background(isPlaying ? Color.theirs.opacity(0.14) : Color.ink.opacity(0.07), in: .circle)
+                        SettingsLabel(title: voice.name, detail: voice.detail)
+                    }
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Choisir \(voice.name)")
-                .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
+                .accessibilityHint(isPlaying ? "Arrête l'extrait" : "Écoute un extrait")
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                if isChosen {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.yours)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else if voice.id == voices.tried {
+                    Button { Task { await voices.choose(voice) } } label: {
+                        Text("Choisir")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.yours)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Color.yoursFill, in: .capsule)
+                            .frame(minHeight: 48)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Choisir \(voice.name)")
+                    .transition(.scale(scale: 0.8, anchor: .trailing).combined(with: .opacity))
+                }
+            }
+            .frame(minHeight: 48)
+            if voices.hasFailed, voice.id == voices.tried {
+                Text("Ton Mac n'a pas pu changer la voix. Réessaie.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.broken)
+                    .padding(.leading, 54)
+                    .padding(.bottom, 4)
+                    .transition(.opacity)
             }
         }
-        .frame(minHeight: 48)
         .scenePadding(.horizontal)
         .padding(.vertical, 5)
         .animation(.snappy(duration: 0.28), value: isChosen)
         .animation(.snappy(duration: 0.28), value: voices.tried)
+        .animation(.smooth(duration: 0.3), value: voices.hasFailed)
         .animation(.smooth(duration: 0.25), value: isPlaying)
     }
 }

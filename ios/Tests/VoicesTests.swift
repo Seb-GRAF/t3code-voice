@@ -78,6 +78,9 @@ final class VoicesTests: XCTestCase {
 
         XCTAssertEqual(voices.selected?.name, "Flint")
         XCTAssertTrue(voices.hasFailed)
+
+        voices.listen(to: voice("cove"))
+        XCTAssertFalse(voices.hasFailed)
     }
 }
 
