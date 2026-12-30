@@ -203,8 +203,8 @@ private struct Waiting: View {
     let showsThreads: Bool
 
     var body: some View {
-        let waiting = store.threads.filter(\.state.waitsForUser)
-        let running = store.threads.count { $0.state == .running }
+        let waiting = store.threads.filter(\.needsUser)
+        let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         VStack(alignment: .leading, spacing: 0) {
             if showsThreads {
                 ViewThatFits(in: .vertical) {

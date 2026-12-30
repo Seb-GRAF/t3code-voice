@@ -78,6 +78,9 @@ static float3 lightFrom(constant OrbUniforms& u) {
     return normalize(float3(-.46 + .20 * sin(t) + u.tilt.x * 1.6, .70 + .10 * sin(t * 1.7) - u.tilt.y * 1.6, .60));
 }
 
+// By day the orb stands on a shadow, unless it is small: then it is in the bar, over the keyboard.
+static float stands(constant OrbUniforms& u) { return (1 - u.dark) * step(400, u.size.y); }
+
 struct Corner {
     float4 position [[position]];
     float2 point;

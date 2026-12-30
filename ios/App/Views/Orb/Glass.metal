@@ -175,9 +175,9 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
         if (away < closest) { closest = away; best = i; }
     }
     float4 out = float4(around, halo * mix(.9, .35, u.dark));
-    // By day the ball stands on a shadow, and gathers the light in the middle of it.
+    // The ball gathers the light in the middle of its shadow.
     float2 below = (p - float2(drops[0].place.x * .7, -1.10)) * float2(1.0, 4.2);
-    float shadow = (1 - u.dark) * .24 * exp(-dot(below, below) * 1.7) * (1 - .8 * exp(-dot(below, below) * 7)) * (1 - .6 * u.unwind);
+    float shadow = stands(u) * .24 * exp(-dot(below, below) * 1.7) * (1 - .8 * exp(-dot(below, below) * 7)) * (1 - .6 * u.unwind);
     float3 shade = mix(float3(.09, .10, .16), toScreen(own.mid) * .8, .7 * max(u.user, u.assistant));
     out += float4(shade * shadow, shadow) * (1 - out.a);
 

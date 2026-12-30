@@ -60,7 +60,7 @@ fragment float4 orbLight(Corner in [[stage_in]], constant OrbUniforms& u [[buffe
     // By day the ball rests on a shadow, with the colour that shines through it in the middle.
     float away = max(u.unwind, u.acting * .5);
     float2 below = (in.point - float2(u.pull.x * .7, -1.04)) * float2(1 - .25 * away, 3.4);
-    float ground = (1 - u.dark) * .19 * exp(-dot(below, below) * 1.5) * (1 - .20 * away);
+    float ground = stands(u) * .19 * exp(-dot(below, below) * 1.5) * (1 - .20 * away);
     float pool = .75 * max(u.user, u.assistant);
     float3 shadow = mix(float3(0), light * .72, pool);
     float alpha = max(halo * mix(.95, .40, u.dark), ground);
