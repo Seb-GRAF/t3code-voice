@@ -1,6 +1,6 @@
 import MetalKit
 
-/// Draws the five layers of the orb: see Orb.metal.
+/// Draws the orb: see Orb.metal and Glass.metal.
 @MainActor
 enum OrbRenderer {
     static let device = MTLCreateSystemDefaultDevice()!
@@ -10,8 +10,7 @@ enum OrbRenderer {
     private static let threads = pipeline("orbThread", "orbThreadSilk")
     private static let ball = pipeline("orbCorner", "orbBall")
     private static let knots = pipeline("orbKnot", "orbKnotSilk")
-    private static let glass = pipeline("orbCorner", "orbGlass")
-    nonisolated(unsafe) static var study = Int32(ProcessInfo.processInfo.environment["STUDY"] ?? "-1")!
+    private static let glass = pipeline("orbGlassCorner", "orbGlass")
 
     private static func pipeline(_ vertex: String, _ fragment: String) -> MTLRenderPipelineState {
         let descriptor = MTLRenderPipelineDescriptor()
@@ -27,7 +26,7 @@ enum OrbRenderer {
         return try! device.makeRenderPipelineState(descriptor: descriptor)
     }
 
-    static func draw(_ motion: OrbMotion, in drawable: CAMetalDrawable) {
+    static func draw(_ motion: OrbMotion, as matter: OrbMatter, in drawable: CAMetalDrawable) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -52,30 +51,32 @@ enum OrbRenderer {
             encoder.setFragmentBytes(&side, length: MemoryLayout<Float>.stride, index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 144, instanceCount: 98)
         }
-        if study >= 0 {
-            var knots = motion.knots.map { OrbKnot($0, light: motion.uniforms.time * 0.34) }, count = Int32(knots.count), which = study
-            if knots.isEmpty { knots = [OrbKnot(.init(id: "", waits: false, slot: 0, orbit: Spring(), warmth: 0), light: 0)] }
+        func drawSilk() {
+            drawSquare(light, reach: Float(OrbView.margin))
+            if motion.hasFreeThreads { drawThreads(side: -1) }
             encoder.setFragmentBytes(&skeins, length: MemoryLayout<OrbSkein>.stride * skeins.count, index: 1)
-            encoder.setFragmentBytes(&knots, length: MemoryLayout<OrbKnot>.stride * knots.count, index: 2)
-            encoder.setFragmentBytes(&count, length: 4, index: 3)
-            encoder.setFragmentBytes(&which, length: 4, index: 4)
-            drawSquare(glass, reach: Float(OrbView.margin))
-            encoder.endEncoding()
-            commands.present(drawable)
-            commands.commit()
-            return
+            drawSquare(ball, reach: 1.6)
+            if motion.hasFreeThreads { drawThreads(side: 1) }
+            if !motion.knots.isEmpty {
+                let knots = motion.knots.map { OrbKnot($0, light: motion.uniforms.time * 0.34) }
+                encoder.setRenderPipelineState(Self.knots)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
+                encoder.setVertexBytes(knots, length: MemoryLayout<OrbKnot>.stride * knots.count, index: 1)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 256, instanceCount: knots.count * 2)
+            }
         }
-        drawSquare(light, reach: Float(OrbView.margin))
-        if motion.hasFreeThreads { drawThreads(side: -1) }
-        encoder.setFragmentBytes(&skeins, length: MemoryLayout<OrbSkein>.stride * skeins.count, index: 1)
-        drawSquare(ball, reach: 1.6)
-        if motion.hasFreeThreads { drawThreads(side: 1) }
-        if !motion.knots.isEmpty {
-            let knots = motion.knots.map { OrbKnot($0, light: motion.uniforms.time * 0.34) }
-            encoder.setRenderPipelineState(Self.knots)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 0)
-            encoder.setVertexBytes(knots, length: MemoryLayout<OrbKnot>.stride * knots.count, index: 1)
-            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 256, instanceCount: knots.count * 2)
+        func drawGlass() {
+            let drops = motion.drops
+            var count = Int32(drops.count)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&skeins, length: MemoryLayout<OrbSkein>.stride * skeins.count, index: 1)
+            encoder.setFragmentBytes(drops, length: MemoryLayout<OrbDrop>.stride * drops.count, index: 2)
+            encoder.setFragmentBytes(&count, length: MemoryLayout<Int32>.stride, index: 3)
+            drawSquare(glass, reach: Float(OrbView.margin))
+        }
+        switch matter {
+        case .silk: drawSilk()
+        case .glass: drawGlass()
         }
         encoder.endEncoding()
         commands.present(drawable)

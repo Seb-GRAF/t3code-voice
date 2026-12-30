@@ -112,6 +112,7 @@ private struct CallOrb: View {
         let around = settings.showsThreadsAround ? store.threads.filter(\.state.waitsForUser) + store.threads.filter { $0.state == .running } : []
         OrbView(
             mood: mood,
+            matter: settings.orbMatter,
             acting: session.acting || session.answerDue,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.state.waitsForUser) },
             others: max(0, around.count - OrbMotion.places.count),

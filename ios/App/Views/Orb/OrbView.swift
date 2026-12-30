@@ -8,6 +8,7 @@ struct OrbView: UIViewRepresentable {
     static let margin: CGFloat = 2.4
 
     var mood: OrbMood
+    var matter = OrbMatter.silk
     var acting = false
     /// The threads that turn around it, and how many more have no place there.
     var threads: [OrbThread] = []
@@ -34,6 +35,7 @@ struct OrbView: UIViewRepresentable {
     func makeUIView(context: Context) -> OrbLayerView { OrbLayerView() }
 
     func updateUIView(_ view: OrbLayerView, context: Context) {
+        view.matter = matter
         view.motion.mood = mood
         view.motion.acting = acting
         view.motion.threads = threads
@@ -58,6 +60,7 @@ struct OrbView: UIViewRepresentable {
 
 final class OrbLayerView: UIView {
     var motion = OrbMotion()
+    var matter = OrbMatter.silk
     var dark = true
     var levels: @MainActor () -> VoiceLevels = { VoiceLevels() }
     var onTap: (@MainActor () -> Void)?
@@ -147,7 +150,7 @@ final class OrbLayerView: UIView {
             vibrate(min(0.7, 0.16 + 0.07 * CGFloat(simd_length(motion.turning))))
         }
         guard let drawable = metalLayer.nextDrawable() else { return }
-        OrbRenderer.draw(motion, in: drawable)
+        OrbRenderer.draw(motion, as: matter, in: drawable)
     }
 
     /// Three sizes, so that a moving orb does not ask for new buffers at each frame. A large orb

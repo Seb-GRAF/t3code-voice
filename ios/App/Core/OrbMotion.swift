@@ -93,6 +93,22 @@ struct OrbSkein {
     static let count = 15
 }
 
+/// One drop of the glass: `Drop` in Glass.metal.
+struct OrbDrop {
+    var place: SIMD2<Float>
+    var size: Float
+    /// How near two drops start to melt into each other.
+    var melt: Float
+    /// Its colour, from 0 for a thread that runs to 1 for one that waits. Below 0 it has the
+    /// colour of the ball.
+    var waits: Float
+    private let unused: Float = 0
+
+    init(place: SIMD2<Float>, size: Float, melt: Float, waits: Float = -1) {
+        (self.place, self.size, self.melt, self.waits) = (place, size, melt, waits)
+    }
+}
+
 /// A value on a spring: it goes past its target and comes back.
 struct Spring<Value: SIMD> where Value.Scalar == Float {
     var value = Value()
@@ -240,15 +256,15 @@ struct OrbMotion {
     /// The knot of a thread, on its orbit around the ball.
     struct Knot {
         let id: String
-        var waits: Bool
+        fileprivate(set) var waits: Bool
         /// Which of the places it has.
-        var slot: Int
+        fileprivate var slot: Int
         /// Its thread is over: the ball winds it in.
         fileprivate var isOver = false
         /// The angle, and how far it is from the ball: 0 in it, 1 on the orbit.
-        var orbit: Spring<SIMD2<Float>>
+        fileprivate var orbit: Spring<SIMD2<Float>>
         /// From 0 while it runs to 1 while it waits.
-        var warmth: Float
+        fileprivate(set) var warmth: Float
         fileprivate(set) var place = SIMD2<Float>(0, 0)
         fileprivate(set) var size: Float = 0
         fileprivate(set) var isPressed = false
@@ -288,29 +304,36 @@ struct OrbMotion {
     }
 
     private static func onOrbit(_ angle: Float) -> SIMD2<Float> {
-        SIMD2(cos(angle) * 1.34, sin(angle) * 1.42)
+        SIMD2(cos(angle) * 1.30, sin(angle) * 1.40)
     }
 
     /// While the ball is unwound, there is nothing to tie them to.
-    private var windsThreads: Bool { holdsThreads || uniforms.unwind > 0 }
+    private var windsThreads = false
+    private var windsSince: Float = -10
 
     private mutating func moveKnots(_ seconds: Float) {
         var pulls = SIMD2<Float>(0, 0)
+        if windsThreads != (holdsThreads || uniforms.unwind > 0) {
+            windsThreads.toggle()
+            windsSince = uniforms.time
+        }
+        // The ball pushes them away when a voice makes it larger.
+        let push = 0.3 * (max(0, uniforms.swell) + max(uniforms.userVoice[4] * 0.06, uniforms.assistantVoice[4] * 0.10))
         for index in knots.indices {
+            // They go in and come out one after the other.
+            let isWound = uniforms.time - windsSince > 0.05 * Float(index) ? windsThreads : !windsThreads
             let slot = Float(knots[index].slot)
             // They all sway together, and each a little on its own.
             let sway = 0.085 * sin(uniforms.time * 0.31) + 0.045 * sin(uniforms.time * 0.53 + slot * 2.1)
             let target = SIMD2(
                 Self.places[knots[index].slot] + sway * uniforms.motion,
-                knots[index].isOver || windsThreads ? 0 : 1
+                knots[index].isOver || isWound ? 0 : 1
             )
             knots[index].orbit.advance(seconds, to: target, stiffness: 46, damping: 9.5)
             knots[index].warmth += ((knots[index].waits ? 1 : 0) - knots[index].warmth) * (1 - exp(-5 * seconds))
             let reach = max(0, knots[index].reach), away = Self.onOrbit(knots[index].angle)
             let float = 0.022 * sin(uniforms.time * 0.9 + slot * 1.7) * uniforms.motion
-            // A voice moves the orbit too, a little after the ball.
-            let voice = max(uniforms.userVoice[14], uniforms.assistantVoice[14]) * 0.05 * uniforms.motion
-            let grown = 0.72 + (0.28 + float + voice) * reach
+            let grown = 0.72 + (0.28 + float + push * uniforms.motion) * reach
             knots[index].place = away * grown + uniforms.pull * 0.55
             let near = 1 - 0.13 * away.y
             let wanted = 0.118 * near * min(1, reach) * (knots[index].isPressed ? 1.3 : 1)
@@ -325,6 +348,37 @@ struct OrbMotion {
             hit(from: knot.place, strength: 1.4)
             beat(0.4)
         }
+    }
+
+    /// The ball of glass, the threads of T3 around it, what flies between them, and the drops the
+    /// ball falls into while it looks for the Mac.
+    var drops: [OrbDrop] {
+        let unwind = uniforms.unwind, time = uniforms.time
+        var drops = [OrbDrop(place: uniforms.pull, size: 1 - 0.50 * unwind, melt: 0)]
+        drops += knots.map { knot in
+            OrbDrop(
+                place: knot.place, size: knot.size * 1.12,
+                melt: (0.10 + 0.24 * max(0, 1 - knot.reach)) * min(1, knot.size * 9), waits: knot.warmth
+            )
+        }
+        if unwind > 0 {
+            // Each at its own pace, so that they catch up with each other and melt together.
+            drops += (0..<5).map { index in
+                let n = Float(index), angle = time * (1.5 + 0.22 * n) + n * 2.4
+                let away = 0.3 + (0.42 + 0.24 * sin(time * 2.1 + n * 1.9)) * unwind
+                return OrbDrop(place: SIMD2(cos(angle), sin(angle)) * away, size: (0.30 - 0.045 * n) * unwind, melt: 0.34)
+            }
+        }
+        withUnsafeBytes(of: uniforms.flights) { bytes in
+            for flight in bytes.bindMemory(to: SIMD4<Float>.self) where abs(flight.z) < Self.flightTime {
+                let done = abs(flight.z) / Self.flightTime, way = flight.w == 1 ? done : 1 - done
+                let place = SIMD2(flight.x, flight.y), start = normalize(place) * 0.7
+                drops.append(OrbDrop(
+                    place: start + (place - start) * way * way, size: 0.10 * sqrt(sin(done * .pi)), melt: 0.24, waits: flight.z > 0 ? 1 : 0
+                ))
+            }
+        }
+        return drops
     }
 
     /// The knot under a finger.

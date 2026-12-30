@@ -60,6 +60,8 @@ struct HomeView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
+                // The orb stays in sight while the user looks for its settings.
+                .presentationContentInteraction(.scrolls)
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.underOrb))
         }
         .onChange(of: space.rise > 0.5) { showsSettings = false }
