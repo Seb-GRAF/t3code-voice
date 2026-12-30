@@ -29,7 +29,6 @@ struct T3VoiceApp: App {
     @State private var threads: ThreadStore
     @State private var isOpen = false
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var session = Services.session
     private let settings = Services.settings
 
     init() {
@@ -56,20 +55,17 @@ struct T3VoiceApp: App {
             .transition(.opacity)
             .animation(.smooth(duration: 0.6), value: model.isPaired)
             .environmentObject(model)
-            .environmentObject(session)
+            .environment(Services.session)
             .environment(threads)
             .environment(settings)
             .environment(\.pictures, Services.pictures)
-            .onChange(of: settings.keepsScreenOn && session.state != .idle) { _, on in
-                UIApplication.shared.isIdleTimerDisabled = on
-            }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
                 case .background: isOpen = false
                 // Face ID and the Control Center make the app inactive, then active again.
                 case .active where !isOpen:
                     isOpen = true
-                    if settings.callsOnOpening { Task { await session.start() } }
+                    if settings.callsOnOpening { Task { await Services.session.start() } }
                 default: break
                 }
             }

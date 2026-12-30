@@ -174,25 +174,26 @@ protocol SessionFeedback {
 /// Runs a voice conversation from "Parler" to its end: Face ID, the WebRTC call, and the
 /// session on the companion.
 @MainActor
-final class VoiceSessionController: ObservableObject {
-    @Published private(set) var state: SessionState = .idle
+@Observable
+final class VoiceSessionController {
+    private(set) var state: SessionState = .idle
     /// Why the last session failed, until the next start.
-    @Published private(set) var lastFailure: SessionFailure?
+    private(set) var lastFailure: SessionFailure?
     /// The voice goes to the iPhone speaker. Off at the start of each session, unless the user
     /// set it otherwise: an answer about the code must not play aloud in a room by surprise
     /// (decided by Thomas in #19).
-    @Published private(set) var speaker = false
+    private(set) var speaker = false
     /// Where the voice goes while the speaker is off.
-    @Published private(set) var output = AudioOutput.iPhone
+    private(set) var output = AudioOutput.iPhone
     /// A finger on the orb keeps the microphone open.
-    @Published private(set) var isHeld = false
+    private(set) var isHeld = false
     /// The assistant acts, and did not tell the result yet.
-    @Published private(set) var acting = false
+    private(set) var acting = false
     /// The user typed to the assistant, which did not start to answer yet. The voice engine
     /// says nothing about this wait, and it makes no sound.
-    @Published private(set) var answerDue = false
+    private(set) var answerDue = false
     /// When the current call was first live.
-    @Published private(set) var liveSince: Date?
+    private(set) var liveSince: Date?
     let captions = Captions()
 
     private let client: CompanionClient

@@ -3,7 +3,7 @@ import SwiftUI
 /// The Mac this iPhone talks to: whether it answers, what is left of its plan, and how to leave it.
 struct MacSettings: View {
     @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @State private var planLeft: PlanLeft?
     @State private var confirmForget = false

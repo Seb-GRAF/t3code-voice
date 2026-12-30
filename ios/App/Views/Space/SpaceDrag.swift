@@ -7,9 +7,7 @@ import UIKit
 struct SpaceDrag: UIGestureRecognizerRepresentable {
     let space: Space
     let layout: SpaceLayout
-    let orb: CGRect
-    /// The finger is on the orb to talk: a thumb that drifts must not close the microphone.
-    let isHeld: Bool
+    let session: VoiceSessionController
     let writing: Bool
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -67,12 +65,15 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
         var direction: CGFloat = 1
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, let drag, !drag.isHeld else { return false }
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, let drag else { return false }
+            // The finger is on the orb to talk: a thumb that drifts must not close the microphone.
+            guard !drag.session.isHeld else { return false }
             let point = pan.location(in: view), velocity = pan.velocity(in: view), moved = pan.translation(in: view)
             let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
             // Down closes the keyboard first.
             if drag.writing, drag.space.modelRise == 0, velocity.y > abs(velocity.x) { return false }
-            move = drag.space.move(from: start, velocity: velocity, orb: drag.orb)
+            let orb = drag.layout.orb(dock: drag.space.dock, isAlone: drag.space.isAlone)
+            move = drag.space.move(from: start, velocity: velocity, orb: orb)
             guard move != nil else { return false }
             if move == .back, scrolls(view.hitTest(start, with: nil), \.width) { return false }
             if move == .models, scrolls(view.hitTest(start, with: nil), \.height) { return false }

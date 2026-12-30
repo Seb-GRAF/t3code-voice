@@ -2,18 +2,18 @@ import SwiftUI
 
 /// Around the orb: what waits for the user, and during a call what is said.
 struct HomeView: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(Space.self) private var space
     let layout: SpaceLayout
-    /// Where the orb is, which this view leaves free.
-    let orb: CGRect
     let writing: Bool
     @State private var showsSettings = false
     /// The words of the call need the place of the threads that wait.
     @State private var isFull = false
 
     var body: some View {
-        let speaks = !session.captions.turns.isEmpty
+        let speaks = !session.captions.isEmpty
+        // The orb is there, whatever its dock: this view leaves its place free.
+        let orb = layout.orb(dock: 0, isAlone: space.isAlone)
         VStack(spacing: 0) {
             Color.clear.frame(height: orb.maxY + orb.height * 0.13)
             CallStatus()
@@ -44,7 +44,7 @@ struct HomeView: View {
 
     private var header: some View {
         HStack {
-            if let start = session.liveSince { CallClock(start: start).transition(.blurReplace) }
+            CallClock()
             Spacer()
             Button { showsSettings.toggle() } label: {
                 Image(systemName: "gearshape")
@@ -58,7 +58,6 @@ struct HomeView: View {
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.top, layout.top + 4)
-        .animation(Space.spring, value: session.liveSince)
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
@@ -72,12 +71,18 @@ struct HomeView: View {
 
 /// How long the call lasts, whether the microphone is open, and where the voice comes out.
 private struct CallClock: View {
-    @EnvironmentObject private var session: VoiceSessionController
-    let start: Date
+    @Environment(VoiceSessionController.self) private var session
 
     var body: some View {
+        ZStack {
+            if let start = session.liveSince { clock(from: start).transition(.blurReplace) }
+        }
+        .animation(Space.spring, value: session.liveSince)
+    }
+
+    private func clock(from start: Date) -> some View {
         let isOpen = session.state == .live(muted: false)
-        HStack(spacing: 9) {
+        return HStack(spacing: 9) {
             Image(systemName: isOpen ? "mic.fill" : "mic.slash.fill")
                 .foregroundStyle(isOpen ? Color.yours : .inkSoft)
                 .contentTransition(.symbolEffect(.replace))
@@ -126,7 +131,7 @@ private extension AudioOutput {
 
 /// One short line under the orb: what it does, or what a press on it will do.
 private struct CallStatus: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
 
@@ -184,14 +189,9 @@ private struct CallStatus: View {
         case .authenticating: "Face ID"
         case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
         // The orb shows that the assistant speaks. A press would close the microphone, as always.
-        case .live(muted: false): assistantSpeaks ? " " : "Je t'écoute"
+        case .live(muted: false): session.captions.speaker == .assistant ? " " : "Je t'écoute"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
-    }
-
-    private var assistantSpeaks: Bool {
-        guard let turn = session.captions.last else { return false }
-        return turn.speaker == .assistant && turn.open
     }
 
     private var color: Color {
@@ -206,7 +206,7 @@ private struct CallStatus: View {
 
 /// What waits for the user, to open it without going through the list, and the way to the list.
 private struct Waiting: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let showsThreads: Bool
@@ -217,7 +217,7 @@ private struct Waiting: View {
         VStack(alignment: .leading, spacing: 0) {
             if showsThreads {
                 // The words of the call already lead to the threads they name.
-                let named = session.captions.turns.flatMap(\.threads), rows = waiting.filter { !named.contains($0.id) }
+                let named = session.captions.named, rows = waiting.filter { !named.contains($0.id) }
                 ViewThatFits(in: .vertical) {
                     ForEach([3, 2, 1, 0], id: \.self) { count in
                         VStack(alignment: .leading, spacing: 0) {

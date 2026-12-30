@@ -187,7 +187,7 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
     // The front of the glass: by halves, then along the slope.
     float low = 0, high = drops[best].size * 1.3;
     if (surface(float3(p, high), near, u) < 0) high = 1.5;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < (best == 0 ? 6 : 9); i++) {
         float middle = (low + high) / 2;
         if (surface(float3(p, middle), near, u) < 0) low = middle; else high = middle;
     }
@@ -235,8 +235,9 @@ fragment float4 orbGlass(GlassPoint in [[stage_in]], constant OrbUniforms& u [[b
         float body = .10 + .16 * speaks + .95 * loud + .30 * u.acting + .35 * u.flash;
         behind += depth(u.turned * (from * .8 + way * 1.1), h, u) * body * (.45 + .55 * facing);
         behind += h.low * (.10 + .4 * loud) * pow(saturate(.45 - from.y * .6), 3.0) + h.mid * (.05 + .5 * loud) * pow(1 - facing, 3.0);
-        // A light in the heart while the drops gather.
-        behind += h.high * u.unwind * 1.1 * exp(-dot(from.xy, from.xy) * 3.5);
+        // A light in the heart while the drops gather, in the colours of the pearl.
+        behind *= 1 + .7 * u.unwind;
+        behind += h.low * film * u.unwind * .42 * exp(-dot(from.xy, from.xy) * 2.6);
         behind *= 1 + .5 * u.flash;
     }
     behind = mix(behind, float3(dot(behind, float3(.3, .5, .2))) * .32, u.slack * .92 * (1 - share));

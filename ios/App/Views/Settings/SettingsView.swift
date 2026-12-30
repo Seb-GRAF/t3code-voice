@@ -3,7 +3,7 @@ import SwiftUI
 /// How the user talks to T3. The sheet first leaves the orb free above it, to try a microphone
 /// mode at once.
 struct SettingsView: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss

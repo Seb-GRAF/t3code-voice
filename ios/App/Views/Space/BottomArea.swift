@@ -3,7 +3,7 @@ import SwiftUI
 /// The bar at the bottom of every screen. Its text field writes to what is on screen: the
 /// assistant, the search, the agent of a thread, or a new thread. The orb docks at its right.
 struct BottomArea: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(Space.self) private var space
     let layout: SpaceLayout
     @FocusState.Binding var writing: Bool
@@ -177,7 +177,7 @@ private struct NewThreadButton: View {
 /// During a call, what is said while the user is in the threads, over the bar. A press goes back to
 /// the orb.
 private struct CallStrip: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(Space.self) private var space
 
     var body: some View {

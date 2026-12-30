@@ -176,7 +176,7 @@ struct OrbMotion {
 
     enum Pace: Float {
         /// Only the breath of the orb and the light on its threads.
-        case calm = 40
+        case calm = 30
         case awake = 60
         case lively = 120
     }

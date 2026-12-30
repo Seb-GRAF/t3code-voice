@@ -1,8 +1,7 @@
 import CoreMotion
 
 /// How the phone leans away from the way it was just held, so that the light of the orb turns
-/// with the hand.
-@MainActor
+/// with the hand. Only one thread uses it.
 final class PhoneLean {
     private let manager = CMMotionManager()
     /// The way the hand holds the phone. It follows slowly.

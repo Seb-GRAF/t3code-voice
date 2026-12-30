@@ -491,7 +491,7 @@ static float2 knotLoop(Knot knot, float s) {
 // further out, up to the loop. It hangs and sways while the agent works, and is tight when it waits.
 static float2 knotTie(Knot knot, float s, constant OrbUniforms& u) {
     float2 at = knot.place + knotLoop(knot, 0) * knot.size;
-    float back = 1 - s, slack = (1 - .8 * knot.waits) * u.motion, bell = sin(s * M_PI_F);
+    float back = saturate(1 - s), slack = (1 - .8 * knot.waits) * u.motion, bell = sin(s * M_PI_F);
     float angle = atan2(at.y, at.x) - mix(1.35, .95, knot.waits) * back * sqrt(back);
     float2 way = float2(cos(angle), sin(angle));
     float ball = .985 + bulge(way, voices(1, u), u);

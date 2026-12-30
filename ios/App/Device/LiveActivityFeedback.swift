@@ -7,8 +7,7 @@ import Foundation
 final class LiveActivityFeedback: SessionFeedback {
     // ActivityKit.Activity: the app has its own `Activity` (what T3 runs).
     private var activity: ActivityKit.Activity<VoiceActivityAttributes>?
-    private var player: AVAudioPlayer?
-    private var actingPlayer: AVAudioPlayer?
+    private let player = SoundPlayer(), actingPlayer = SoundPlayer()
     /// What the Live Activity shows. Each event changes its own field and sends the whole
     /// state, so one update never brings back what another replaced.
     private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: true)
@@ -59,25 +58,21 @@ final class LiveActivityFeedback: SessionFeedback {
     }
 
     func play(_ sound: SessionSound) {
-        player = try? AVAudioPlayer(data: Self.wav(Self.beeps(for: sound)))
-        player?.play()
+        player.play { Self.wav(Self.beeps(for: sound)) }
     }
 
     func playActingSound() {
         // Starts with a silence longer than the ones between two words of the assistant.
         let beeps = [(0.0, 1.2), (440, 0.06), (0, 0.12), (440, 0.06), (0, 0.56)]
-        actingPlayer = try? AVAudioPlayer(data: Self.wav(beeps, volume: 0.15))
-        actingPlayer?.numberOfLoops = 4
-        actingPlayer?.play()
+        actingPlayer.play(loops: 4) { Self.wav(beeps, volume: 0.15) }
     }
 
     func stopActingSound() {
-        actingPlayer?.stop()
-        actingPlayer = nil
+        actingPlayer.stop()
     }
 
     /// Each beep's frequency and duration.
-    private static func beeps(for sound: SessionSound) -> [(Double, Double)] {
+    private nonisolated static func beeps(for sound: SessionSound) -> [(Double, Double)] {
         switch sound {
         case .start: [(880, 0.08), (1320, 0.12)]
         case .microphoneOpen: [(1320, 0.09)]
@@ -88,7 +83,7 @@ final class LiveActivityFeedback: SessionFeedback {
     }
 
     /// The beeps as a WAV file made in memory: the app ships no sound file.
-    private static func wav(_ beeps: [(Double, Double)], volume: Double = 0.4) -> Data {
+    private nonisolated static func wav(_ beeps: [(Double, Double)], volume: Double = 0.4) -> Data {
         let sampleRate = 16_000
         var samples: [Int16] = []
         for (frequency, seconds) in beeps {
@@ -120,5 +115,26 @@ final class LiveActivityFeedback: SessionFeedback {
         append(UInt32(dataSize))
         for sample in samples { append(sample) }
         return wav
+    }
+}
+
+/// Starting a sound can hold a thread for 40 ms: it has its own.
+private final class SoundPlayer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "t3voice.sound", qos: .userInitiated)
+    private var player: AVAudioPlayer?
+
+    func play(loops: Int = 0, _ sound: @escaping @Sendable () -> Data) {
+        queue.async { [self] in
+            player = try? AVAudioPlayer(data: sound())
+            player?.numberOfLoops = loops
+            player?.play()
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            player?.stop()
+            player = nil
+        }
     }
 }

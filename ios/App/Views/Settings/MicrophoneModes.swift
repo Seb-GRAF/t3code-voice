@@ -2,7 +2,7 @@ import SwiftUI
 
 /// When the microphone is open, drawn as the thread of a call from its start to its end.
 struct MicrophoneModes: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(AppSettings.self) private var settings
 
     var body: some View {

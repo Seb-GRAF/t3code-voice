@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The one text field of the app.
 struct WritingField: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     @FocusState.Binding var writing: Bool
