@@ -216,7 +216,10 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.retries, 1)
 
         transport.streams = [[]]
-        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        transport.responses = [
+            response(200, json: #"{"threads":[],"older":null}"#),
+            response(200, json: #"{"agents":[],"projects":[],"defaultModel":null}"#),
+        ]
         let again = Task { await store.follow() }
         while store.status != .live { await Task.yield() }
         again.cancel()
