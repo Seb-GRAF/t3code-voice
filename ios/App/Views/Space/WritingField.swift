@@ -13,6 +13,8 @@ struct WritingField: View {
     @State private var origin: AddPhotos.Origin?
     /// The new thread on its way. Its photos can take a while.
     @State private var starting: Task<Void, Never>?
+    /// A double tap on "Envoyer" must not press the button that takes its place.
+    @State private var hasJustSent = false
     @ScaledMetric private var line: CGFloat = 22
 
     var body: some View {
@@ -54,7 +56,7 @@ struct WritingField: View {
                     }
                     if let button {
                         button
-                            .disabled(starting != nil || store.catalog == nil && space.field == .assistant && isEmpty)
+                            .disabled(starting != nil || hasJustSent || store.catalog == nil && space.field == .assistant && isEmpty)
                             .opacity(starting == nil ? 1 : 0.4)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     }
@@ -212,6 +214,11 @@ struct WritingField: View {
     private func send() {
         let words = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isEmpty else { return }
+        hasJustSent = true
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            hasJustSent = false
+        }
         switch space.field {
         case .search: break
         case .assistant:
