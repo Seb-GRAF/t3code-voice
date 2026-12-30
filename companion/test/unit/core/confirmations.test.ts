@@ -126,6 +126,8 @@ describe("Confirmations", () => {
       "Euh… oui, vas-y, lance-la.",
       "C'est bon, ok",
       "Oui, tu peux y aller, merci",
+      "ah oui, je veux bien",
+      "Oui, pas de souci",
     ]) {
       test(`« ${said} » is a yes`, async () => {
         const { answer, judge } = askedQuestion();
@@ -144,6 +146,7 @@ describe("Confirmations", () => {
       "ok c'est quoi la commande",
       "oui et après tu merges",
       "oui la deuxième",
+      "oui mais pas de push",
       "Oui ?",
       "c'est bon",
     ]) {

@@ -67,8 +67,12 @@ const WITH_YES = [
   "super",
   "merci",
   "s il te plait",
+  "pas de souci",
+  "pas de probleme",
+  "je veux bien",
   "allez",
   "go",
+  "ah",
   "euh",
   "ben",
   "bah",
@@ -79,6 +83,7 @@ const WITH_YES = [
   "lance",
   "merge",
   "push",
+  "publie",
   "interromps",
   "autorise",
   "accepte",
@@ -343,12 +348,12 @@ function randomCode(): string {
   return String(randomInt(10_000)).padStart(4, "0");
 }
 
-/** An answer with a doubt word never gets here: answerComplete closed the question. */
 function isYes(heard: string): boolean {
   return WHOLE_YES.test(keyOf(heard)) && !heard.includes("?");
 }
 
 function hasDoubt(heard: string): boolean {
+  if (isYes(heard)) return false;
   return keyOf(heard)
     .split(" ")
     .some((word) => DOUBT_WORDS.has(word));
