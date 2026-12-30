@@ -104,7 +104,6 @@ final class BreakageTests: XCTestCase {
         await call.emit(.routeChanged)
 
         XCTAssertEqual(controller.state, .live(muted: true))
-        XCTExpectFailure("The only sound came while the AirPods were out.")
-        XCTAssertNotEqual(feedback.sounds, sounds)
+        XCTAssertEqual(feedback.sounds, sounds + [.microphoneClosed])
     }
 }

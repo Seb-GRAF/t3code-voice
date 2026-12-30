@@ -216,6 +216,8 @@ final class VoiceSessionController {
     private var session: OpenedSession?
     /// What the user last asked for. A call that comes back after a network loss finds it again.
     private var microphoneOpen = false
+    /// The headset went away with the microphone open: nobody heard the sound that says it closed.
+    private var closedByHeadset = false
     /// What the user typed before the call could take it.
     private var waitingText: String?
     private var resultArrived = false
@@ -444,6 +446,10 @@ final class VoiceSessionController {
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
             output = call.output
             if output != .speaker { showSpeaker(false) }
+            if closedByHeadset, output == .airPods || output == .headset {
+                closedByHeadset = false
+                feedback.play(.microphoneClosed)
+            }
         case .lost:
             if state.isLive {
                 await reconnect(call)
@@ -452,6 +458,7 @@ final class VoiceSessionController {
             }
         case .headsetLost:
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
+            closedByHeadset = state == .live(muted: false)
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)
@@ -556,7 +563,10 @@ final class VoiceSessionController {
         guard case let .live(current) = state, current != muted, let call else { return }
         microphoneOpen = !muted
         let cuts = !muted && cutAssistant()
-        if !muted { stopActing() }
+        if !muted {
+            closedByHeadset = false
+            stopActing()
+        }
         call.setMuted(muted)
         show(.live(muted: muted))
         // iOS plays its own sound for a press on the AirPods.
@@ -598,6 +608,7 @@ final class VoiceSessionController {
         call.hangUp()
         self.call = nil
         lostAt = nil
+        closedByHeadset = false
         cut = nil
         stopActing()
         showSpeaker(false)

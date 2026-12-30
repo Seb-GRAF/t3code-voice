@@ -39,7 +39,7 @@ The microphone is closed when a conversation starts, unless you chose another mo
 
 It stays open until you close it: anything said near you can then reach the assistant. Only
 taking out the AirPods closes it for you, so that the iPhone's own microphone does not take
-over. A short high beep says that it is open, a short low one that it is closed. For a press on
+over. When you put them back, the low beep says that it is still closed. A short high beep says that it is open, a short low one that it is closed. For a press on
 the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
 microphone is closed.
 
