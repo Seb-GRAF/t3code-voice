@@ -78,9 +78,10 @@ struct SettingsView: View {
     private var orb: some View {
         @Bindable var settings = settings
         return VStack(spacing: 0) {
+            OrbMatters()
             SettingsToggle(
                 title: "Threads autour de l'orbe",
-                detail: "Ceux qui t'attendent et ceux qui tournent. Touche un nœud pour l'ouvrir.",
+                detail: "Ceux qui t'attendent et ceux qui tournent. Touche-en un pour l'ouvrir.",
                 isOn: $settings.showsThreadsAround
             )
             SettingsToggle(
@@ -93,6 +94,52 @@ struct SettingsView: View {
                 detail: "Quand tu touches l'orbe et quand le micro s'ouvre ou se ferme.",
                 isOn: $settings.vibrates
             )
+        }
+    }
+}
+
+/// What the orb is made of, each on a small one.
+private struct OrbMatters: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        ForEach(OrbMatter.allCases, id: \.self) { matter in
+            let isChosen = matter == settings.orbMatter
+            Button { settings.orbMatter = matter } label: {
+                HStack(spacing: 16) {
+                    OrbView(mood: .rest, matter: matter)
+                        .frame(width: 44 * OrbView.margin, height: 44 * OrbView.margin)
+                        .frame(width: 44, height: 44)
+                        .allowsHitTesting(false)
+                    SettingsLabel(title: matter.title, detail: matter.detail)
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.yours)
+                        .opacity(isChosen ? 1 : 0)
+                }
+                .scenePadding(.horizontal)
+                .padding(.vertical, 10)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.row)
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
+        }
+        .sensoryFeedback(.selection, trigger: settings.orbMatter)
+    }
+}
+
+private extension OrbMatter {
+    var title: String {
+        switch self {
+        case .silk: "Soie"
+        case .glass: "Verre"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .silk: "Une pelote de fils, tes threads sont ses nœuds."
+        case .glass: "Une goutte de lumière, tes threads sont des perles."
         }
     }
 }

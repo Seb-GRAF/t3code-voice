@@ -60,6 +60,8 @@ struct HomeView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
+                // The orb stays in sight while the user looks for its settings.
+                .presentationContentInteraction(.scrolls)
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.underOrb))
         }
         .onChange(of: space.rise > 0.5) { showsSettings = false }
@@ -201,8 +203,8 @@ private struct Waiting: View {
     let showsThreads: Bool
 
     var body: some View {
-        let waiting = store.threads.filter(\.state.waitsForUser)
-        let running = store.threads.count { $0.state == .running }
+        let waiting = store.threads.filter(\.needsUser)
+        let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         VStack(alignment: .leading, spacing: 0) {
             if showsThreads {
                 ViewThatFits(in: .vertical) {

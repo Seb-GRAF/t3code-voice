@@ -46,7 +46,7 @@ struct RootView: View {
     private func content(_ layout: SpaceLayout) -> some View {
         let inCall = session.state != .idle
         let inGallery = space.gallery != nil
-        let isAlone = !inCall && (store.status != .loading || store.isSearching) && !store.threads.contains { $0.state.waitsForUser }
+        let isAlone = !inCall && (store.status != .loading || store.isSearching) && !store.threads.contains(where: \.needsUser)
         let orb = layout.orb(dock: space.dock, isAlone: isAlone)
         return ZStack {
             HomeView(layout: layout, orb: layout.orb(dock: 0, isAlone: isAlone), writing: writing)
@@ -109,11 +109,12 @@ private struct CallOrb: View {
 
     var body: some View {
         let docked = space.dock > 0.5
-        let around = settings.showsThreadsAround ? store.threads.filter(\.state.waitsForUser) + store.threads.filter { $0.state == .running } : []
+        let around = settings.showsThreadsAround ? store.threads.filter(\.needsUser) + store.threads.filter { !$0.needsUser && $0.isAtWork } : []
         OrbView(
             mood: mood,
+            matter: settings.orbMatter,
             acting: session.acting || session.answerDue,
-            threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.state.waitsForUser) },
+            threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
             others: max(0, around.count - OrbMotion.places.count),
             holdsThreads: !isHome,
             flight: space.flight,

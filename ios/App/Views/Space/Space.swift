@@ -274,7 +274,7 @@ struct SpaceLayout: Equatable {
 
     /// Alone on the screen, it is in the middle. It is higher when there is something to read under it.
     func orb(dock: CGFloat, isAlone: Bool) -> CGRect {
-        let full = min(size.width * 0.64, size.height * 0.29)
+        let full = min(size.width * 0.60, size.height * 0.29)
         // How far the keyboard is up, also while a finger pulls it down.
         let typing = min(1, max(0, (bottom - 40) / 240))
         let home = full * (1 - 0.44 * typing)

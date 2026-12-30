@@ -12,6 +12,12 @@ enum MicrophoneMode: String, CaseIterable {
     case open
 }
 
+/// What the orb is made of.
+enum OrbMatter: String, CaseIterable {
+    case silk
+    case glass
+}
+
 /// What the user chose, kept on this iPhone.
 @MainActor
 @Observable
@@ -42,6 +48,9 @@ final class AppSettings {
     /// The iPhone does not lock while a call is on screen.
     var keepsScreenOn: Bool {
         didSet { defaults.set(keepsScreenOn, forKey: "keepsScreenOn") }
+    }
+    var orbMatter: OrbMatter {
+        didSet { defaults.set(orbMatter.rawValue, forKey: "orbMatter") }
     }
     /// The threads that run and those that wait turn around the orb.
     var showsThreadsAround: Bool {
@@ -75,6 +84,7 @@ final class AppSettings {
         playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")
+        orbMatter = defaults.string(forKey: "orbMatter").flatMap(OrbMatter.init) ?? .silk
         showsThreadsAround = defaults.bool(forKey: "showsThreadsAround")
         isCalm = defaults.bool(forKey: "isCalm")
         vibrates = defaults.bool(forKey: "vibrates")
