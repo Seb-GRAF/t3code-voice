@@ -141,6 +141,7 @@ struct ThreadPage: Decodable {
 /// The thread the assistant just acted on or talks about.
 struct ThreadFocus: Decodable, Equatable {
     let threadId: String
+    let reason: String
 }
 
 /// The threads in the order the user needs them.

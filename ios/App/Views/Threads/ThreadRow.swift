@@ -22,7 +22,7 @@ struct ThreadRow: View {
                     Label("Ton message n'est pas parti", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
                 }
                 Text(place)
-                    .font(.footnote)
+                    .font(.subheadline)
                     .foregroundStyle(Color.inkSoft)
                     .lineLimit(1)
             }

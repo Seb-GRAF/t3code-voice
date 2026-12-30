@@ -19,6 +19,8 @@ struct SettingsView: View {
                     MicrophoneModes()
                     SettingsTitle("Appel")
                     call
+                    SettingsTitle("Sans ouvrir l'app")
+                    WithoutTheApp()
                     SettingsTitle("Orbe")
                     orb
                     if let catalog = store.catalog {
@@ -110,7 +112,7 @@ struct SettingsView: View {
             )
             SettingsToggle(
                 title: "Vibrations",
-                detail: "Quand tu touches l'orbe et quand le micro s'ouvre ou se ferme.",
+                detail: "Quand tu touches l'orbe, quand le micro s'ouvre ou se ferme, et quand une demande arrive à un thread.",
                 isOn: $settings.vibrates
             )
         }

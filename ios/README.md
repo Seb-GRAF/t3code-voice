@@ -74,6 +74,8 @@ at once. They stay on this iPhone.
   open while your finger holds the orb. The AirPods and the Live Activity cannot hold: there, a
   press still opens it and another one closes it. With "Toujours activé", it opens when the
   conversation starts, until you close it. In each mode, taking out the AirPods closes it.
+- **Isolement de la voix** opens the microphone modes of iOS, which has them only during a call or a
+  recording. It keeps your choice for this app.
 - **Appeler dès l'ouverture** (on): when off, open the app and tap the orb to start.
 - **Face ID avant chaque appel** (on): turning it off asks for Face ID once. Allowing what an
   agent asks always needs Face ID.

@@ -115,6 +115,7 @@ private struct CallEffects: View {
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5) { _, _ in settings.vibrates }
             .sensoryFeedback(.impact(weight: .heavy), trigger: session.cuts) { _, _ in settings.vibrates }
+            .sensoryFeedback(.success, trigger: store.sentCount) { _, _ in settings.vibrates }
             .sensoryFeedback(trigger: session.state) { old, new in
                 guard settings.vibrates else { return nil }
                 return switch (old, new) {
