@@ -11,6 +11,7 @@ import type { FocusReason, ModelChoice } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type {
   AgentRequest,
+  ImageFile,
   LaunchThreadRequest,
   LaunchWorkspace,
   ModelSelection,
@@ -59,6 +60,17 @@ export interface VoiceTasksOptions {
 
 /** What a tool answers the voice model. It must be JSON-serializable. */
 export type ToolResult = Record<string, unknown>;
+
+/** A tool's answer with a picture for the voice model to look at. */
+export class ResultWithPhoto {
+  readonly result: ToolResult;
+  readonly photo: ImageFile;
+
+  constructor(result: ToolResult, photo: ImageFile) {
+    this.result = result;
+    this.photo = photo;
+  }
+}
 
 /** How to take back the action a tool just did, while "non, arrête" can still undo it. */
 export type Undo = () => Promise<ToolResult>;
@@ -416,9 +428,10 @@ export class VoiceTasks {
 
   /**
    * get_recent_messages: the task's last messages, oldest first, as short spoken excerpts,
-   * and a cursor to read older ones. Read-only: any thread, followed or not.
+   * and a cursor to read older ones. With `look_at_photo`, the last picture of these messages
+   * comes too. Read-only: any thread, followed or not.
    */
-  async recentMessages(args: unknown): Promise<ToolResult> {
+  async recentMessages(args: unknown): Promise<ToolResult | ResultWithPhoto> {
     const input = args as Record<string, unknown> | null;
     const reference = nonEmptyText(input?.task);
     const count = input?.count ?? DEFAULT_MESSAGE_COUNT;
@@ -437,19 +450,25 @@ export class VoiceTasks {
     const { thread, name } = match;
     this.options.focus(thread.id, "asked");
 
+    const { backend } = this.options;
     let page: ThreadPage;
+    let photo: ImageFile | null = null;
     try {
-      page = await this.options.backend.readThread(thread.id, {
+      page = await backend.readThread(thread.id, {
         limit: Math.min(count as number, MAX_MESSAGE_COUNT),
         before: nonEmptyText(before),
       });
+      const last = page.messages.flatMap(({ images }) => images).at(-1);
+      if (input?.look_at_photo === true && last !== undefined) {
+        photo = await backend.readAttachedImage(last.id);
+      }
     } catch (error) {
       return this.failed("get_recent_messages", error);
     }
     // Read after the messages: a run that ended meanwhile is not told as running.
     const latest = this.options.shell();
     if (latest === null) return { error: "t3_unavailable" };
-    return {
+    const result = {
       task: name,
       project: latest.projects.get(thread.projectId)?.title ?? null,
       status: readingStatusOf(latest.threads.get(thread.id) ?? thread),
@@ -460,6 +479,7 @@ export class VoiceTasks {
       }),
       older: page.olderCursor,
     };
+    return photo === null ? result : new ResultWithPhoto(result, photo);
   }
 
   unfollowThread(args: unknown): ToolResult {

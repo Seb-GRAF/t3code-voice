@@ -283,6 +283,12 @@ export const VOICE_TOOLS: VoiceTool[] = [
           type: "string",
           description: "The older value of the last answer, to read further back.",
         },
+        look_at_photo: {
+          type: "boolean",
+          description:
+            "true when the user asks what a photo shows: the last picture of these messages " +
+            "comes with the answer. Without a picture in the answer, say that you cannot see it.",
+        },
       },
       required: ["task"],
       additionalProperties: false,

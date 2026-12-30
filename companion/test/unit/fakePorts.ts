@@ -347,7 +347,7 @@ export class FakeDeviceAuth implements DeviceAuth {
 /** A voice session the fake engine opened: what the core sent to it. */
 export interface FakeVoiceSession extends VoiceSession {
   readonly request: VoiceSessionRequest;
-  readonly toolResults: Array<{ callId: string; result: unknown }>;
+  readonly toolResults: Array<{ callId: string; result: unknown; photo?: ImageFile }>;
   /** What the core asked the engine to say, in order. */
   readonly spoken: string[];
   /** What the user typed, in order. */
@@ -405,8 +405,8 @@ export class FakeVoiceEngine implements VoiceEngine {
       updateTasks: (tasks) => {
         session.taskUpdates.push(tasks);
       },
-      resolveToolCall: (callId, result) => {
-        session.toolResults.push({ callId, result });
+      resolveToolCall: (callId, result, photo) => {
+        session.toolResults.push(photo ? { callId, result, photo } : { callId, result });
       },
       close: async () => {
         if (session.closed) return;

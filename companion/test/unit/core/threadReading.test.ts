@@ -169,6 +169,21 @@ describe("get_recent_messages", () => {
     assert.equal(result.older, null);
   });
 
+  test("shows the last photo of these messages, only when asked", async () => {
+    const { backend, engine, call } = await setup();
+    const photo = { contentType: "image/jpeg", bytes: new Uint8Array([1, 2]) };
+    backend.attachedImages.set("a1", photo);
+
+    await call("get_recent_messages", { task: "tests Reviews" });
+    await call("get_recent_messages", { task: "tests Reviews", look_at_photo: true });
+    await call("get_recent_messages", { task: "tests Reviews", look_at_photo: true, count: 1 });
+
+    const [first, second, third] = engine.last.toolResults;
+    assert.equal(first?.photo, undefined);
+    assert.deepEqual(second, { callId: "c2", result: first?.result, photo });
+    assert.equal(third?.photo, undefined);
+  });
+
   test("reads 3 messages when the model does not say how many", async () => {
     const { call } = await setup();
 
