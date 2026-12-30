@@ -1,6 +1,4 @@
-// Faults found by trying to break the calls. Each test says what should happen and fails today:
-// XCTExpectFailure shows the failure without failing the suite, and fails once the fault is
-// fixed. Drop it with the fix.
+// Faults found by trying to break the calls.
 
 import XCTest
 @testable import T3Voice
