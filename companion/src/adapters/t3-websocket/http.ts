@@ -135,6 +135,22 @@ export async function fetchAsset(baseUrl: string, relativeUrl: string): Promise<
   };
 }
 
+/** Sends a picture to a URL from `attachments.createUploadUrl`, signed like those of assets. */
+export async function uploadAsset(
+  baseUrl: string,
+  relativeUrl: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  const response = await fetch(new URL(relativeUrl, baseUrl), {
+    method: "POST",
+    body: bytes,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new T3HttpError(`T3 answered ${response.status} to a picture.`, response.status);
+  }
+}
+
 async function request(baseUrl: string, path: string, init: RequestInit): Promise<WireJson> {
   const url = new URL(path, baseUrl);
   let response: Response;

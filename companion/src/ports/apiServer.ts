@@ -1,7 +1,7 @@
 // The HTTP API as `t3-voice serve` starts it.
 
 import type { PushAddress } from "./deviceAuth.ts";
-import type { AgentRequest, AttachedImage, ImageFile } from "./t3Backend.ts";
+import type { AgentRequest, AttachedImage, Attachment, ImageFile } from "./t3Backend.ts";
 
 export interface ApiServerOptions {
   host: string;
@@ -123,13 +123,22 @@ export interface Threads {
   stop(threadId: string): Promise<void>;
   /** The user is done with the thread. */
   settle(threadId: string): Promise<void>;
-  /** The user's answers to the thread's questions, by question id. */
-  answer(threadId: string, requestId: string, answers: Record<string, string[]>): Promise<void>;
+  /** The user's answers to the thread's questions and their pictures, by question id. */
+  answer(
+    threadId: string,
+    requestId: string,
+    answers: Record<string, string[]>,
+    attachments: Record<string, Attachment[]>,
+  ): Promise<void>;
   decide(threadId: string, requestId: string, decision: "accept" | "decline"): Promise<void>;
   models(): Promise<ModelList>;
   /** A picture a message shows: the `source` of its Markdown image. */
   image(threadId: string, source: string): Promise<ImageFile>;
   attachedImage(id: string): Promise<ImageFile>;
+  /** Takes a picture for a message, a new thread or an answer to come. */
+  attach(name: string, image: ImageFile): Promise<Attachment>;
+  /** The user took the picture out of what they write. */
+  detach(id: string): Promise<void>;
 }
 
 export type ThreadsErrorCode =
@@ -138,6 +147,7 @@ export type ThreadsErrorCode =
   | "unknown_model"
   | "unknown_effort"
   | "invalid_answers"
+  | "invalid_attachment"
   | "no_longer_waits";
 
 export class ThreadsError extends Error {
@@ -253,7 +263,9 @@ export type PendingAgentRequest = { id: string } & (AgentRequest | { type: "answ
 export interface NewMessage {
   /** Chosen by the app, or null: the same one sent again gives the same answer and sends nothing more. */
   commandId: string | null;
+  /** Empty when the pictures say it all. */
   text: string;
+  attachments: Attachment[];
   mode: "queue" | "steer";
   /** The thread's model from this message on; null keeps its own. */
   model: ModelChoice | null;
@@ -264,6 +276,7 @@ export interface NewThread {
   commandId: string | null;
   projectId: string;
   text: string;
+  attachments: Attachment[];
   /** Null for the project's own. */
   model: ModelChoice | null;
 }

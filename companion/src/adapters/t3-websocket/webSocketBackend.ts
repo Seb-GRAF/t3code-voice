@@ -3,7 +3,9 @@
 
 import {
   type AgentRequest,
+  type Attachment,
   type ImageFile,
+  InvalidAttachmentError,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -33,6 +35,7 @@ import {
   fetchWholeThreadProjection,
   issueWebSocketTicket,
   T3HttpError,
+  uploadAsset,
 } from "./http.ts";
 import {
   ConnectionClosedError,
@@ -64,6 +67,8 @@ const METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   subscribeThread: "orchestration.subscribeThread",
   createAssetUrl: "assets.createUrl",
+  createUploadUrl: "attachments.createUploadUrl",
+  deleteAttachment: "attachments.delete",
 };
 
 /** How long a one-off call waits for T3's answer. Pings keep a socket open even when T3 never answers. */
@@ -79,6 +84,8 @@ export interface T3Transport {
   fetchWholeThreadProjection(threadId: string): Promise<WireJson>;
   /** What a URL from `assets.createUrl` serves. */
   fetchAsset(relativeUrl: string): Promise<ImageFile>;
+  /** Sends bytes to a URL from `attachments.createUploadUrl`. */
+  uploadAsset(relativeUrl: string, bytes: Uint8Array): Promise<void>;
 }
 
 export interface WebSocketBackendOptions {
@@ -95,6 +102,7 @@ export function makeHttpTransport(baseUrl: string, token: string): T3Transport {
     fetchDescriptor: () => fetchDescriptor(baseUrl),
     fetchWholeThreadProjection: (threadId) => fetchWholeThreadProjection(baseUrl, token, threadId),
     fetchAsset: (relativeUrl) => fetchAsset(baseUrl, relativeUrl),
+    uploadAsset: (relativeUrl, bytes) => uploadAsset(baseUrl, relativeUrl, bytes),
     openConnection: async () => {
       const ticket = await issueWebSocketTicket(baseUrl, token);
       const url = new URL("/ws", baseUrl);
@@ -206,6 +214,23 @@ export class WebSocketT3Backend implements T3Backend {
     return this.options.transport.fetchAsset(asset.relativeUrl);
   }
 
+  async uploadImage(name: string, { contentType, bytes }: ImageFile): Promise<Attachment> {
+    const picture = {
+      type: "image" as const,
+      name,
+      mimeType: contentType,
+      sizeBytes: bytes.byteLength,
+    };
+    const what = "an address for the picture";
+    const { attachmentId, relativeUrl } = await this.call(METHODS.createUploadUrl, picture, what);
+    await this.options.transport.uploadAsset(relativeUrl, bytes);
+    return { ...picture, id: attachmentId };
+  }
+
+  async deleteUpload(id: string): Promise<void> {
+    await this.call(METHODS.deleteAttachment, { attachmentId: id }, "the picture's removal");
+  }
+
   async readRequest(threadId: string, requestId: string): Promise<AgentRequest | null> {
     return toAgentRequest(await this.recentProjection(threadId), requestId);
   }
@@ -312,7 +337,14 @@ export class WebSocketT3Backend implements T3Backend {
   /** One request, sent once. Commands go through `command`, which can send it again. */
   private async call(tag: string, payload: unknown, what: string): Promise<WireJson> {
     const connection = await this.connection();
-    return withTimeout(connection.request(tag, payload), what);
+    try {
+      return await withTimeout(connection.request(tag, payload), what);
+    } catch (error) {
+      if (error instanceof RpcError && error.causeName === "AttachmentClaimError") {
+        throw new InvalidAttachmentError();
+      }
+      throw error;
+    }
   }
 
   /**

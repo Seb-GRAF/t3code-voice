@@ -5,7 +5,7 @@ import { T3HttpError } from "../../../../src/adapters/t3-websocket/http.ts";
 import { RpcError } from "../../../../src/adapters/t3-websocket/rpcConnection.ts";
 import { WebSocketT3Backend } from "../../../../src/adapters/t3-websocket/webSocketBackend.ts";
 import type { ShellEvent, ThreadEvent } from "../../../../src/ports/t3Backend.ts";
-import { T3IncompatibleError } from "../../../../src/ports/t3Backend.ts";
+import { InvalidAttachmentError, T3IncompatibleError } from "../../../../src/ports/t3Backend.ts";
 import { FakeTransport, settle, shellSnapshot, wireProject, wireThread } from "./fakes.ts";
 
 function makeBackend(transport: FakeTransport) {
@@ -514,6 +514,7 @@ describe("commands", () => {
       effort: { id: "effort", value: "low" },
       runtimeMode: "auto-accept-edits",
       prompt: "Corriger les tests des Reviews",
+      attachments: [],
       workspace: { type: "new_worktree", baseBranch: "master" },
     });
 
@@ -558,6 +559,7 @@ describe("commands", () => {
       effort: null,
       runtimeMode: "full-access",
       prompt: "x",
+      attachments: [],
       workspace: { type: "project_folder" },
     });
 
@@ -579,6 +581,7 @@ describe("commands", () => {
       effort: null,
       runtimeMode: "full-access",
       prompt: "x",
+      attachments: [],
       workspace: { type: "project_folder" },
     });
 
@@ -603,6 +606,7 @@ describe("commands", () => {
         effort: null,
         runtimeMode: "full-access",
         prompt: "x",
+        attachments: [],
         workspace: { type: "project_folder" },
       }),
       /thread id/,
@@ -611,7 +615,7 @@ describe("commands", () => {
 
   test("sendMessage: queue lets T3 run it after the current turn, steer delivers it now", async () => {
     const { backend, connection } = await connected();
-    const base = { threadId: "t1", text: "Ajoute un test", model: null };
+    const base = { threadId: "t1", text: "Ajoute un test", attachments: [], model: null };
 
     await backend.sendMessage({ ...base, commandId: "c1", messageId: "m1", mode: "queue" });
     await backend.sendMessage({ ...base, commandId: "c2", messageId: "m2", mode: "steer" });
@@ -655,6 +659,7 @@ describe("commands", () => {
       threadId: "t1",
       messageId: "m1",
       text: "Continue",
+      attachments: [],
       mode: "queue",
       model: {
         providerInstanceId: "claudeAgent",
@@ -1078,5 +1083,40 @@ describe("readAttachedImage", () => {
 
     assert.deepEqual(await backend.readAttachedImage("a1"), image);
     assert.equal(await backend.readAttachedImage("a2"), null);
+  });
+});
+
+describe("uploadImage", () => {
+  test("sends the picture to the address T3 gives, and a message T3 refuses it for says so", async () => {
+    const transport = new FakeTransport();
+    transport.prepare = (connection) => {
+      connection.answer = (tag) => {
+        if (tag === "attachments.createUploadUrl") {
+          return { attachmentId: "pending-1", relativeUrl: "/api/uploads/signed", expiresAt: 0 };
+        }
+        throw new RpcError("Attachment 'a.jpg' cannot be sent.", "AttachmentClaimError");
+      };
+    };
+    const backend = makeBackend(transport);
+    const bytes = new Uint8Array([1, 2, 3]);
+
+    const attachment = await backend.uploadImage("a.jpg", { contentType: "image/jpeg", bytes });
+
+    const picture = { type: "image", name: "a.jpg", mimeType: "image/jpeg", sizeBytes: 3 };
+    assert.deepEqual(attachment, { ...picture, id: "pending-1" });
+    assert.deepEqual(transport.lastConnection().requests[0]?.payload, picture);
+    assert.deepEqual(transport.uploads.get("/api/uploads/signed"), bytes);
+    await assert.rejects(
+      backend.sendMessage({
+        commandId: "c1",
+        threadId: "t1",
+        messageId: "m1",
+        text: "",
+        attachments: [attachment],
+        mode: "queue",
+        model: null,
+      }),
+      InvalidAttachmentError,
+    );
   });
 });

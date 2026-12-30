@@ -26,7 +26,9 @@ import type {
 } from "../../src/ports/summarizer.ts";
 import {
   type AgentRequest,
+  type Attachment,
   type ImageFile,
+  InvalidAttachmentError,
   type LaunchThreadRequest,
   type Project,
   type ReadThreadOptions,
@@ -191,6 +193,20 @@ export class FakeT3Backend implements T3Backend {
   async readAttachedImage(id: string) {
     return this.attachedImages.get(id) ?? null;
   }
+  /** Pictures no message took yet, by id. */
+  readonly uploads = new Map<string, ImageFile>();
+  async uploadImage(name: string, image: ImageFile): Promise<Attachment> {
+    const id = `pending-${this.uploads.size}`;
+    this.uploads.set(id, image);
+    const { contentType, bytes } = image;
+    return { type: "image", id, name, mimeType: contentType, sizeBytes: bytes.length };
+  }
+  async deleteUpload(id: string) {
+    this.uploads.delete(id);
+  }
+  private checkUploads(attachments: Attachment[]) {
+    if (!attachments.every(({ id }) => this.uploads.has(id))) throw new InvalidAttachmentError();
+  }
   /** What pending requests ask, by request id. */
   readonly requests = new Map<string, AgentRequest>();
   async readRequest(_threadId: string, requestId: string) {
@@ -206,11 +222,13 @@ export class FakeT3Backend implements T3Backend {
   }
   async launchThread(request: LaunchThreadRequest) {
     if (this.launchGate !== null) await this.launchGate;
+    this.checkUploads(request.attachments);
     this.record({ type: "launch", ...request });
     this.launched++;
     return { threadId: `launched-${this.launched}` };
   }
   async sendMessage(request: SendMessageRequest) {
+    this.checkUploads(request.attachments);
     this.record({ type: "send", ...request });
   }
   async cancelQueuedMessage(commandId: string, threadId: string, messageId: string) {

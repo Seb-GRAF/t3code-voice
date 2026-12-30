@@ -95,7 +95,7 @@ export class ThreadLauncher {
       ({ threadId } = await this.options.backend.launchThread({
         ...launch,
         commandId,
-        title: launch.prompt.slice(0, TITLE_LENGTH),
+        title: launch.prompt.trim().slice(0, TITLE_LENGTH) || "Photo",
         workspace,
       }));
     } catch (error) {

@@ -131,12 +131,20 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   `{"instanceId", "model", "effort"}`, or null for the project's own. It answers `201`
   `{"threadId"}`. When another agent works in the project folder, the thread gets its own
   worktree, or shares the folder when the project is not a git repository.
+- `POST /attachments?name=` takes a photo, for a message, a new thread or an answer to come.
+  The body is the JPEG itself, 10 MiB at most, with `content-type: image/jpeg`. The companion
+  hands it to T3 and keeps nothing. It answers `201` with the attachment to send back as it is:
+  `{"type": "image", "id", "name", "mimeType", "sizeBytes"}`; `413` `too_large`, or `400`
+  `invalid_attachment` for another type. `DELETE /attachments/:id` drops one that was not sent.
 - `POST /threads/:id/messages` writes to a thread. Body `{"text", "mode", "model"}`: `mode` is
   `queue` or `steer`, and a `model` that is not null is the thread's from then on.
 - Both of these can hold a `commandId`, a new UUID the app keeps to try again: the same one
-  starts one thread or sends one message, and gets the same answer.
+  starts one thread or sends one message, and gets the same answer. They can also hold
+  `attachments`, a list, and `text` may then be empty. `400` `invalid_attachment` when T3 no
+  longer has one: it drops those that wait too long.
 - `POST /threads/:id/requests/:requestId` answers what the agent asks: `{"answers":
-  {"<question id>": ["..."]}}` or `{"decision": "accept" | "decline"}`. `409`
+  {"<question id>": ["..."]}, "attachments": {"<question id>": [...]}}`, where a question with
+  attachments needs no answer, or `{"decision": "accept" | "decline"}`. `409`
   `no_longer_waits` when it was answered elsewhere.
 - `POST /threads/:id/stop` stops the agent; `POST /threads/:id/settle` puts the thread away.
 

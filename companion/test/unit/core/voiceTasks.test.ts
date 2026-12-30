@@ -184,6 +184,7 @@ describe("start_task", () => {
         effort: null,
         runtimeMode: "auto-accept-edits",
         prompt: "Corriger les tests des Reviews",
+        attachments: [],
         workspace: { type: "project_folder" },
       },
     ]);
@@ -785,6 +786,7 @@ describe("send_message", () => {
         threadId: "t1",
         messageId: "id-2",
         text: "Ajoute un test pour le cas vide",
+        attachments: [],
         mode: "queue",
         model: null,
       },
@@ -1114,7 +1116,12 @@ describe("the agents' questions and permission requests", () => {
       answers: [["sqlite"]],
     });
     assert.deepEqual(backend.commands, [
-      { type: "respond", threadId: "t1", requestId: "r1", response: { answers: { q1: "lite" } } },
+      {
+        type: "respond",
+        threadId: "t1",
+        requestId: "r1",
+        response: { answers: { q1: "lite" }, attachments: {} },
+      },
     ]);
   });
 
@@ -1128,7 +1135,7 @@ describe("the agents' questions and permission requests", () => {
         type: "respond",
         threadId: "t1",
         requestId: "r1",
-        response: { answers: { q1: "MySQL", q2: ["pg", "lite"] } },
+        response: { answers: { q1: "MySQL", q2: ["pg", "lite"] }, attachments: {} },
       },
     ]);
   });

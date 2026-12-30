@@ -207,6 +207,7 @@ export class VoiceTasks {
           effort: launch.effort,
           runtimeMode: launch.runtimeMode,
           prompt,
+          attachments: [],
         },
         place,
       ));
@@ -273,6 +274,7 @@ export class VoiceTasks {
         threadId: thread.id,
         messageId,
         text: message,
+        attachments: [],
         mode,
         model: null,
       });
@@ -540,7 +542,7 @@ export class VoiceTasks {
     return this.respond(
       "answer_request",
       waiting,
-      { answers },
+      { answers, attachments: {} },
       { status: "answered", task: name, answers: said },
     );
   }

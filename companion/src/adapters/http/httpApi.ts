@@ -48,9 +48,9 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       response.end();
     });
   });
-  // Slow clients must not hold connections open.
+  // Slow clients must not hold connections open, but a photo takes a while on a poor network.
   server.headersTimeout = 10_000;
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 120_000;
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
