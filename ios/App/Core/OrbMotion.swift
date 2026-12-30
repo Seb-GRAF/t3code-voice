@@ -240,15 +240,15 @@ struct OrbMotion {
     /// The knot of a thread, on its orbit around the ball.
     struct Knot {
         let id: String
-        fileprivate(set) var waits: Bool
+        var waits: Bool
         /// Which of the places it has.
-        fileprivate var slot: Int
+        var slot: Int
         /// Its thread is over: the ball winds it in.
         fileprivate var isOver = false
         /// The angle, and how far it is from the ball: 0 in it, 1 on the orbit.
-        fileprivate var orbit: Spring<SIMD2<Float>>
+        var orbit: Spring<SIMD2<Float>>
         /// From 0 while it runs to 1 while it waits.
-        fileprivate(set) var warmth: Float
+        var warmth: Float
         fileprivate(set) var place = SIMD2<Float>(0, 0)
         fileprivate(set) var size: Float = 0
         fileprivate(set) var isPressed = false
