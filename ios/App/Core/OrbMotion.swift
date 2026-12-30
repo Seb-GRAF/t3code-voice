@@ -510,7 +510,11 @@ struct OrbMotion {
         uniforms.pull = pull.value * uniforms.motion
 
         // The finger holds the silk. Then the ball goes on by itself, and slows down.
-        if finger == nil { turning *= exp(-1.5 * seconds) } else { turning += (dragged / seconds - turning) * (1 - exp(-28 * seconds)) }
+        if finger == nil {
+            turning *= exp(-1.5 * seconds)
+        } else if seconds > 0 {
+            turning += (dragged / seconds - turning) * (1 - exp(-28 * seconds))
+        }
         dragged = SIMD2(0, 0)
         let turn = turning * seconds * uniforms.motion, angle = length(turn)
         turns += angle

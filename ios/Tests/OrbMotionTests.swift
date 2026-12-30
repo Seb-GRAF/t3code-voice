@@ -137,6 +137,13 @@ final class OrbMotionTests: XCTestCase {
         XCTAssertEqual(motion.pace, .calm)
     }
 
+    func testAFingerOnAFrameThatTakesNoTimeDoesNotLoseTheBall() {
+        motion.press(at: SIMD2(0, 0))
+        motion.advance(0, size: SIMD2(800, 800), dark: true)
+        run(0.1)
+        XCTAssertEqual(motion.turns, 0)
+    }
+
     func testReduceMotionKeepsTheBallWound() {
         motion.reduceMotion = true
         motion.mood = .searching(lost: false)
