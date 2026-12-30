@@ -129,10 +129,11 @@ enum CharacterRenderer {
     }
 
     /// The character at rest, drawn once.
-    static func picture(_ colour: CharacterColour, side: Int, dark: Bool) async -> CGImage {
+    static func picture(_ style: CharacterStyle, side: Int, dark: Bool) async -> CGImage {
         var orb = OrbMotion()
-        orb.character.colour = colour
-        orb.advance(0, size: SIMD2(Float(side), Float(side)), dark: dark)
+        orb.character.style = style
+        // After two seconds a curious one looks elsewhere.
+        for _ in 0..<120 { orb.advance(1 / 60, size: SIMD2(Float(side), Float(side)), dark: dark) }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
         descriptor.usage = .renderTarget
         let texture = device.makeTexture(descriptor: descriptor)!, commands = OrbRenderer.queue.makeCommandBuffer()!

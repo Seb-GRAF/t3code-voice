@@ -125,7 +125,7 @@ private struct CallOrb: View {
         OrbView(
             mood: mood,
             matter: settings.orbMatter,
-            characterColour: settings.characterColour,
+            character: settings.character,
             acting: session.acting || session.answerDue,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
             others: max(0, around.count - OrbMotion.places.count),

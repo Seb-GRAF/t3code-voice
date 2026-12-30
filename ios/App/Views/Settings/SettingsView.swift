@@ -108,7 +108,7 @@ private struct OrbMatters: View {
                 let isChosen = matter == settings.orbMatter
                 Button { settings.orbMatter = matter } label: {
                     HStack(spacing: 16) {
-                        OrbView(mood: .rest, matter: matter, characterColour: settings.characterColour)
+                        OrbView(mood: .rest, matter: matter, character: settings.character)
                             .frame(width: 44 * OrbView.margin, height: 44 * OrbView.margin)
                             .frame(width: 44, height: 44)
                             .allowsHitTesting(false)
