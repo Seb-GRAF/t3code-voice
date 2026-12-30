@@ -51,8 +51,7 @@ final class BreakageTests: XCTestCase {
 
         await controller.start()
 
-        XCTExpectFailure("The app only writes the reason on its screen.")
-        XCTAssertFalse(feedback.sounds.isEmpty)
+        XCTAssertEqual(feedback.sounds, [.gaveUp])
     }
 
     func testACallTheCompanionClosesIsHeard() async {

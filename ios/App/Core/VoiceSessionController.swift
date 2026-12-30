@@ -159,7 +159,7 @@ enum SessionSound {
     case microphoneClosed
     /// The connection dropped, and the app tries to get it back.
     case lost
-    /// The app could not get the connection back.
+    /// The call did not start, or ended without the user.
     case gaveUp
 }
 
@@ -280,7 +280,7 @@ final class VoiceSessionController {
         } catch {
             // Once ended, `finish` already closed what it could.
             guard isCurrent(call) else { return }
-            await finish(.error(SessionFailure(error)))
+            await giveUp(call, SessionFailure(error))
         }
     }
 
@@ -448,7 +448,7 @@ final class VoiceSessionController {
             if state.isLive {
                 await reconnect(call)
             } else if state == .connecting {
-                await finish(.error(.lost))
+                await giveUp(call, .lost)
             }
         case .headsetLost:
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
@@ -508,8 +508,14 @@ final class VoiceSessionController {
             }
         }
         guard self.lostAt == lostAt else { return }
+        await giveUp(call, failure)
+    }
+
+    /// The iPhone can be in a pocket: the user hears that there is no call, then sees why.
+    private func giveUp(_ call: VoiceCall, _ failure: SessionFailure) async {
         feedback.play(.gaveUp)
         await sleep(1)
+        guard call === self.call else { return }
         await finish(.error(failure))
     }
 
