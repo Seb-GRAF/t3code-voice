@@ -150,6 +150,8 @@ struct OrbMotion {
     var tilt = SIMD2<Float>(0, 0)
 
     private(set) var uniforms = OrbUniforms()
+    /// Its body, when it is a character.
+    var character = CharacterMotion()
     private var pull = Spring<SIMD2<Float>>()
     /// How much larger the ball is, on both axes.
     private var shape = Spring<SIMD2<Float>>()
@@ -461,6 +463,9 @@ struct OrbMotion {
             hit(from: arrival, strength: 1.8)
             beat(0.35)
         }
+        var character = character
+        character.advance(seconds, with: self)
+        self.character = character
     }
 
     /// Follows the voices, keeps their last half second, and finds the loud syllables.

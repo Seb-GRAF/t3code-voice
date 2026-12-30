@@ -142,4 +142,28 @@ final class OrbMotionTests: XCTestCase {
         motion.mood = .searching(lost: false)
         XCTAssertTrue(run(2).allSatisfy { $0.unwind == 0 })
     }
+
+    func testTheCharacterListensToTheUserWhateverWaits() {
+        motion.threads = [OrbThread(id: "a", waits: true)]
+        motion.mood = .microphoneClosed
+        run(1)
+        XCTAssertEqual(motion.character.feeling, .waiting)
+
+        motion.mood = .microphoneOpen
+        run(1)
+        XCTAssertEqual(motion.character.feeling, .listening)
+    }
+
+    func testTheCharacterGoesAroundWithTheFingerThenFacesTheUserAgain() {
+        motion.press(at: SIMD2(0, 0))
+        for step in 1...20 {
+            motion.drag(to: SIMD2(0, 0), distance: SIMD2(0.15 * Float(step), 0), step: SIMD2(0.15, 0))
+            run(1 / 120)
+        }
+        XCTAssertLessThan(motion.character.uniforms.turned.columns.2.z, 0)
+
+        motion.letGo()
+        run(6)
+        XCTAssertGreaterThan(motion.character.uniforms.turned.columns.2.z, 0.9)
+    }
 }

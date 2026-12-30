@@ -1,11 +1,11 @@
 import MetalKit
 import os
 
-/// Draws the orb: see Orb.metal and Glass.metal.
+/// Draws the orb: see Orb.metal and Glass.metal, and `CharacterRenderer`.
 enum OrbRenderer {
     static let device = MTLCreateSystemDefaultDevice()!
-    private static let queue = device.makeCommandQueue()!
-    private static let library = device.makeDefaultLibrary()!
+    static let queue = device.makeCommandQueue()!
+    static let library = device.makeDefaultLibrary()!
     private typealias Pipelines = [String: MTLRenderPipelineState]
     private static let built = OSAllocatedUnfairLock<[OrbMatter: Pipelines]>(uncheckedState: [:])
     private static let building = OSAllocatedUnfairLock<Set<OrbMatter>>(initialState: [])
@@ -15,6 +15,7 @@ enum OrbRenderer {
         switch matter {
         case .silk: ["orbLight": "orbCorner", "orbThreadSilk": "orbThread", "orbBall": "orbCorner", "orbKnotSilk": "orbKnot"]
         case .glass: ["orbGlass": "orbGlassCorner"]
+        case .character: [:]
         }
     }
 
@@ -24,6 +25,7 @@ enum OrbRenderer {
         if building.withLock({ $0.insert(matter).inserted }) {
             DispatchQueue.global(qos: .userInitiated).async {
                 let pipelines = Dictionary(uniqueKeysWithValues: functions(of: matter).map { ($0, pipeline($1, $0)) })
+                if matter == .character { CharacterRenderer.prepare() }
                 built.withLockUnchecked { $0[matter] = pipelines }
             }
         }
@@ -45,6 +47,7 @@ enum OrbRenderer {
     }
 
     static func draw(_ motion: OrbMotion, as matter: OrbMatter, in drawable: CAMetalDrawable) {
+        if matter == .character { return CharacterRenderer.draw(motion, in: drawable) }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
@@ -96,6 +99,7 @@ enum OrbRenderer {
         switch matter {
         case .silk: drawSilk()
         case .glass: drawGlass()
+        case .character: break
         }
         encoder.endEncoding()
         commands.present(drawable)
