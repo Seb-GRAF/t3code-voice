@@ -72,6 +72,8 @@ struct WritingField: View {
                         .transition(Self.onceThereIsRoom)
                 }
             }
+            // The photos would take half of the height.
+            .layoutPriority(1)
         }
         .contentShape(.rect)
         .onTapGesture { writing = true }
