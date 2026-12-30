@@ -1,70 +1,51 @@
 import PhotosUI
 import SwiftUI
 
-/// The ways to add photos to what the user writes: the camera, the library, and the clipboard.
+/// The ways to add photos to what the user writes. They can also paste one into the text field.
 struct AddPhotos: View {
-    /// No more than this fits in one message.
-    static let most = 4
-    @Binding var photos: [Photo]
-    @Binding var opened: Origin?
-    @State private var clipboard: Int?
-    /// The picture that the user pasted already.
-    @State private var pasted: Int?
-
+    /// What opens over the app.
     enum Origin { case camera, library }
 
-    @Environment(ThreadStore.self) private var store
-    @Environment(\.scenePhase) private var scenePhase
+    /// No more than this fits over the text.
+    static let most = 4
+    let count: Int
+    @Binding var opened: Origin?
 
     var body: some View {
-        HStack(spacing: 6) {
-            Menu {
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Prendre une photo", systemImage: "camera") { opened = .camera }
-                }
-                Button("Choisir des photos", systemImage: "photo.on.rectangle") { opened = .library }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(Color.ink)
-                    .frame(width: 40, height: 40)
-                    .background(Color.ink.opacity(0.05), in: .circle)
-                    .contentShape(.circle.inset(by: -4))
+        Menu {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("Prendre une photo", systemImage: "camera") { opened = .camera }
             }
-            .menuOrder(.fixed)
-            .accessibilityLabel("Ajouter une photo")
-            if clipboard != nil, clipboard != pasted {
-                // Apple's own button: iOS does not ask each time.
-                PasteButton(supportedContentTypes: [.image]) { providers in
-                    pasted = clipboard
-                    photos += providers.prefix(Self.most - photos.count).map { provider in store.photo { await provider.imageData() } }
-                }
-                .labelStyle(.iconOnly)
-                .buttonBorderShape(.circle)
-                .tint(Color.yours)
-                .transition(.scale(scale: 0.4).combined(with: .opacity))
-            }
+            Button("Choisir des photos", systemImage: "photo.on.rectangle") { opened = .library }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Color.ink)
+                .frame(width: 40, height: 40)
+                .background(Color.ink.opacity(0.05), in: .circle)
+                .contentShape(.circle.inset(by: -4))
         }
-        .disabled(photos.count >= Self.most)
-        .opacity(photos.count < Self.most ? 1 : 0.4)
-        .onAppear(perform: lookAtClipboard)
-        .onChange(of: scenePhase) { if scenePhase == .active { lookAtClipboard() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in lookAtClipboard() }
-        .animation(.snappy(duration: 0.25), value: clipboard)
-        .animation(.snappy(duration: 0.25), value: pasted)
-    }
-
-    private func lookAtClipboard() {
-        clipboard = UIPasteboard.general.hasImages ? UIPasteboard.general.changeCount : nil
+        .menuOrder(.fixed)
+        .disabled(count >= Self.most)
+        .opacity(count < Self.most ? 1 : 0.4)
+        .accessibilityLabel("Ajouter une photo")
     }
 }
 
-private extension NSItemProvider {
-    func imageData() async -> Data? {
-        await withCheckedContinuation { continuation in
-            _ = loadDataRepresentation(for: .image) { data, _ in continuation.resume(returning: data) }
-        }
+struct PastedPicture: Transferable {
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { PastedPicture(data: $0) }
+    }
+}
+
+extension View {
+    /// « Coller » in the menu of the text field, and over the keyboard. Before iOS 27, a field takes only text.
+    @ViewBuilder
+    func onPastedPictures(perform action: @escaping ([PastedPicture]) -> Void) -> some View {
+        if #available(iOS 27, *) { pasteDestination(action: action) } else { self }
     }
 }
 

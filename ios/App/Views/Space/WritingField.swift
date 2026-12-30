@@ -31,6 +31,7 @@ struct WritingField: View {
                     .foregroundStyle(Color.ink)
                     .tint(Color.yours)
                     .submitLabel(field == .search ? .search : .return)
+                    .onPastedPictures(perform: paste)
                     .padding(.leading, 18)
                     .padding(.trailing, isRoomy || space.choosesModel ? 18 : (hasChip ? chipWidth : 0) + (button == nil ? 14 : 56))
                     .padding(.top, 15)
@@ -40,7 +41,7 @@ struct WritingField: View {
                     .opacity(space.choosesModel ? 0 : 1)
                 HStack(spacing: 6) {
                     if isRoomy {
-                        AddPhotos(photos: photos, opened: $origin)
+                        AddPhotos(count: photos.wrappedValue.count, opened: $origin)
                             .opacity(space.choosesModel ? 0 : 1)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     }
@@ -134,14 +135,15 @@ struct WritingField: View {
 
     @ViewBuilder
     private var chips: some View {
+        let choosesTurn = space.field == .thread && space.thread?.isRunning == true && !isEmpty
         HStack(spacing: 6) {
-            if space.field == .thread, space.thread?.isRunning == true, !isEmpty {
+            if choosesTurn {
                 Button { steers.toggle() } label: { Text(steers ? "Tout de suite" : "Après ce tour").modifier(ChipText()) }
                     .buttonStyle(ChipStyle())
                     .accessibilityHint("Change quand l'agent reçoit le message")
             }
             if let choice = space.model(in: store.catalog) {
-                ModelChip(choice: choice, catalog: store.catalog, isOpen: space.choosesModel, isShort: !isRoomy) {
+                ModelChip(choice: choice, catalog: store.catalog, isOpen: space.choosesModel, isShort: !isRoomy || choosesTurn) {
                     space.pressesModelChip = $0
                 } action: {
                     space.showModels(!space.choosesModel)
@@ -165,6 +167,12 @@ struct WritingField: View {
             }
         }
         return nil
+    }
+
+    private func paste(_ pictures: [PastedPicture]) {
+        photos.wrappedValue += pictures.prefix(AddPhotos.most - photos.wrappedValue.count).map { picture in
+            store.photo { picture.data }
+        }
     }
 
     private func open(_ photo: Photo, from frame: CGRect) {

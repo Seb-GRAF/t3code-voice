@@ -146,15 +146,17 @@ struct OutgoingView: View {
     }
 
     private var wait: some View {
-        VStack(alignment: .trailing, spacing: 2) {
+        VStack(alignment: .trailing, spacing: 0) {
             // How old it is changes while it waits.
             TimelineView(.everyMinute) { _ in
                 Text(reason).multilineTextAlignment(.trailing)
             }
             HStack(spacing: 24) {
-                Button("Annuler") { thread.cancel(message) }.foregroundStyle(message.needsUser ? Color.inkSoft : .yours)
+                Button { thread.cancel(message) } label: { Text("Annuler").frame(minHeight: 44).contentShape(.rect) }
+                    .foregroundStyle(message.needsUser ? Color.inkSoft : .yours)
                 if message.needsUser {
-                    Button("Envoyer") { Task { await thread.sendAgain(message) } }.foregroundStyle(Color.yours)
+                    Button { Task { await thread.sendAgain(message) } } label: { Text("Envoyer").frame(minHeight: 44).contentShape(.rect) }
+                        .foregroundStyle(Color.yours)
                 }
             }
             .fontWeight(.semibold)

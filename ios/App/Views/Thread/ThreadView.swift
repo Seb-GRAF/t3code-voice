@@ -154,7 +154,8 @@ private struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Group {
                         ForEach(thread.outgoing) { OutgoingView(thread: thread, message: $0, onPicture: show) }
-                        if case let .lost(message) = thread.status {
+                        // A message that waits says it already.
+                        if case let .lost(message) = thread.status, !thread.outgoing.contains(where: { $0.delay != nil }) {
                             Label(message, systemImage: "wifi.slash").font(.subheadline).foregroundStyle(Color.broken)
                         }
                     }
