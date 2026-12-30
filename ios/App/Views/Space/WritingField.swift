@@ -24,6 +24,7 @@ struct WritingField: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 14)
                     .opacity(space.choosesModel ? 0 : 1)
+                    .transition(Self.onceThereIsRoom)
             }
             ZStack(alignment: .bottom) {
                 TextField(placeholder, text: text, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical)
@@ -68,16 +69,14 @@ struct WritingField: View {
                         .padding(15)
                         .opacity(space.choosesModel ? 0 : 1)
                         .id(thread.id)
-                        // Once the text has made room for it.
-                        .transition(.asymmetric(
-                            insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
-                            removal: .opacity.animation(.easeOut(duration: 0.12))
-                        ))
+                        .transition(Self.onceThereIsRoom)
                 }
             }
         }
         .contentShape(.rect)
         .onTapGesture { writing = true }
+        // What comes with a taller field stays hidden until the glass is there.
+        .clipShape(.rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: SpaceLayout.bar / 2, style: .continuous))
         .animation(.snappy(duration: 0.25), value: text.wrappedValue.isEmpty)
         .animation(Space.spring, value: photos.wrappedValue)
@@ -93,6 +92,12 @@ struct WritingField: View {
             writing = false
         }
     }
+
+    /// The text moves aside first.
+    private static let onceThereIsRoom = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+        removal: .opacity.animation(.easeOut(duration: 0.12))
+    )
 
     /// Text on its own lines, and the choices under it.
     private var isRoomy: Bool {
