@@ -41,7 +41,7 @@ struct NewThreadView: View {
                 let isChosen = project == draft.project
                 Button {
                     // The new project has its own model.
-                    space.newThread = NewThread(project: project, text: draft.text)
+                    space.newThread = NewThread(project: project, text: draft.text, photos: draft.photos)
                 } label: {
                     HStack {
                         Text(project.title).lineLimit(1)

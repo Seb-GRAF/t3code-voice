@@ -118,7 +118,7 @@ private struct QuestionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            AskedText(text: question.text, step: step, count: count) { thread.answers?.undo() }
+            AskedText(text: question.text, step: step, count: count) { thread.goBack() }
                 .padding(.bottom, 4)
             ForEach(offersAnswers ? question.options : [], id: \.value) { option in
                 Button {
@@ -168,7 +168,7 @@ private struct DecisionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AskedText(text: decision, step: step, count: count) { thread.decisions?.undo() }
+            AskedText(text: decision, step: step, count: count) { thread.goBack() }
             if !offersAnswers {
                 EmptyView()
             } else if decision.hasSuffix("?") {

@@ -17,6 +17,8 @@ struct HTTPStream {
 /// Sends one HTTP request. The real one is URLSession; tests use a fake.
 protocol HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse
+    /// Tells on the way how much of the body has left, from 0 to 1.
+    func upload(_ body: Data, with request: URLRequest, onProgress: @escaping (Double) -> Void) async throws -> HTTPResponse
     func stream(_ request: URLRequest) async throws -> HTTPStream
 }
 
@@ -59,6 +61,11 @@ func companionMessage(for error: Error) -> String {
     case let .unexpected(status)?: "Le companion a répondu une erreur (\(status))."
     default: "Le companion ne répond pas."
     }
+}
+
+/// The same request can work a little later, when the companion or T3 answers again.
+func canWorkLater(_ error: Error) -> Bool {
+    error is URLError || error as? CompanionError == .unreachable || error as? CompanionError == .t3Unavailable
 }
 
 func waitingTime(_ seconds: Int?) -> String {

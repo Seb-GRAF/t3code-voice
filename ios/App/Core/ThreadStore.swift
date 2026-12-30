@@ -33,6 +33,8 @@ final class ThreadStore {
     private var older: String?
     private var loadedCatalog: ModelCatalog?
     private var loadsOlder = false
+    /// The thread that the last try could not start.
+    private var lastStart: ThreadStart?
     /// Kept for as long as the app runs: a thread opens at once the second time, with the text
     /// the user was writing.
     private var opened: [String: OpenThread] = [:]
@@ -44,20 +46,23 @@ final class ThreadStore {
     private let settings: AppSettings
     /// The companion refused this iPhone: only pairing again helps.
     private let onUnauthorized: @MainActor () async -> Void
-    private let sleep: (TimeInterval) async -> Void
+    let sleep: (TimeInterval) async -> Void
+    let now: () -> Date
 
     init(
         client: CompanionClient,
         authenticator: Authenticator,
         settings: AppSettings,
         onUnauthorized: @escaping @MainActor () async -> Void,
-        sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+        sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
+        now: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.authenticator = authenticator
         self.settings = settings
         self.onUnauthorized = onUnauthorized
         self.sleep = sleep
+        self.now = now
     }
 
     /// The user's own model for new threads replaces each project's.
@@ -226,7 +231,7 @@ final class ThreadStore {
     /// Reads a thread as it is now, before the user opens it.
     func readAhead(_ thread: ThreadItem, now: Date = Date()) async {
         guard needsReading(thread, now: now) else { return }
-        await open(thread.id).read()
+        try? await open(thread.id).read()
         // Also when it could not be read: the next one has its turn.
         readAhead[thread.id] = (thread.updatedAt, now)
     }
@@ -238,12 +243,29 @@ final class ThreadStore {
     }
 
     /// The id of the new thread, or nil when it could not start.
-    func start(in project: ModelCatalog.Project, text: String, model: ModelChoice?) async -> String? {
+    func start(in project: ModelCatalog.Project, text: String, photos: [Photo], model: ModelChoice?) async -> String? {
         var id: String?
         await attempt {
-            id = try await client.startThread(projectId: project.id, text: text, model: model ?? newThreadModel)
+            var start = ThreadStart(
+                id: lastStart?.id ?? "",
+                projectId: project.id,
+                text: text,
+                attachments: try await photos.attachments,
+                model: model ?? newThreadModel
+            )
+            // The last try can have started this thread without its answer: only another one has another id.
+            if start != lastStart { start.id = UUID().uuidString }
+            lastStart = start
+            try await client.startThread(start)
+            (id, lastStart) = (start.id, nil)
         }
         return id
+    }
+
+    /// The photo of a picture that the user took, chose or pasted. Nil when it is not a picture.
+    func photo(from data: Data) async -> Photo? {
+        guard let jpeg = await photoJPEG(from: data) else { return nil }
+        return Photo(jpeg: jpeg, client: client, sleep: sleep)
     }
 
     func settle(_ id: String) async {
@@ -261,9 +283,13 @@ final class ThreadStore {
             try await action()
             return true
         } catch {
-            if await !isRefused(error) { problem = companionMessage(for: error) }
+            await tell(error)
             return false
         }
+    }
+
+    func tell(_ error: Error) async {
+        if await !isRefused(error) { problem = companionMessage(for: error) }
     }
 
     func isRefused(_ error: Error) async -> Bool {

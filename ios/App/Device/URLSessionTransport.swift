@@ -16,6 +16,12 @@ struct URLSessionTransport: HTTPTransport {
         return HTTPResponse(status: status, headers: headers, body: data)
     }
 
+    func upload(_ body: Data, with request: URLRequest, onProgress: @escaping (Double) -> Void) async throws -> HTTPResponse {
+        let (data, response) = try await Self.session.upload(for: request, from: body, delegate: UploadProgress(onProgress: onProgress))
+        let (status, headers) = try Self.head(of: response)
+        return HTTPResponse(status: status, headers: headers, body: data)
+    }
+
     func stream(_ request: URLRequest) async throws -> HTTPStream {
         let (bytes, response) = try await Self.session.bytes(for: request)
         let (status, headers) = try Self.head(of: response)
@@ -50,5 +56,23 @@ struct URLSessionTransport: HTTPTransport {
             if let name = name as? String, let value = value as? String { headers[name.lowercased()] = value }
         }
         return (http.statusCode, headers)
+    }
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    private let onProgress: (Double) -> Void
+
+    init(onProgress: @escaping (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        onProgress(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
     }
 }

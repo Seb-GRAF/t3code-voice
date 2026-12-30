@@ -99,7 +99,7 @@ struct OutgoingView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            UserBubble(text: message.text).opacity(message.messageId == nil ? 0.55 : 1)
+            UserBubble(text: message.text).opacity(message.isTaken ? 1 : 0.55)
             if message.waitsForTurn {
                 Text("Partira après ce tour").font(.caption).foregroundStyle(Color.inkSoft)
             }

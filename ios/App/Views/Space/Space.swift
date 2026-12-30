@@ -324,6 +324,7 @@ struct NewThread {
     /// Nil is the project's own model, else T3's.
     var model: ModelChoice?
     var text = ""
+    var photos: [Photo] = []
 }
 
 /// The pictures of a thread on the whole screen.

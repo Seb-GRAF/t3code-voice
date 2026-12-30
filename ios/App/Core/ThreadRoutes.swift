@@ -48,16 +48,30 @@ extension CompanionClient {
         }
     }
 
-    /// The id the message will have in the thread.
-    func send(_ text: String, to threadId: String, mode: SendMode, model: ModelChoice?) async throws -> String {
-        let answer = try await post("\(address(of: threadId))/messages", NewMessage(text: text, mode: mode, model: model))
-        return try JSONDecoder().decode(SentMessage.self, from: answer.body).messageId
+    /// The companion gives the message the id of `message`, and takes that id once.
+    func send(_ message: NewMessage, to threadId: String) async throws {
+        _ = try await post("\(address(of: threadId))/messages", message)
     }
 
-    /// The id of the new thread.
-    func startThread(projectId: String, text: String, model: ModelChoice?) async throws -> String {
-        let answer = try await post("threads", ThreadStart(projectId: projectId, text: text, model: model))
-        return try JSONDecoder().decode(StartedThread.self, from: answer.body).threadId
+    /// The new thread has the id of `start`. The companion takes that id once.
+    func startThread(_ start: ThreadStart) async throws {
+        _ = try await post("threads", start)
+    }
+
+    func upload(_ jpeg: Data, name: String, onProgress: @escaping (Double) -> Void) async throws -> PhotoAttachment {
+        let connection = try storedConnection()
+        var request = request("attachments", query: [URLQueryItem(name: "name", value: name)], on: connection)
+        request.httpMethod = "POST"
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let response = try await transport.upload(jpeg, with: request, onProgress: onProgress)
+        try storeNewToken(response.headers, of: connection)
+        guard response.status == 201 else { throw commonError(response) }
+        return try JSONDecoder().decode(PhotoAttachment.self, from: response.body)
+    }
+
+    func deleteUpload(_ id: String) async throws {
+        let response = try await sendWithToken(method: "DELETE", path: "attachments/\(segment(id))", connection: storedConnection())
+        guard response.status == 204 else { throw commonError(response) }
     }
 
     func stop(_ threadId: String) async throws {
@@ -69,16 +83,24 @@ extension CompanionClient {
         _ = try await post("\(address(of: threadId))/settle")
     }
 
-    func answer(_ requestId: String, of threadId: String, with answers: [String: [String]]) async throws {
-        _ = try await post("\(address(of: threadId))/requests/\(segment(requestId))", ["answers": answers])
+    func answer(
+        _ requestId: String,
+        of threadId: String,
+        with answers: [String: [String]],
+        attachments: [String: [PhotoAttachment]]
+    ) async throws {
+        _ = try await post(
+            "\(address(of: threadId))/requests/\(segment(requestId))",
+            RequestAnswers(answers: answers, attachments: attachments)
+        )
     }
 
     func decide(_ requestId: String, of threadId: String, allow: Bool) async throws {
         _ = try await post("\(address(of: threadId))/requests/\(segment(requestId))", ["decision": allow ? "accept" : "decline"])
     }
 
-    /// The request that loads a picture. Only the companion gets the token.
-    func request(for picture: PictureSource) throws -> URLRequest {
+    /// The request that loads a picture, or nil when this iPhone has it. Only the companion gets the token.
+    func request(for picture: PictureSource) throws -> URLRequest? {
         let connection = try storedConnection()
         switch picture {
         case let .web(url):
@@ -87,6 +109,8 @@ extension CompanionClient {
             return self.request("\(address(of: threadId))/image", query: [URLQueryItem(name: "path", value: path)], on: connection)
         case let .attachment(threadId, id):
             return self.request("\(address(of: threadId))/image", query: [URLQueryItem(name: "attachment", value: id)], on: connection)
+        case .photo:
+            return nil
         }
     }
 
@@ -170,36 +194,51 @@ struct PlanLeft: Decodable, Equatable {
 private struct Removed: Decodable { let id: String }
 private struct RequestChange: Decodable { let request: AgentRequest? }
 private struct DoingChange: Decodable { let doing: String? }
-private struct SentMessage: Decodable { let messageId: String }
-private struct StartedThread: Decodable { let threadId: String }
+
+private struct RequestAnswers: Encodable {
+    let answers: [String: [String]]
+    let attachments: [String: [PhotoAttachment]]
+}
 
 /// The companion wants `model` written, also when it is null: Swift leaves it out by itself.
-private struct NewMessage: Encodable {
+struct NewMessage: Encodable {
+    let id: String
     let text: String
+    let attachments: [PhotoAttachment]
     let mode: SendMode
     let model: ModelChoice?
+    /// The open decisions that the text answers. The companion refuses it when one is closed.
+    let decisions: [String]
 
-    private enum CodingKeys: String, CodingKey { case text, mode, model }
+    private enum CodingKeys: String, CodingKey { case id = "commandId", text, attachments, mode, model, decisions }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
         try container.encode(text, forKey: .text)
+        try container.encode(attachments, forKey: .attachments)
         try container.encode(mode, forKey: .mode)
         try container.encode(model, forKey: .model)
+        // Without any, the message does not answer a decision.
+        if !decisions.isEmpty { try container.encode(decisions, forKey: .decisions) }
     }
 }
 
-private struct ThreadStart: Encodable {
+struct ThreadStart: Encodable, Equatable {
+    var id: String
     let projectId: String
     let text: String
+    let attachments: [PhotoAttachment]
     let model: ModelChoice?
 
-    private enum CodingKeys: String, CodingKey { case projectId, text, model }
+    private enum CodingKeys: String, CodingKey { case id = "commandId", projectId, text, attachments, model }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
         try container.encode(projectId, forKey: .projectId)
         try container.encode(text, forKey: .text)
+        try container.encode(attachments, forKey: .attachments)
         try container.encode(model, forKey: .model)
     }
 }

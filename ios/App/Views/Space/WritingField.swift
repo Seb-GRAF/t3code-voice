@@ -144,7 +144,7 @@ struct WritingField: View {
             guard let draft = space.newThread else { return }
             writing = false
             Task {
-                if let id = await store.start(in: draft.project, text: words, model: draft.model) {
+                if let id = await store.start(in: draft.project, text: words, photos: draft.photos, model: draft.model) {
                     space.closeWriting()
                     space.open(store.open(id))
                 }
@@ -153,21 +153,9 @@ struct WritingField: View {
             guard let thread = space.recipient else { return }
             writing = false
             space.flight = OrbFlight(thread: thread.id, place: SIMD2(-0.7, 2), leaves: true, isUser: true)
-            Task { await send(words, to: thread) }
-        }
-    }
-
-    private func send(_ words: String, to thread: OpenThread) async {
-        if thread.takesAnswer {
-            thread.draft = ""
-            if let question = thread.answers?.next {
-                await thread.answer(question, with: [words])
-            } else {
-                await thread.answerDecision(words)
-            }
-        } else {
-            await thread.send(mode: thread.isRunning && steers ? .steer : .queue)
+            let mode: SendMode = thread.isRunning && steers ? .steer : .queue
             steers = false
+            Task { if thread.takesAnswer { await thread.sendAnswer() } else { await thread.send(mode: mode) } }
         }
     }
 }
