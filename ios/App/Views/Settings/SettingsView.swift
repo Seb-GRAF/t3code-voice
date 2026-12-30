@@ -82,7 +82,7 @@ struct SettingsView: View {
             HStack(spacing: 14) {
                 SettingsLabel(
                     title: "Afficher les aperçus",
-                    detail: "Ce qu'un thread te demande pendant un appel, sur l'écran verrouillé."
+                    detail: "Ce qu'un thread te demande, sur l'écran verrouillé et dans la réponse de Siri."
                 )
                 Picker("Afficher les aperçus", selection: $settings.previews) {
                     ForEach(Previews.allCases, id: \.self) { Text($0.title) }

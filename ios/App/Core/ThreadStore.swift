@@ -101,12 +101,7 @@ final class ThreadStore {
     }
 
     /// The threads and the subagents that stopped until the user answers, in the order of the list.
-    var waiting: [Waiting] {
-        threads.flatMap { thread in
-            (thread.state.waitsForUser ? [Waiting(thread: thread, agent: nil)] : [])
-                + thread.agentRows.map(\.agent).filter(\.state.waitsForUser).map { Waiting(thread: thread, agent: $0) }
-        }
-    }
+    var waiting: [Waiting] { threads.flatMap(\.waiting) }
 
     struct Waiting: Equatable, Identifiable {
         let thread: ThreadItem
@@ -346,5 +341,12 @@ final class ThreadStore {
         guard let error = error as? CompanionError, error == .unauthorized || error == .notPaired else { return false }
         await onUnauthorized()
         return true
+    }
+}
+
+extension ThreadItem {
+    var waiting: [ThreadStore.Waiting] {
+        (state.waitsForUser ? [.init(thread: self, agent: nil)] : [])
+            + agentRows.map(\.agent).filter(\.state.waitsForUser).map { .init(thread: self, agent: $0) }
     }
 }

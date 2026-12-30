@@ -2,3 +2,6 @@
 "${applicationName}" = "${applicationName}";
 "Parler à ${applicationName}" = "Talk to ${applicationName}";
 "Démarre ${applicationName}" = "Start ${applicationName}";
+"Qu'est-ce qui m'attend dans ${applicationName}" = "What is waiting for me in ${applicationName}";
+"Qu'est-ce qui m'attend sur ${applicationName}" = "What's waiting for me in ${applicationName}";
+"Qui m'attend dans ${applicationName}" = "Who is waiting for me in ${applicationName}";

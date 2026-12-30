@@ -145,7 +145,7 @@ final class LockScreen {
 extension VoiceActivityAttributes.Need {
     @MainActor
     init(_ thread: OpenThread, others: Int, previews: Previews, isUnlocked: Bool) {
-        guard previews == .always || previews == .whenUnlocked && isUnlocked else {
+        guard previews.areShown(isUnlocked: isUnlocked) else {
             self = .hidden(untilUnlocked: previews == .whenUnlocked)
             return
         }

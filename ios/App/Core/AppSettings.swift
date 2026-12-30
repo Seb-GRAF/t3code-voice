@@ -50,6 +50,8 @@ enum Previews: String, CaseIterable {
     case always
     case whenUnlocked
     case never
+
+    func areShown(isUnlocked: Bool) -> Bool { self == .always || self == .whenUnlocked && isUnlocked }
 }
 
 /// What the user chose, kept on this iPhone.

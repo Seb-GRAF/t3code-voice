@@ -2,28 +2,30 @@ import Foundation
 
 /// Sends the requests over the network with URLSession.
 struct URLSessionTransport: HTTPTransport {
+    private let session: URLSession
+
     /// Without a network, a request behind a VPN waits for its timeout: 60 s by default, all the
     /// time a lost call has to come back.
-    private static let session: URLSession = {
+    init(timeout: TimeInterval = 25) {
         let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 25
-        return URLSession(configuration: configuration)
-    }()
+        configuration.timeoutIntervalForRequest = timeout
+        session = URLSession(configuration: configuration)
+    }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
-        let (data, response) = try await Self.session.data(for: request)
+        let (data, response) = try await session.data(for: request)
         let (status, headers) = try Self.head(of: response)
         return HTTPResponse(status: status, headers: headers, body: data)
     }
 
     func upload(_ body: Data, with request: URLRequest, onProgress: @escaping (Double) -> Void) async throws -> HTTPResponse {
-        let (data, response) = try await Self.session.upload(for: request, from: body, delegate: UploadProgress(onProgress: onProgress))
+        let (data, response) = try await session.upload(for: request, from: body, delegate: UploadProgress(onProgress: onProgress))
         let (status, headers) = try Self.head(of: response)
         return HTTPResponse(status: status, headers: headers, body: data)
     }
 
     func stream(_ request: URLRequest) async throws -> HTTPStream {
-        let (bytes, response) = try await Self.session.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         let (status, headers) = try Self.head(of: response)
         let lines = AsyncThrowingStream<String, Error> { continuation in
             let reading = Task {

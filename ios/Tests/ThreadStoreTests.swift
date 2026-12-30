@@ -43,6 +43,7 @@ final class ThreadStoreTests: XCTestCase {
         at minutes: Double = 0,
         title: String = "Titre",
         decisions: [String] = [],
+        asks: String? = nil,
         agents: [Subagent] = []
     ) -> ThreadItem {
         ThreadItem(
@@ -54,7 +55,7 @@ final class ThreadStoreTests: XCTestCase {
             model: ModelChoice(instanceId: "codex", model: "gpt-5.5", effort: nil),
             branch: nil,
             decisions: decisions,
-            asks: nil,
+            asks: asks,
             error: nil,
             agents: agents,
             readOnly: false
@@ -118,6 +119,43 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(sections.waiting.map(\.id), ["asks"])
         XCTAssertEqual(sections.running.map(\.id), ["works"])
         XCTAssertEqual(sections.days.map { $0.threads.map(\.id) }, [["done"]])
+    }
+
+    func testSiriSaysTheNamesAndTheFirstQuestion() {
+        func answer(_ threads: ThreadItem...) -> String {
+            spokenWaiting(in: threads, previews: .whenUnlocked, isUnlocked: true)
+        }
+        let menu = item("a", .waitingForInput, title: "Le menu", asks: "En bleu ?")
+        let tests = item("b", .waitingForApproval, title: "Les tests")
+        let map = item("c", .running, title: "La carte", agents: [agent("d", under: "c", .waitingForInput)])
+
+        XCTAssertEqual(answer(item("z", .running)), "Rien ne t'attend.")
+        XCTAssertEqual(answer(menu), "Un thread t'attend : « Le menu ». Il demande : En bleu ?")
+        XCTAssertEqual(answer(map), "Un thread t'attend : « Titre ». Il attend ta réponse.")
+        XCTAssertEqual(
+            answer(tests, menu, map),
+            "3 threads t'attendent : « Les tests », puis « Le menu », puis « Titre ». Le premier demande une autorisation."
+        )
+        XCTAssertEqual(
+            answer(menu, tests, map, item("e", .waitingForInput, title: "Le logo")),
+            "4 threads t'attendent. D'abord « Le menu », puis « Les tests », puis « Titre ». Le premier demande : En bleu ?"
+        )
+    }
+
+    func testSiriSaysOnlyHowManyWaitWhenPreviewsAreHidden() {
+        let asks = item("a", .waitingForInput, title: "Le menu", asks: "En bleu ?")
+        XCTAssertEqual(
+            spokenWaiting(in: [asks, asks], previews: .whenUnlocked, isUnlocked: false),
+            "2 threads t'attendent. Déverrouille ton iPhone pour savoir lesquels."
+        )
+        XCTAssertEqual(
+            spokenWaiting(in: [asks], previews: .never, isUnlocked: true),
+            "Un thread t'attend. Ouvre T3 Voix pour savoir lequel."
+        )
+        XCTAssertEqual(
+            spokenWaiting(in: [asks], previews: .always, isUnlocked: false),
+            "Un thread t'attend : « Le menu ». Il demande : En bleu ?"
+        )
     }
 
     func testEachSubagentIsUnderTheOneThatStartedItAndThoseThatLeadToTheUserAreFirst() {

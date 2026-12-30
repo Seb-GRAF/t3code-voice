@@ -25,8 +25,14 @@ When a conversation already runs, starting again does nothing.
   raccourci", and pick "Parler à T3" under T3 Voice. You can also swipe to "Commandes" and
   pick the same control as in Control Center.
 
-Open the app once after installing it: iOS lists its Siri phrase and its shortcut only after
+Open the app once after installing it: iOS lists its Siri phrases and its shortcuts only after
 the first launch.
+
+To know what waits for you without a conversation, say "Dis Siri, qu'est-ce qui m'attend dans
+T3 Voix ?". Siri says it without opening the app, also on a locked iPhone. "Afficher les aperçus" in the
+[settings](#settings) then decides whether it says the names and the first question, or only how many
+threads wait. "Ce qui m'attend" is also a shortcut, for the Action Button and for the automations
+of the Shortcuts app.
 
 ## Talk
 
