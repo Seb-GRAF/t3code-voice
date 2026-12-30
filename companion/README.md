@@ -223,9 +223,11 @@ A risky action needs a spoken "oui", checked by the companion, not by the voice 
 3. The model calls the same tool again with `confirmation`. Only its digits count, so
    `"4 7 1 2"` and `4712` work too. What runs is the action that
    was read back, whatever else the second call says.
-4. The action runs only if the user's answer (the engine's transcript, kept in memory
-   only) holds a yes word ("oui", "ouais", "vas-y", "d'accord", "ok", "confirme"…) and no
-   word of doubt ("non", "pas", "mais", "attends"…). The answer is what the user says in
+4. The action runs only if the user's whole answer (the engine's transcript, kept in memory
+   only) is a yes: "oui", "ouais vas-y", "ok fais-le", "oui merge"… A yes with anything else,
+   such as a question ("d'accord avec quoi ?") or a condition ("oui, juste pour les tests"),
+   is not one. When the assistant reacts to an answer that was not a yes, what the user says
+   next is a new answer, so a clear "oui" then works. The answer is what the user says in
    turns that start after the assistant started reading the question: words less than 1 s
    apart are one turn, so the late transcript of the request never counts. It is judged
    once the user was quiet 1 s, so "oui… mais attends" is heard whole. When the user said

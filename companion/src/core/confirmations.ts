@@ -3,8 +3,10 @@
 // A tool that needs a yes does not act. It answers a question with a 4-digit confirmation
 // code, and the voice model reads the question to the user. The action runs only when the
 // model calls the same tool again with that code, and only if the user's own words since the
-// assistant started reading the question are a clear yes. The companion checks those words
-// itself: the model's opinion of the answer does not count, and anything unclear is not a yes.
+// assistant started reading the question are a clear yes, and nothing else: a yes with a
+// question or a condition ("oui, juste pour les tests") is not a yes to the action that was
+// read. The companion checks those words itself: the model's opinion of the answer does not
+// count, and anything unclear is not a yes.
 //
 // The code is not a secret: the spoken yes is the check. It only ties the second call to the
 // question, and stays short so the voice model copies it without mistakes.
@@ -37,21 +39,58 @@ export const TRANSCRIPT_WAIT_MS = 1_500;
  */
 export const ANSWER_QUIET_MS = 1_000;
 
-/** Words that make an answer a yes. */
-const YES_WORDS = new Set([
+/** What makes an answer a yes, as `keyOf` writes it. */
+const YES = [
   "oui",
   "ouais",
   "ouaip",
   "ok",
   "okay",
-  "accord",
-  "vas",
+  "yes",
+  "d accord",
+  "vas y",
+  "je confirme",
   "confirme",
   "confirmer",
   "exactement",
   "absolument",
-  "yes",
-]);
+];
+
+/** What the user can say around a yes: it asks nothing, and leaves the action as it was read. */
+const WITH_YES = [
+  "c est bon",
+  "c est ca",
+  "bien sur",
+  "tres bien",
+  "parfait",
+  "nickel",
+  "super",
+  "merci",
+  "s il te plait",
+  "allez",
+  "go",
+  "euh",
+  "ben",
+  "bah",
+  "tu peux",
+  "y aller",
+  "le faire",
+  "fais",
+  "lance",
+  "merge",
+  "push",
+  "interromps",
+  "autorise",
+  "accepte",
+  "le",
+  "la",
+  "ca",
+];
+
+/** An answer that is a yes from its first word to its last. */
+const WHOLE_YES = new RegExp(
+  `^((${WITH_YES.join("|")}) )*(${YES.join("|")})( (${[...YES, ...WITH_YES].join("|")}))*$`,
+);
 
 /** Words that make an answer unclear, even with a yes in it: "oui mais attends". */
 const DOUBT_WORDS = new Set([
@@ -96,7 +135,7 @@ interface Question {
    * after it is the answer: the transcript of the request itself can come in later.
    */
   readAt: number | null;
-  /** What the user said in those turns, as the engine transcribed it. */
+  /** The answer: what the user said in those turns, as the engine transcribed it. */
   heard: string;
   /** "complete" once the user was quiet ANSWER_QUIET_MS after their last word. */
   answerState: "none" | "speaking" | "complete";
@@ -168,12 +207,18 @@ export class Confirmations {
     return this.question !== null;
   }
 
-  /** The assistant speaks: after a question, the user's next turn is the answer. */
+  /**
+   * The assistant speaks: after a question, the user's next turn is the answer. It is a new
+   * answer when the assistant reacts to one that was not a yes ("D'accord avec quoi ?").
+   */
   assistantSpoke(): void {
     const question = this.question;
-    if (question !== null && question.ended === null && question.readAt === null) {
-      question.readAt = this.clock.now();
-    }
+    if (question === null || question.ended !== null) return;
+    const unclear = question.answerState === "complete" && !isYes(question.heard);
+    if (question.readAt !== null && !unclear) return;
+    question.readAt = this.clock.now();
+    question.heard = "";
+    question.answerState = "none";
   }
 
   /**
@@ -232,7 +277,7 @@ export class Confirmations {
         why: "confirmation_expired",
       };
     }
-    if (ended !== null || !hasYes(question.heard)) {
+    if (ended !== null || !isYes(question.heard)) {
       return { kind: "refused", result: { error: "not_confirmed" }, why: "not_confirmed" };
     }
     return { kind: "confirmed", run: question.run };
@@ -298,15 +343,13 @@ function randomCode(): string {
   return String(randomInt(10_000)).padStart(4, "0");
 }
 
-/** A yes word. An answer with a doubt word never gets here: answerComplete closed it. */
-function hasYes(heard: string): boolean {
-  return wordsOf(heard).some((word) => YES_WORDS.has(word));
+/** An answer with a doubt word never gets here: answerComplete closed the question. */
+function isYes(heard: string): boolean {
+  return WHOLE_YES.test(keyOf(heard)) && !heard.includes("?");
 }
 
 function hasDoubt(heard: string): boolean {
-  return wordsOf(heard).some((word) => DOUBT_WORDS.has(word));
-}
-
-function wordsOf(heard: string): string[] {
-  return keyOf(heard).split(" ").filter(Boolean);
+  return keyOf(heard)
+    .split(" ")
+    .some((word) => DOUBT_WORDS.has(word));
 }
