@@ -522,7 +522,10 @@ describe("T3Backend WebSocket adapter against a real T3", {
     assert.ok(lines.includes("Projects (5):"), lines.join("\n"));
     assert.ok(lines.some((line) => line.startsWith("  - alpha  ")));
     // The run of the test before can still be there.
-    assert.ok(lines.some((line) => line.startsWith("Running threads (")), lines.join("\n"));
+    assert.ok(
+      lines.some((line) => line.startsWith("Running threads (")),
+      lines.join("\n"),
+    );
   });
 });
 
