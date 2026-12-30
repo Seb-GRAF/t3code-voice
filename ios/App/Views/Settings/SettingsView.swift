@@ -133,6 +133,7 @@ private extension OrbMatter {
         switch self {
         case .silk: "Soie"
         case .glass: "Verre"
+        case .character: "Personnage"
         }
     }
 
@@ -140,6 +141,7 @@ private extension OrbMatter {
         switch self {
         case .silk: "Une pelote de fils, tes threads sont ses nœuds."
         case .glass: "Une goutte de lumière, tes threads sont des perles."
+        case .character: "Une pelote qui te regarde, tes threads sont ses balles de laine."
         }
     }
 }
