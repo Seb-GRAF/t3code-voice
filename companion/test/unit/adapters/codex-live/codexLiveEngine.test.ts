@@ -361,6 +361,30 @@ describe("during a Codex voice session", () => {
       { threadId: THREAD, role: "developer", text: "Une tâche en cours." },
     ]);
   });
+
+  test("tasks that change while the user waits for an answer come with that answer", async () => {
+    const { rpc, open } = setup();
+    const session = await open();
+    const told = () => rpc.sent("thread/realtime/appendText").map(({ text }) => text);
+
+    rpc.notifyClient("turn/started", { threadId: THREAD, turn: { id: "turn_1" } });
+    session.updateTasks("Une tâche en cours.");
+    session.updateTasks("Deux tâches en cours.");
+    rpc.notifyClient("item/completed", {
+      threadId: THREAD,
+      turnId: "turn_1",
+      item: { type: "agentMessage", id: "a1", text: "C'est lancé.", phase: "final_answer" },
+    });
+    assert.deepEqual(told(), []);
+
+    rpc.notifyClient("turn/completed", { threadId: THREAD, turn: { id: "turn_1" } });
+    assert.equal(told().length, 2);
+    assert.equal(told()[0], "Deux tâches en cours.");
+    assert.match(told()[1], /C'est lancé\./);
+
+    session.updateTasks("Une tâche en cours.");
+    assert.equal(told()[2], "Une tâche en cours.");
+  });
 });
 
 describe("ending a Codex voice session", () => {
