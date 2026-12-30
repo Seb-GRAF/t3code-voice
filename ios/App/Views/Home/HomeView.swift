@@ -17,6 +17,8 @@ struct HomeView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: orb.maxY + orb.height * 0.13)
             CallStatus()
+                // A long text in the field needs its place.
+                .opacity(layout.barTop(space.barHeight) - orb.maxY < orb.height * 0.13 + 30 ? 0 : 1)
             Group {
                 if speaks {
                     CaptionsView(captions: session.captions, isFull: $isFull).transition(.wound)
@@ -147,7 +149,7 @@ private struct CallStatus: View {
                     .transition(.opacity)
             }
             if isLost {
-                Button("Réessayer", action: store.retry)
+                Button("Réessayer") { Task { await store.retry() } }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.ink)
                     .padding(.horizontal, 22)
@@ -164,10 +166,10 @@ private struct CallStatus: View {
         .accessibilityHidden(problem == nil)
     }
 
-    private var isLost: Bool { session.state == .idle && store.isLost }
+    private var isLost: Bool { session.state == .idle && store.isLost && !store.isSearching }
 
     private var problem: String? {
-        guard session.state == .idle else { return nil }
+        guard session.state == .idle, !store.isSearching else { return nil }
         if store.isLost { return "Regarde s'il est allumé et si ton iPhone a du réseau. Je réessaie aussi tout seul." }
         return session.lastFailure?.message
     }
@@ -181,15 +183,21 @@ private struct CallStatus: View {
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
         case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
-        case .live(muted: false): "Micro ouvert"
+        // The orb shows that the assistant speaks. A press would close the microphone, as always.
+        case .live(muted: false): assistantSpeaks ? " " : "Je t'écoute"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
+    }
+
+    private var assistantSpeaks: Bool {
+        guard let turn = session.captions.last else { return false }
+        return turn.speaker == .assistant && turn.open
     }
 
     private var color: Color {
         if session.state.isLive, session.acting || session.answerDue { return .theirs }
         return switch session.state {
-        case .live(muted: false): session.captions.last?.speaker == .assistant ? .inkSoft : .yours
+        case .live(muted: false): .yours
         case .idle where problem != nil: .ink
         default: .inkSoft
         }
@@ -198,6 +206,7 @@ private struct CallStatus: View {
 
 /// What waits for the user, to open it without going through the list, and the way to the list.
 private struct Waiting: View {
+    @EnvironmentObject private var session: VoiceSessionController
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let showsThreads: Bool
@@ -207,10 +216,12 @@ private struct Waiting: View {
         let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         VStack(alignment: .leading, spacing: 0) {
             if showsThreads {
+                // The words of the call already lead to the threads they name.
+                let named = session.captions.turns.flatMap(\.threads), rows = waiting.filter { !named.contains($0.id) }
                 ViewThatFits(in: .vertical) {
                     ForEach([3, 2, 1, 0], id: \.self) { count in
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(waiting.prefix(count)) { thread in
+                            ForEach(rows.prefix(count)) { thread in
                                 Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
                                     .buttonStyle(.row)
                             }

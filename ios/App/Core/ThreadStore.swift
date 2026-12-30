@@ -22,7 +22,8 @@ final class ThreadStore {
     private(set) var news: ThreadItem?
     /// What the search finds in all the threads. Nil when nothing is searched.
     private(set) var found: [ThreadItem]?
-    /// How many times the user asked to reach the Mac again.
+    /// The user asked to reach the Mac again, and it did not answer yet.
+    private(set) var isSearching = false
     private(set) var retries = 0
     /// What the last action could not do, to say once.
     var problem: String?
@@ -83,9 +84,6 @@ final class ThreadStore {
         if case .lost = status { true } else { false }
     }
 
-    /// The user asked to reach the Mac again, and it did not answer yet.
-    var isSearching: Bool { status == .loading && retries > 0 }
-
     func thread(_ id: String) -> ThreadItem? {
         threads.first { $0.id == id }
     }
@@ -99,13 +97,13 @@ final class ThreadStore {
                 let events = try await client.listEvents()
                 let page = try await client.threads()
                 (threads, older) = (page.threads, page.older)
-                (status, delay) = (.live, 1)
+                (status, isSearching, delay) = (.live, false, 1)
                 loadedCatalog = try await client.models()
                 for try await event in events { apply(event) }
             } catch {
                 guard !Task.isCancelled else { return }
                 if await isRefused(error) { return }
-                status = .lost(companionMessage(for: error))
+                (status, isSearching) = (.lost(companionMessage(for: error)), false)
             }
             await sleep(delay)
             delay = min(delay * 2, 15)
@@ -113,8 +111,10 @@ final class ThreadStore {
     }
 
     /// Does not wait for the next try.
-    func retry() {
-        status = .loading
+    func retry() async {
+        isSearching = true
+        // A Mac that refuses at once would leave the tap without an answer.
+        await sleep(0.8)
         retries += 1
     }
 

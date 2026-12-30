@@ -267,10 +267,13 @@ struct OrbMotion {
         fileprivate(set) var warmth: Float
         fileprivate(set) var place = SIMD2<Float>(0, 0)
         fileprivate(set) var size: Float = 0
+        /// Follows the knot from behind: its thread hangs back when it moves, or when the ball turns.
+        fileprivate var trail = Spring<SIMD2<Float>>()
         fileprivate(set) var isPressed = false
 
         var angle: Float { orbit.value.x }
         var reach: Float { orbit.value.y }
+        var sway: SIMD2<Float> { trail.value - place }
     }
 
     /// The angles of the orbit, without the bottom, where the words are. The threads that wait take
@@ -335,6 +338,8 @@ struct OrbMotion {
             let float = 0.022 * sin(uniforms.time * 0.9 + slot * 1.7) * uniforms.motion
             let grown = 0.72 + (0.28 + float + push * uniforms.motion) * reach
             knots[index].place = away * grown + uniforms.pull * 0.55
+            knots[index].trail.velocity += turning * 1.2 * seconds
+            knots[index].trail.advance(seconds, to: knots[index].place, stiffness: 34, damping: 4)
             let near = 1 - 0.13 * away.y
             let wanted = 0.118 * near * min(1, reach) * (knots[index].isPressed ? 1.3 : 1)
             knots[index].size += (wanted - knots[index].size) * (1 - exp(-16 * seconds))

@@ -35,7 +35,7 @@ struct RootView: View {
             // The companion also says which thread another iPhone's call talks about.
             if state == .connecting || state == .idle { store.clearFocus() }
             guard state == .idle else { return }
-            if session.lastFailure == .companionUnreachable { store.retry() }
+            if session.lastFailure == .companionUnreachable { Task { await store.retry() } }
             if let text = session.takeWaitingText() { space.callText = text }
         }
         .onChange(of: store.focus) { _, focus in
@@ -46,7 +46,7 @@ struct RootView: View {
     private func content(_ layout: SpaceLayout) -> some View {
         let inCall = session.state != .idle
         let inGallery = space.gallery != nil
-        let isAlone = !inCall && (store.status != .loading || store.isSearching) && !store.threads.contains(where: \.needsUser)
+        let isAlone = !inCall && store.status != .loading && !store.threads.contains(where: \.needsUser)
         let orb = layout.orb(dock: space.dock, isAlone: isAlone)
         return ZStack {
             HomeView(layout: layout, orb: layout.orb(dock: 0, isAlone: isAlone), writing: writing)

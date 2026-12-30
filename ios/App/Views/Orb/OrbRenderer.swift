@@ -90,12 +90,14 @@ private struct OrbKnot {
     let size, angle: Float
     let slow, fast, depth, lean: Float
     let height, waits, grown, light: Float
+    let sway: SIMD2<Float>
 
     init(_ knot: OrbMotion.Knot, light: Float) {
         let loop = KnotLoop(id: knot.id)
         (place, size, angle) = (knot.place, knot.size, knot.angle)
         (slow, fast, depth, lean) = (Float(loop.slow), Float(loop.fast), Float(loop.depth), Float(loop.lean))
         (height, waits, grown) = (Float(loop.height), knot.warmth, min(1, max(0, knot.reach)))
+        sway = knot.sway
         // The lights of two knots do not run together.
         self.light = light + Float(loop.lean)
     }

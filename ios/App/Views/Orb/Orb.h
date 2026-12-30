@@ -24,14 +24,6 @@ struct Skein {
     float4 axis, start;
 };
 
-// `OrbKnot` in OrbMotion.swift.
-struct Knot {
-    float2 place;
-    float size, angle;
-    float slow, fast, depth, lean;
-    float height, waits, grown, light;
-};
-
 // How far the drawing goes around the ball: `OrbView.margin`.
 constant float margin = 2.4;
 static float hash(float n) { return fract(sin(n * 127.1 + 3.7) * 43758.5453); }
