@@ -406,6 +406,7 @@ final class ThreadStoreTests: XCTestCase {
 
         XCTAssertEqual(stack.cards.map(\.id), ["a", "push", "secret"])
         XCTAssertEqual(stack.left, 3)
+        XCTAssertFalse(stack.leftIsForTheMac)
     }
 
     func testAnAnswerThatArrivesTakesTheCardAwayBeforeTheAgentGoesOn() async {

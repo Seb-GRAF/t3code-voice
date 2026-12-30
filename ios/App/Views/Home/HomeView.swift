@@ -231,25 +231,28 @@ private struct Waiting: View {
                 .transition(.opacity.combined(with: .offset(y: 30)))
             }
             if !store.isLost || !store.threads.isEmpty {
-                Button(action: space.showThreads) {
-                    HStack(spacing: 14) {
-                        if store.threads.isEmpty, store.status == .loading {
-                            Text("Je regarde tes threads…").foregroundStyle(Color.inkSoft)
-                        } else if waiting.isEmpty, running == 0 {
-                            Text("Rien ne t'attend").foregroundStyle(Color.inkSoft)
+                HStack(spacing: 0) {
+                    if !waiting.isEmpty { DecisionsButton().padding(.leading, SpaceLayout.edge) }
+                    Button(action: space.showThreads) {
+                        HStack(spacing: 14) {
+                            if store.threads.isEmpty, store.status == .loading {
+                                Text("Je regarde tes threads…").foregroundStyle(Color.inkSoft)
+                            } else if waiting.isEmpty, running == 0 {
+                                Text("Rien ne t'attend").foregroundStyle(Color.inkSoft)
+                            }
+                            if running > 0 { Text("\(running) en cours").foregroundStyle(Color.theirs) }
+                            Spacer()
+                            Image(systemName: "chevron.up").foregroundStyle(Color.inkSoft)
                         }
-                        if !waiting.isEmpty { Text("\(waiting.count) pour toi").foregroundStyle(Color.yours) }
-                        if running > 0 { Text("\(running) en cours").foregroundStyle(Color.theirs) }
-                        Spacer()
-                        Image(systemName: "chevron.up").foregroundStyle(Color.inkSoft)
+                        .padding(.leading, waiting.isEmpty ? 24 : 14)
+                        .padding(.trailing, 24)
+                        .frame(minHeight: 48)
+                        .contentShape(.rect)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 24)
-                    .frame(minHeight: 48)
-                    .contentShape(.rect)
+                    .buttonStyle(.row)
+                    .accessibilityHint("Ouvre la liste des threads")
                 }
-                .buttonStyle(.row)
-                .accessibilityHint("Ouvre la liste des threads")
+                .font(.subheadline.weight(.semibold))
             }
         }
         .transition(.opacity.combined(with: .offset(y: 30)))

@@ -18,9 +18,7 @@ final class DecisionStack {
         var id: String { thread.id }
 
         /// A secret or a sign-in, that the user gives in T3.
-        @MainActor var isForTheMac: Bool {
-            if case .answerInT3 = thread.request { true } else { false }
-        }
+        @MainActor var isForTheMac: Bool { DecisionStack.isForTheMac(thread) }
     }
 
     enum Exit { case answered, putOff, settled }
@@ -50,8 +48,16 @@ final class DecisionStack {
         }
     }
 
-    /// What still waits, answered or not on screen.
-    var left: Int { store.waiting.count { !answered.contains($0.id) } }
+    /// How many still wait, on screen or put off.
+    var left: Int { rest.count }
+    /// They all need a secret or a sign-in.
+    var leftIsForTheMac: Bool { rest.allSatisfy { Self.isForTheMac(store.open($0)) } }
+
+    private var rest: [ThreadStore.Waiting] { store.waiting.filter { !answered.contains($0.id) } }
+
+    private static func isForTheMac(_ thread: OpenThread) -> Bool {
+        if case .answerInT3 = thread.request { true } else { false }
+    }
 
     func update() {
         let waiting = store.waiting, ids = Set(waiting.map(\.id)), front = cards.first?.id

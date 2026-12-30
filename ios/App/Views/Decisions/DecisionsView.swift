@@ -63,18 +63,41 @@ struct DecisionsView: View {
             .padding(.top, layout.top + 4)
             .padding(.bottom, layout.barBottom + space.barHeight + 16)
             .opacity(isOver ? 0 : 1)
-            if isOver { AllSettled(left: stack.left).transition(.opacity) }
+            if isOver { AllSettled(left: stack.left, isForTheMac: stack.leftIsForTheMac).transition(.opacity) }
         }
         .environment(\.hasArrived, hasArrived)
         // Under the list that goes down, it is in its place already.
         .onAppear { withAnimation(space.rise > 0.5 ? nil : Space.spring) { hasArrived = true } }
         .onChange(of: stack.news) { withAnimation(Space.spring) { stack.update() } }
         .task(id: stack.cards.count) { await stack.readAhead() }
+        .onChange(of: stack.cards.first?.id) { AccessibilityNotification.ScreenChanged().post() }
         .sensoryFeedback(trigger: stack.cards.map(\.id)) { old, new in
             guard old.count >= new.count, old.first != new.first else { return nil }
             return stack.lastExit == .answered ? .success : .impact(flexibility: .soft)
         }
         .accessibilityAction(.escape, space.closeDecisions)
+    }
+}
+
+/// "3 pour toi": opens them, one after the other.
+struct DecisionsButton: View {
+    @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
+
+    var body: some View {
+        Button { space.openDecisions(DecisionStack(store: store)) } label: {
+            Text("\(store.waiting.count) pour toi")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.yours)
+                .contentTransition(.numericText())
+                .padding(.horizontal, 14)
+                .frame(minHeight: 36)
+                .background(Color.yoursFill, in: .capsule)
+                .frame(minHeight: 48)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Ouvre les décisions, l'une après l'autre")
     }
 }
 
@@ -88,7 +111,7 @@ private struct CardExit: Transition {
     func body(content: Content, phase: TransitionPhase) -> some View {
         let leaves = phase == .didDisappear, isPutOff = leaves && stack.lastExit == .putOff
         content
-            .offset(x: isPutOff && !reduceMotion ? -width : 0)
+            .offset(x: isPutOff && !reduceMotion ? space.cardSide * width : 0)
             .scaleEffect(leaves && !isPutOff && !reduceMotion ? 0.03 : 1, anchor: UnitPoint(x: 0.23, y: -0.055))
             .opacity(phase.isIdentity || isPutOff && !reduceMotion ? 1 : 0)
     }
@@ -103,6 +126,8 @@ private struct DecisionCard: View {
     /// The height of all but the picture, which gets what is left.
     @State private var words: CGFloat = 0
     @State private var asked: CGFloat = 0
+    /// It has come up from under the one before, or from under the screen.
+    @State private var isInPlace = false
 
     var body: some View {
         let thread = card.thread
@@ -131,7 +156,11 @@ private struct DecisionCard: View {
         .clipShape(.rect(cornerRadius: 36, style: .continuous))
         .shadow(color: .black.opacity(isFront ? 0.1 : 0), radius: 18, y: 6)
         .modifier(InStack(isFront: isFront))
-        .allowsHitTesting(isFront)
+        .allowsHitTesting(isFront && isInPlace)
+        .task(id: isFront) {
+            try? await Task.sleep(for: .seconds(0.45))
+            if !Task.isCancelled { isInPlace = isFront }
+        }
         .accessibilityHidden(!isFront)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Plus tard", space.putOffCard)
@@ -236,13 +265,15 @@ private struct AllSettled: View {
     @Environment(Space.self) private var space
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let left: Int
+    /// All that is left needs a secret or a sign-in.
+    let isForTheMac: Bool
     @State private var length: CGFloat = 0
     @State private var rings: CGFloat = 0
 
     var body: some View {
         Button(action: space.closeDecisions) {
             VStack(spacing: 28) {
-                Text(left == 0 ? "Tout est réglé" : left == 1 ? "Une décision attend encore" : "\(left) décisions attendent encore")
+                Text(words)
                     .font(.title.weight(.bold))
                     .foregroundStyle(Color.ink)
                     .multilineTextAlignment(.center)
@@ -262,6 +293,16 @@ private struct AllSettled: View {
             if !reduceMotion { withAnimation(.linear(duration: 1.5).delay(0.4)) { rings = 1 } }
             guard (try? await Task.sleep(for: .seconds(2.2))) != nil else { return }
             space.closeDecisions()
+        }
+    }
+
+    private var words: String {
+        switch (left, isForTheMac) {
+        case (0, _): "Tout est réglé"
+        case (1, true): "Une décision t'attend sur ton Mac"
+        case (1, false): "Une décision attend encore"
+        case (_, true): "\(left) décisions t'attendent sur ton Mac"
+        case (_, false): "\(left) décisions attendent encore"
         }
     }
 }

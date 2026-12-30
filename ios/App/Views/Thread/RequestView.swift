@@ -11,6 +11,12 @@ extension EnvironmentValues {
 /// decision, or a permission. Own words go in the text field.
 struct RequestView: View {
     let thread: OpenThread
+    /// The question that is in its place. Before, a second tap on the one before would answer it.
+    @State private var settled: String?
+
+    private var asked: String {
+        "\(thread.request?.id ?? "") \(thread.answers?.next?.id ?? "") \(thread.decisions?.answers.count ?? 0)"
+    }
 
     var body: some View {
         Group {
@@ -43,6 +49,11 @@ struct RequestView: View {
                     .id(decision)
                 }
             }
+        }
+        .allowsHitTesting(settled == asked)
+        .task(id: asked) {
+            try? await Task.sleep(for: .seconds(0.4))
+            if !Task.isCancelled { settled = asked }
         }
         // The last question stays while its answer is on its way.
         .disabled(thread.isAnswering || thread.answers.map { $0.next == nil } ?? thread.decisions.map { $0.next == nil } ?? false)
@@ -166,7 +177,8 @@ private struct DecisionView: View {
                     choice("Non") { await thread.answerDecision("Non") }
                 }
                 Button("Choisis pour moi") { Task { await thread.answerDecision("Choisis pour moi") } }
-                    .foregroundStyle(Color.ink)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.yours)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 HStack(spacing: 10) {
