@@ -72,6 +72,7 @@ async function setup({
     summaries: unusedSummaries(clock, registry),
     launcher: new ThreadLauncher({ backend, clock, newId }),
     focus: () => {},
+    onRequestRead: () => {},
     clock,
     newId,
     log: (line) => logs.push(line),
@@ -1066,7 +1067,7 @@ describe("the agents' questions and permission requests", () => {
   test("read_request gives the decisions a finished run left, and answer_request does not take them", async () => {
     const done = thread("t1", { projectId: "p1", title: "Footer", status: "completed" });
     const { backend, registry, call } = await setup({ threads: [done] });
-    const summary = { short: "Footer refait.", decisions: ["On merge ?"] };
+    const summary = { short: "Footer refait.", result: "footer refait", decisions: ["On merge ?"] };
     registry.saveSummary("t1", "completed:run-1", summary, done.lastUserMessageAt);
     const waits = { status: "decisions_wait", task: "Footer", decisions: ["On merge ?"] };
 
@@ -1079,7 +1080,7 @@ describe("the agents' questions and permission requests", () => {
     const done = thread("t2", { projectId: "p1", title: "Footer", status: "completed" });
     const { backend, registry, call } = await setup({ threads: [asking, done] });
     backend.requests.set("r1", { type: "questions", questions: [database] });
-    const summary = { short: "Footer refait.", decisions: ["On merge ?"] };
+    const summary = { short: "Footer refait.", result: "footer refait", decisions: ["On merge ?"] };
     registry.saveSummary("t2", "completed:run-1", summary, done.lastUserMessageAt);
 
     const answered = await call("answer_request", { task: "base", answers: [["SQLite"]] });

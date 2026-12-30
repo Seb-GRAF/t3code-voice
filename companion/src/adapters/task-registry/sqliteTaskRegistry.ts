@@ -50,6 +50,8 @@ const MIGRATIONS = [
   "CREATE TABLE silenced_threads (thread_id TEXT PRIMARY KEY)",
   `ALTER TABLE task_summaries ADD COLUMN decisions TEXT NOT NULL DEFAULT '[]';
    ALTER TABLE task_summaries ADD COLUMN last_user_message_at TEXT`,
+  `ALTER TABLE task_summaries ADD COLUMN result TEXT NOT NULL DEFAULT '';
+   UPDATE task_summaries SET result = short`,
 ];
 
 interface Row {
@@ -161,20 +163,29 @@ export class SqliteTaskRegistry implements TaskRegistry {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO task_summaries (thread_id, event_key, short, decisions, last_user_message_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO task_summaries (thread_id, event_key, short, result, decisions, last_user_message_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (thread_id, event_key) DO UPDATE
-         SET short = excluded.short, decisions = excluded.decisions,
+         SET short = excluded.short, result = excluded.result, decisions = excluded.decisions,
            last_user_message_at = excluded.last_user_message_at`,
       )
-      .run(threadId, eventKey, summary.short, JSON.stringify(summary.decisions), lastUserMessageAt);
+      .run(
+        threadId,
+        eventKey,
+        summary.short,
+        summary.result,
+        JSON.stringify(summary.decisions),
+        lastUserMessageAt,
+      );
   }
 
   summaryOf(threadId: string, eventKey: string): TaskSummary | null {
     const row = this.db
-      .prepare("SELECT short, decisions FROM task_summaries WHERE thread_id = ? AND event_key = ?")
-      .get(threadId, eventKey) as { short: string; decisions: string } | undefined;
-    return row === undefined ? null : { short: row.short, decisions: JSON.parse(row.decisions) };
+      .prepare(
+        "SELECT short, result, decisions FROM task_summaries WHERE thread_id = ? AND event_key = ?",
+      )
+      .get(threadId, eventKey) as { short: string; result: string; decisions: string } | undefined;
+    return row === undefined ? null : { ...row, decisions: JSON.parse(row.decisions) };
   }
 
   decisionsSince(threadId: string, lastUserMessageAt: string | null): string[] {

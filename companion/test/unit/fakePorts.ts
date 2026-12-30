@@ -513,6 +513,7 @@ export class FakeSummarizer implements Summarizer {
     }
     return {
       short: `Résumé de : ${request.output}`,
+      result: "fait",
       decisions: [...request.openDecisions, ...this.decisions],
     };
   }
@@ -626,6 +627,7 @@ export function unusedVoiceTasks(clock: Clock = new FakeClock()): VoiceTasks {
     summaries: unusedSummaries(clock),
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
     focus: () => {},
+    onRequestRead: () => {},
     clock,
     newId: () => "id",
     log: () => {},

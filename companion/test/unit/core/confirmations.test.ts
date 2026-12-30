@@ -92,4 +92,96 @@ describe("Confirmations", () => {
       why: "not_confirmed",
     });
   });
+
+  describe("the answer is a yes only when all of it is", () => {
+    function askedQuestion() {
+      const clock = new FakeClock();
+      const confirmations = new Confirmations(clock, () => {});
+      const asked = confirmations.ask({
+        tool: "interrupt_task",
+        readBack: {},
+        run: async () => ({ result: {} }),
+      });
+      confirmations.assistantSpoke();
+      return {
+        confirmations,
+        answer: (...pieces: string[]) => {
+          for (const piece of pieces) confirmations.heard(piece);
+          clock.advance(1_000);
+        },
+        judge: async () =>
+          (await confirmations.take("interrupt_task", asked.confirmation as string)).kind,
+      };
+    }
+
+    for (const said of [
+      "oui",
+      "Oui.",
+      "ouais vas-y",
+      "oui c'est bon",
+      "ok fais-le",
+      "d'accord",
+      "oui oui",
+      "oui merge",
+      "Euh… oui, vas-y, lance-la.",
+      "C'est bon, ok",
+      "Oui, tu peux y aller, merci",
+      "ah oui, je veux bien",
+      "Oui, pas de souci",
+    ]) {
+      test(`« ${said} » is a yes`, async () => {
+        const { answer, judge } = askedQuestion();
+        answer(said);
+        assert.equal(await judge(), "confirmed");
+      });
+    }
+
+    for (const said of [
+      "D'accord avec quoi ?",
+      "d'accord avec quoi",
+      "Et là tu vas faire quoi ?",
+      "et là tu vas faire quoi",
+      "oui, juste pour les tests",
+      "oui si les tests passent",
+      "ok c'est quoi la commande",
+      "oui et après tu merges",
+      "oui la deuxième",
+      "oui mais pas de push",
+      "Oui ?",
+      "c'est bon",
+    ]) {
+      test(`« ${said} » is not a yes`, async () => {
+        const { answer, judge } = askedQuestion();
+        answer(said);
+        assert.equal(await judge(), "refused");
+      });
+    }
+
+    test("a yes cut into pieces is still one, and so is its condition", async () => {
+      const yes = askedQuestion();
+      yes.answer("D'", "acc", "ord, v", "as-", "y");
+      assert.equal(await yes.judge(), "confirmed");
+
+      const withCondition = askedQuestion();
+      withCondition.answer("oui");
+      withCondition.answer(", juste", " pour les tests");
+      assert.equal(await withCondition.judge(), "refused");
+    });
+
+    test("once the assistant reacted to an unclear answer, a clear « oui » is a yes", async () => {
+      const { confirmations, answer, judge } = askedQuestion();
+      answer("D'accord avec quoi ?");
+      confirmations.assistantSpoke();
+      answer("oui");
+      assert.equal(await judge(), "confirmed");
+    });
+
+    test("a condition said after the assistant took the « oui » still counts", async () => {
+      const { confirmations, answer, judge } = askedQuestion();
+      answer("oui");
+      confirmations.assistantSpoke();
+      answer(" juste pour les tests");
+      assert.equal(await judge(), "refused");
+    });
+  });
 });

@@ -77,6 +77,7 @@ async function setup({ threads = [RUNNING] as Thread[] } = {}) {
     summaries,
     launcher: new ThreadLauncher({ backend, clock, newId: () => "id" }),
     focus: () => {},
+    onRequestRead: () => {},
     clock,
     newId: () => "id",
     log,

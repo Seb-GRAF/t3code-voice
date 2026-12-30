@@ -6,7 +6,11 @@ import {
   type SummarizerSettings,
   type VoiceEngineSettings,
 } from "../../../../src/adapters/cli/serve.ts";
-import type { ActivityItem, ApiServerOptions } from "../../../../src/ports/apiServer.ts";
+import type {
+  ActivityItem,
+  ApiServerOptions,
+  ThreadListEvent,
+} from "../../../../src/ports/apiServer.ts";
 import { T3IncompatibleError } from "../../../../src/ports/t3Backend.ts";
 import {
   followedTask,
@@ -385,6 +389,51 @@ describe("runServe", () => {
       run.stop();
       await run.done;
     });
+  });
+});
+
+describe("the app's list of threads", () => {
+  test("shows what a thread asks once T3 gave it, and only a question", async () => {
+    const t3 = new FakeT3Connector();
+    const run = serve(setUpStore(), t3);
+    await settle();
+    const events: ThreadListEvent[] = [];
+    run.started[0]?.threads.watch({ send: (event) => events.push(event), end: () => {} });
+    const question = {
+      id: "q1",
+      text: "Quelle base ?",
+      options: [],
+      multiSelect: false,
+      allowsFreeAnswer: true,
+    };
+    t3.backend.requests.set("r1", { type: "questions", questions: [question] });
+    t3.backend.requests.set("r2", {
+      type: "permission",
+      permission: "command",
+      prompt: "git push",
+      reason: null,
+    });
+
+    for (const [threadId, id, kind] of [
+      ["t1", "r1", "user_input"],
+      ["t2", "r2", "command"],
+    ] as const) {
+      t3.backend.subscriber?.onEvent({
+        type: "thread.updated",
+        sequence: 2,
+        thread: thread(threadId, { pendingRequest: { id, kind, userOnly: false } }),
+      });
+    }
+    await settle();
+
+    const asked = events.map(({ data }) => "asks" in data && [data.id, data.asks]);
+    assert.deepEqual(asked, [
+      ["t1", null],
+      ["t2", null],
+      ["t1", "Quelle base ?"],
+    ]);
+    run.stop();
+    await run.done;
   });
 });
 

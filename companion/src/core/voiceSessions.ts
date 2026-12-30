@@ -16,7 +16,7 @@ import type { SessionLimits } from "../ports/configStore.ts";
 import type { PlanQuota } from "../ports/planQuota.ts";
 import type { TaskRegistry, UsageRecord } from "../ports/taskRegistry.ts";
 import type { VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine.ts";
-import { allActivity, finishedSince24Hours } from "./activity.ts";
+import { allActivity, finishedSince24Hours, resultOf } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import { awarenessOf } from "./awareness.ts";
 import { withTimeout } from "./clock.ts";
@@ -721,17 +721,20 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private activity(session: ActiveSession, shell: ShellState, args: unknown): unknown {
     const now = new Date(this.options.clock.now());
-    const { running, finished } = allActivity(shell, this.options.registry);
+    const { registry } = this.options;
+    const { running, finished } = allActivity(shell, registry);
     const scope = (args as { scope?: unknown } | null)?.scope;
     switch (scope) {
       case "running":
-        return spokenList(running);
+        return spokenList(shell, registry, running);
       case "finished":
-        return spokenList(finishedSince24Hours(finished, now));
+        return spokenList(shell, registry, finishedSince24Hours(finished, now));
       case "today": {
         // The device's calendar day, which can last 23 or 25 hours.
         const today = dayIn(session.timeZone, now);
         return spokenList(
+          shell,
+          registry,
           finished.filter((item) => dayIn(session.timeZone, new Date(item.updatedAt)) === today),
         );
       }
@@ -781,16 +784,22 @@ function projectNamesOf(shell: ShellState): string[] {
  * The latest tasks, and how many there are in all: the model can then say there are more
  * instead of presenting a short list as the whole.
  */
-function spokenList(items: ActivityItem[]) {
-  return { tasks: items.slice(0, SPOKEN_TASKS).map(spokenTask), total: items.length };
+function spokenList(shell: ShellState, registry: TaskRegistry, items: ActivityItem[]) {
+  return {
+    tasks: items
+      .slice(0, SPOKEN_TASKS)
+      .map((item) => spokenTask(item, resultOf(shell, registry, item))),
+    total: items.length,
+  };
 }
 
 /** A task as the voice model gets it: no ids, it only speaks about tasks. */
-function spokenTask(item: ActivityItem) {
+function spokenTask(item: ActivityItem, result: string | null) {
   return {
     title: item.title,
     project: item.project,
     status: item.state,
+    result,
     updatedAt: item.updatedAt,
   };
 }

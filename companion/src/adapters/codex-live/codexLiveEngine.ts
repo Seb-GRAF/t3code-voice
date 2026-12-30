@@ -7,6 +7,7 @@
 // only hand requests to the Codex thread; the thread calls the companion's tools
 // (`item/tool/call`), and the voice model is told to say its final answer.
 
+import { quoted } from "../../core/voiceConversation.ts";
 import {
   type VoiceEngine,
   VoiceEngineError,
@@ -179,7 +180,7 @@ class CodexLiveSession implements VoiceSession {
    * stays silent on 3 in 5, or hands the same request over again.
    */
   speak(text: string): void {
-    this.instruct(`Dis maintenant à voix haute, mot pour mot : ${text}`);
+    this.instruct(`Dis maintenant à voix haute, mot pour mot : ${quoted(text)}`);
   }
 
   updateTasks(tasks: string): void {
@@ -207,7 +208,10 @@ class CodexLiveSession implements VoiceSession {
     const reply = this.pendingCalls.get(callId);
     if (reply === undefined) return;
     this.pendingCalls.delete(callId);
-    reply({ success: true, contentItems: [{ type: "inputText", text: JSON.stringify(result) }] });
+    reply({
+      success: true,
+      contentItems: [{ type: "inputText", text: quoted(JSON.stringify(result)) }],
+    });
   }
 
   async close(): Promise<void> {

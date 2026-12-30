@@ -15,6 +15,8 @@ export interface SummaryRequest {
 }
 
 export interface TaskSummary {
+  /** What the run gave, in a few French words, to tell many tasks in a row. */
+  result: string;
   /** 1 or 2 spoken French sentences, for the announcement. */
   short: string;
   /**

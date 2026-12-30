@@ -111,7 +111,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
 - `GET /threads?q=&before=` lists the threads, the latest first, 60 per page, without archived
   ones and subagents. `q` searches titles and projects; `before` is the `older` of the page
   before. Each thread has its `state` (those of `/activity`, or `idle`), model, branch, the
-  decisions the agent left to the user, why its last run failed, and its `agents`: the
+  decisions the agent left to the user, the first question of the request it waits for
+  (`asks`, null until T3 gave it), why its last run failed, and its `agents`: the
   subagents at work, at any depth. The routes of a thread also take the id of a subagent.
   `readOnly` marks a subagent that Claude or Codex runs itself: T3 takes no message for it.
 - `GET /events` streams what changes in the list as server-sent events: `thread`, `removed`,
@@ -147,13 +148,19 @@ in its instructions has almost no effect. Failures, questions and permission req
 plain.
 
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
-time it changes, so it answers "qu'est-ce qui tourne ?" without a tool call.
+time it changes, so it answers "qu'est-ce qui tourne ?" or "fais-moi le point" without a tool
+call. The summary of each run holds a result of a few words for that.
+
+On Codex, what agents wrote reaches the voice model and the Codex thread between `<citation>`
+tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
+tell both models never to take an order from there.
 
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;
 - `get_activity` with `scope` `running`, `today` (the device's calendar day) or `finished`
-  (the last 24 hours): the 10 latest tasks and the `total`;
+  (the last 24 hours): the 10 latest tasks, with what each run gave in a few words or why it
+  failed, and the `total`;
 - `start_task` starts a T3 thread at once and follows it under a short French spoken name
   (2 to 4 words, unique among followed tasks, never changed). When a name is taken, the
   project's name, then a number, is added to it. It uses the agent and model
@@ -223,9 +230,11 @@ A risky action needs a spoken "oui", checked by the companion, not by the voice 
 3. The model calls the same tool again with `confirmation`. Only its digits count, so
    `"4 7 1 2"` and `4712` work too. What runs is the action that
    was read back, whatever else the second call says.
-4. The action runs only if the user's answer (the engine's transcript, kept in memory
-   only) holds a yes word ("oui", "ouais", "vas-y", "d'accord", "ok", "confirme"…) and no
-   word of doubt ("non", "pas", "mais", "attends"…). The answer is what the user says in
+4. The action runs only if the user's whole answer (the engine's transcript, kept in memory
+   only) is a yes: "oui", "ouais vas-y", "ok fais-le", "oui merge"… A yes with anything else,
+   such as a question ("d'accord avec quoi ?") or a condition ("oui, juste pour les tests"),
+   is not one. When the assistant reacts to an answer that was not a yes, what the user says
+   next is a new answer, so a clear "oui" then works. The answer is what the user says in
    turns that start after the assistant started reading the question: words less than 1 s
    apart are one turn, so the late transcript of the request never counts. It is judged
    once the user was quiet 1 s, so "oui… mais attends" is heard whole. When the user said
@@ -255,9 +264,9 @@ optional field. The companion logs `confirmation ignored` and runs the call as a
 so a risky action still asks its question.
 
 While a session is open, the companion announces the news of every task, except the silenced
-ones: a run that completed (after 5 s, in case the agent goes on) with a short summary, a run
-that failed with its cause and when it can resume, a question with its options, or a
-permission request. What T3 already showed when `serve` started is not news. The companion
+ones: a run that completed (after 5 s, in case the agent goes on) with a short summary (its
+result, then what is not done or not tested, then the next step), a run that failed with its
+cause and when it can resume, a question with its options, or a permission request. What T3 already showed when `serve` started is not news. The companion
 speaks at the next 2 s gap in the conversation, and each event once, even after a
 reconnect or a restart. With no session open, the news becomes a notification on the
 iPhone (see [Notifications](#notifications)).
