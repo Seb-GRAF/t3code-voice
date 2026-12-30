@@ -42,6 +42,16 @@ const SDP_ANSWER_TIMEOUT_MS = 15_000;
  */
 const STOP_MS = 3_000;
 
+/**
+ * The voice model can hand a phrase over before its last words, and never says them later: Codex
+ * gets "Dis à l'agent de". In real calls (2026-12-30) these words came 0.7 s after at most. What
+ * the user added after a pause, or a passer-by said, came 1.2 s after at least.
+ */
+const PHRASE_END_MS = 1_000;
+
+/** Silence after which this end leaves: Codex can answer 1.9 s after the hand-over. */
+const PHRASE_END_SILENCE_MS = 500;
+
 export class CodexLiveEngine implements VoiceEngine {
   readonly model = "gpt-live-1-codex";
   readonly billing = "plan_quota";
@@ -150,6 +160,11 @@ class CodexLiveSession implements VoiceSession {
   private stopsBy = Number.NEGATIVE_INFINITY;
   /** During a pause, what to say after it. */
   private heldTexts: string[] | null = null;
+  /** When the voice model last handed a phrase over, until the end of that phrase was given. */
+  private handedAt = Number.NEGATIVE_INFINITY;
+  /** The end of that phrase, heard after, until it leaves for Codex. */
+  private phraseEnd = "";
+  private cancelPhraseEnd = () => {};
   /** Whether openSession returned this session: only then does the core hear it closed. */
   private opened = false;
 
@@ -251,6 +266,18 @@ class CodexLiveSession implements VoiceSession {
       .catch(() => this.options.onEvent({ type: "request_failed", cause: "other" }));
   }
 
+  private heardUser(text: string) {
+    const isEnd = this.options.clock.now() - this.handedAt < PHRASE_END_MS && text.trim() !== "";
+    if (this.phraseEnd === "" && !isEnd) return;
+    this.phraseEnd += text;
+    this.cancelPhraseEnd();
+    this.cancelPhraseEnd = this.options.clock.schedule(PHRASE_END_SILENCE_MS, () => {
+      this.userTyped(this.phraseEnd.trim());
+      this.phraseEnd = "";
+      this.handedAt = Number.NEGATIVE_INFINITY;
+    });
+  }
+
   private instruct(text: string) {
     if (this.ended) return;
     this.rpc
@@ -285,6 +312,7 @@ class CodexLiveSession implements VoiceSession {
   private end(reason: "closed" | "failed") {
     if (this.ended) return;
     this.ended = true;
+    this.cancelPhraseEnd();
     this.rejectSdp(new Error("the codex app-server stopped"));
     this.rpc.close();
     if (this.opened) this.options.onEvent({ type: "closed", reason });
@@ -317,11 +345,19 @@ class CodexLiveSession implements VoiceSession {
         return;
       case "thread/realtime/transcript/delta":
         if (typeof params.delta !== "string" || params.delta === "") return;
+        if (params.role === "user") this.heardUser(params.delta);
         this.options.onEvent(
           params.role === "user"
             ? { type: "speech", speaker: "user", text: params.delta }
             : { type: "speech", speaker: "assistant" },
         );
+        return;
+      case "thread/realtime/itemAdded":
+        if (params.item?.type === "handoff_request") {
+          this.handedAt = this.options.clock.now();
+          this.phraseEnd = "";
+          this.cancelPhraseEnd();
+        }
         return;
       case "turn/started":
         this.turns.add(params.turn.id);

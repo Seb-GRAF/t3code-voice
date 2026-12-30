@@ -199,6 +199,9 @@ the same Codex turn: the tool answers `not_sent`, and the thread calls it again 
 With the microphone closed, nothing waits. Answers to an agent, permissions and "non, arrête"
 never wait. A call that ends during the wait still sends the request.
 
+The voice model can also hand a phrase over before its last words. The companion then gives Codex
+what the user says within 1 s of the hand-over, once, unless the voice model does it first.
+
 During a session the companion answers the voice model's tools from T3's state:
 
 - `list_projects`;

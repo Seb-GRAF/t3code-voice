@@ -365,6 +365,46 @@ describe("during a Codex voice session", () => {
     ]);
   });
 
+  test("the end of a phrase, heard just after the voice model handed it over, goes to Codex once", async () => {
+    const { rpc, clock, open } = setup();
+    const session = await open();
+    const hand = () =>
+      rpc.notifyClient("thread/realtime/itemAdded", {
+        threadId: THREAD,
+        item: { type: "handoff_request" },
+      });
+    const hear = (delta: string, after: number) => {
+      clock.advance(after);
+      rpc.notifyClient("thread/realtime/transcript/delta", {
+        threadId: THREAD,
+        role: "user",
+        delta,
+      });
+    };
+    const given = () => rpc.sent("turn/start").map(({ input }) => input[0].text);
+
+    hand();
+    hear(" reprendre", 700);
+    hear(" demain", 400);
+    clock.advance(500);
+    assert.deepEqual(given(), ["reprendre demain"]);
+    hear(" et tu prends le pain", 100);
+    clock.advance(500);
+
+    // The voice model hands the end over itself, or the user goes on after a pause.
+    hand();
+    hear(" en bleu", 400);
+    hand();
+    hear(" et en rouge", 1_100);
+    clock.advance(500);
+
+    hand();
+    hear(" en vert", 400);
+    await session.close();
+    clock.advance(500);
+    assert.deepEqual(given(), ["reprendre demain"]);
+  });
+
   test("the voice model has the tasks before the first word, and each change after", async () => {
     const { rpc, open } = setup();
     const session = await open();
