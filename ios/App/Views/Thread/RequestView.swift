@@ -3,6 +3,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// The question is alone on a card, which is put off as a whole.
     @Entry var isOnCard = false
+    /// False while the user writes their own answer, for the question to have the place.
+    @Entry var offersAnswers = true
 }
 
 /// What the thread waits for from the user, at the end of the conversation: a question, an open
@@ -14,7 +16,7 @@ struct RequestView: View {
         Group {
             switch thread.request {
             case .questions:
-                if let answers = thread.answers, let question = answers.next {
+                if let answers = thread.answers, let question = answers.next ?? answers.questions.last {
                     QuestionView(
                         thread: thread,
                         question: question,
@@ -31,19 +33,20 @@ struct RequestView: View {
                     Text("T3 Code a besoin d'un secret ou d'une connexion.").foregroundStyle(Color.ink)
                 }
             case nil:
-                if let decisions = thread.decisions, let decision = decisions.next {
+                if let decisions = thread.decisions, let decision = decisions.next ?? decisions.decisions.last {
                     DecisionView(
                         thread: thread,
                         decision: decision,
-                        step: decisions.answers.count + 1,
+                        step: min(decisions.answers.count + 1, decisions.decisions.count),
                         count: decisions.decisions.count
                     )
                     .id(decision)
                 }
             }
         }
-        .disabled(thread.isAnswering)
-        // Only when the answer takes long.
+        // The last question stays while its answer is on its way.
+        .disabled(thread.isAnswering || thread.answers.map { $0.next == nil } ?? thread.decisions.map { $0.next == nil } ?? false)
+        // Only when that takes long.
         .opacity(thread.isAnswering ? 0.4 : 1)
         .animation(.smooth(duration: 0.2).delay(thread.isAnswering ? 0.35 : 0), value: thread.isAnswering)
         .transition(.asymmetric(
@@ -95,6 +98,7 @@ private struct AskedWords: View {
 }
 
 private struct QuestionView: View {
+    @Environment(\.offersAnswers) private var offersAnswers
     let thread: OpenThread
     let question: AgentRequest.Question
     let step: Int
@@ -105,7 +109,7 @@ private struct QuestionView: View {
         VStack(alignment: .leading, spacing: 10) {
             AskedText(text: question.text, step: step, count: count) { thread.answers?.undo() }
                 .padding(.bottom, 4)
-            ForEach(question.options, id: \.value) { option in
+            ForEach(offersAnswers ? question.options : [], id: \.value) { option in
                 Button {
                     if question.multiSelect {
                         chosen.formSymmetricDifference([option.value])
@@ -125,7 +129,7 @@ private struct QuestionView: View {
                 .buttonStyle(.answer)
                 .accessibilityAddTraits(chosen.contains(option.value) ? .isSelected : [])
             }
-            if question.multiSelect {
+            if question.multiSelect, offersAnswers {
                 Button { answer(question.options.map(\.value).filter(chosen.contains)) } label: {
                     Text("Valider").frame(maxWidth: .infinity)
                 }
@@ -145,6 +149,7 @@ private struct QuestionView: View {
 /// A question to answer, or something the user must do on their side.
 private struct DecisionView: View {
     @Environment(\.isOnCard) private var isOnCard
+    @Environment(\.offersAnswers) private var offersAnswers
     let thread: OpenThread
     let decision: String
     let step: Int
@@ -153,7 +158,9 @@ private struct DecisionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             AskedText(text: decision, step: step, count: count) { thread.decisions?.undo() }
-            if decision.hasSuffix("?") {
+            if !offersAnswers {
+                EmptyView()
+            } else if decision.hasSuffix("?") {
                 HStack(spacing: 10) {
                     choice("Oui") { await thread.answerDecision("Oui") }
                     choice("Non") { await thread.answerDecision("Non") }

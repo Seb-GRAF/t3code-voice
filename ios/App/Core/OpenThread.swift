@@ -174,7 +174,8 @@ final class OpenThread: Identifiable {
 
     private func sendDecisions() async {
         guard let done = decisions, done.next == nil else { return }
-        if await deliver({ await send(done.message, mode: .queue) }) { decisions = nil } else { decisions?.undo() }
+        // They stay on screen until T3 says that the agent goes on.
+        if await !deliver({ await send(done.message, mode: .queue) }) { decisions?.undo() }
     }
 
     private func deliver(_ send: () async -> Bool) async -> Bool {

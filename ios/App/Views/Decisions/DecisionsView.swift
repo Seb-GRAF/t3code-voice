@@ -1,12 +1,12 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// False for an instant, when the decisions come.
+    /// False until the decisions come.
     @Entry var hasArrived = true
 }
 
-/// The card comes from under the screen, and goes back there.
-struct Arrival: Transition {
+/// The card goes back under the screen. SwiftUI no longer updates a view that leaves, only this.
+struct Departure: Transition {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stack: DecisionStack
     let height: CGFloat
@@ -14,9 +14,9 @@ struct Arrival: Transition {
     func body(content: Content, phase: TransitionPhase) -> some View {
         let leaves = phase == .didDisappear, fades = stack.cards.isEmpty || reduceMotion
         content
-            .environment(\.hasArrived, phase != .willAppear)
             .offset(y: leaves && !fades ? height : 0)
             .opacity(leaves && fades ? 0 : 1)
+            .background { Color.ground.opacity(phase.isIdentity ? 1 : 0) }
     }
 }
 
@@ -25,10 +25,10 @@ struct Arrival: Transition {
 struct DecisionsView: View {
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
-    @Environment(\.hasArrived) private var hasArrived
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let stack: DecisionStack
     let layout: SpaceLayout
+    @State private var hasArrived = false
 
     var body: some View {
         let isOver = stack.cards.isEmpty
@@ -65,7 +65,9 @@ struct DecisionsView: View {
             .opacity(isOver ? 0 : 1)
             if isOver { AllSettled(left: stack.left).transition(.opacity) }
         }
-        .animation(Space.spring, value: hasArrived)
+        .environment(\.hasArrived, hasArrived)
+        // Under the list that goes down, it is in its place already.
+        .onAppear { withAnimation(space.rise > 0.5 ? nil : Space.spring) { hasArrived = true } }
         .onChange(of: stack.news) { withAnimation(Space.spring) { stack.update() } }
         .task(id: stack.cards.count) { await stack.readAhead() }
         .sensoryFeedback(trigger: stack.cards.map(\.id)) { old, new in
@@ -180,7 +182,10 @@ private struct DecisionCard: View {
                     Label(settled, systemImage: "checkmark").font(.title.weight(.semibold)).foregroundStyle(Color.theirs)
                 } else {
                     // All of it, above all what the user allows.
-                    RequestView(thread: thread).environment(\.isOnCard, true).fixedSize(horizontal: false, vertical: true)
+                    RequestView(thread: thread)
+                        .environment(\.isOnCard, true)
+                        .environment(\.offersAnswers, !space.layout.keyboard)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let problem = thread.answerProblem {
                         Text(problem).font(.subheadline).foregroundStyle(Color.broken)
                     }

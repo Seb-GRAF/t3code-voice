@@ -497,7 +497,8 @@ final class ThreadStoreTests: XCTestCase {
         transport.responses = [response(202, json: #"{"messageId":"m5"}"#)]
         await thread.answerDecision("Pas encore")
 
-        XCTAssertNil(thread.decisions)
+        XCTAssertNil(thread.decisions?.next)
+        XCTAssertEqual(thread.answerCount, 1)
         XCTAssertEqual(thread.outgoing.map(\.text), ["> On garde le menu ?\n\nOui\n\n> On publie ?\n\nPas encore"])
     }
 
@@ -509,7 +510,8 @@ final class ThreadStoreTests: XCTestCase {
 
         await thread.putOffDecision()
 
-        XCTAssertNil(thread.decisions)
+        XCTAssertNil(thread.decisions?.next)
+        XCTAssertEqual(thread.answerCount, 1)
         XCTAssertEqual(thread.outgoing.map(\.text), ["> On garde le menu ?\n\nOui"])
     }
 

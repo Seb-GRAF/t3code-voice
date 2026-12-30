@@ -58,8 +58,7 @@ struct RootView: View {
                 // The flying threads go behind the words.
                 .zIndex(space.dock == 0 && !space.coversOrb ? 1 : 0)
             if let stack = space.decisions {
-                Color.ground.transition(.opacity)
-                DecisionsView(stack: stack, layout: layout).transition(Arrival(stack: stack, height: layout.size.height))
+                DecisionsView(stack: stack, layout: layout).transition(Departure(stack: stack, height: layout.size.height))
             }
             ThreadsSheet(layout: layout)
             if let draft = space.newThread {
