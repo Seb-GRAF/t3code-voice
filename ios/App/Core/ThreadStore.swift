@@ -161,6 +161,7 @@ final class ThreadStore {
     func forget() {
         (threads, older, status, loadedCatalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
         (opened, readAhead) = ([:], [:])
+        settings.alertsPausedUntil = nil
     }
 
     func apply(_ event: ListEvent) {
@@ -303,6 +304,18 @@ final class ThreadStore {
 
     func stop(_ id: String) async {
         await attempt { try await client.stop(id) }
+    }
+
+    /// No alert comes before `end`. Nil ends the pause. False when the Mac did not hear it: nothing changed.
+    func pauseAlerts(until end: Date?) async -> Bool {
+        do {
+            try await client.pauseAlerts(until: end ?? now())
+            settings.alertsPausedUntil = end
+            return true
+        } catch {
+            _ = await isRefused(error)
+            return false
+        }
     }
 
     /// True when it worked. Otherwise `problem` says why.

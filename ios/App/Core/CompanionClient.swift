@@ -267,6 +267,17 @@ struct CompanionClient {
         guard response.status == 204 else { throw commonError(response) }
     }
 
+    /// No alert comes before `date`. One that is over ends the pause.
+    func pauseAlerts(until date: Date) async throws {
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "devices/me/push/pause",
+            body: JSONEncoder().encode(["until": date.ISO8601Format()]),
+            connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
+    }
+
     /// The newest token of the device that opened the session: the companion closes a session
     /// only for that device, and refuses an old token once its replacement was used. The
     /// stored connection is that device's when it holds the session's token or its

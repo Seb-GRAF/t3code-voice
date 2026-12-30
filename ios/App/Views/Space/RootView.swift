@@ -95,6 +95,12 @@ private struct CallEffects: View {
                 Task { await go(to: link) }
             }
             .onChange(of: space.recipient?.id) { _, id in store.shown = id }
+            .task(id: settings.alertsPausedUntil) {
+                guard let end = settings.alertsPausedUntil,
+                      (try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))) != nil
+                else { return }
+                settings.alertsPausedUntil = nil
+            }
             .onChange(of: isAlone) { withAnimation(Space.spring) { space.isAlone = isAlone } }
             .onChange(of: settings.keepsScreenOn && inCall) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
             .onChange(of: session.state) { _, state in
@@ -165,7 +171,8 @@ private struct CallOrb: View {
             acting: session.acting || session.answerDue,
             cuts: session.cuts,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
-            others: max(0, around.count - OrbMotion.places.count),
+            // The end of a pause of the alerts is written at its place.
+            others: settings.alertsPausedUntil == nil ? max(0, around.count - OrbMotion.places.count) : 0,
             holdsThreads: !isHome,
             field: layout.keyboard ? field : nil,
             flight: space.flight,

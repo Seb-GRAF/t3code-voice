@@ -13,6 +13,8 @@ struct SettingsView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    SettingsTitle("Alertes")
+                    AlertSettings()
                     SettingsTitle("Micro")
                     MicrophoneModes()
                     SettingsTitle("Appel")
@@ -62,7 +64,7 @@ struct SettingsView: View {
             )
             SettingsToggle(
                 title: "Annoncer les tâches terminées",
-                detail: "T3 te dit toujours les questions et les échecs.",
+                detail: "Sinon, tu les vois dans l'app. T3 te dit toujours les questions et les échecs.",
                 isOn: $settings.announcesFinished
             )
             SettingsToggle(
