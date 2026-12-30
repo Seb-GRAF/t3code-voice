@@ -529,7 +529,7 @@ t3-voice devices revoke ID
 
 With no voice session open, the companion sends each piece of news to the paired iPhones
 through Apple's push service (APNs), with no other service in between. A notification holds
-the task's name, its project and its state, never code, prompts or transcripts. Without a
+the task's id, its name, its project and its state, never code, prompts or transcripts. Without a
 key, the companion only logs that it would notify.
 
 A key needs a paid Apple Developer account:

@@ -61,7 +61,7 @@ function senderFor(devices: PairedDevice[]) {
 }
 
 describe("ApnsPushSender", () => {
-  test("sends the task's name, its project and its state, and nothing else", async () => {
+  test("sends the task's id, its name, its project and its state, and nothing else", async () => {
     await senderFor([pairedDevice({ push: PHONE })]).send(NEWS);
 
     assert.equal(received.length, 1);
@@ -72,6 +72,7 @@ describe("ApnsPushSender", () => {
     assert.equal(headers["apns-push-type"], "alert");
     assert.deepEqual(body, {
       aps: { alert: { title: "tests Reviews · Joombo", body: "C'est plié." }, sound: "default" },
+      threadId: NEWS.threadId,
     });
   });
 
