@@ -220,7 +220,8 @@ During a session the companion answers the voice model's tools from T3's state:
   sign-in answers `answer_in_t3`;
 - `answer_request` sends the user's answers, one list per question: options by their label,
   or the user's own words where the question takes them. An answer that fits no option sends
-  nothing (`unknown_option`);
+  nothing (`unknown_option`). So does one to a question that changed since the user heard it
+  (`question_changed`): the assistant reads the new one;
 - `decide_permission` refuses a permission at once, or allows that one request after a "oui";
 - `unfollow_thread` silences a task: its news is no longer announced. `follow_thread`
   announces it again. Two threads with one title are offered as "<title> sur <project>";

@@ -191,6 +191,7 @@ export class VoiceSessionManager implements VoiceSessions {
     if (session === null) return false;
     if (event === "connected") {
       this.lastActions.delete(deviceId);
+      this.options.tasks.callStarted();
       this.sayFirstWords(session);
       return true;
     }
@@ -228,6 +229,7 @@ export class VoiceSessionManager implements VoiceSessions {
     session.engineSession.userTyped(text);
     session.confirmations.heard(text);
     this.markActivity(session);
+    this.options.tasks.userSpoke();
     this.options.announcements.userSpoke(session.id);
     this.options.announcements.heardSpeech(session.id);
     return true;
@@ -376,10 +378,11 @@ export class VoiceSessionManager implements VoiceSessions {
     this.byDevice.set(deviceId, opened);
     this.options.announcements.openSession(opened.id, {
       // An announcement counts as activity: the silence starts again after it.
-      speak: (text) => {
+      speak: (text, threadIds) => {
         // The decisions it asks came with the summary, not with a change of T3's state.
         this.tasksChanged();
         engineSession.speak(text);
+        for (const threadId of threadIds) this.options.tasks.requestTold(threadId);
         this.markActivity(opened);
       },
       timeZone,
@@ -613,7 +616,10 @@ export class VoiceSessionManager implements VoiceSessions {
         session.confirmations.heard(event.text);
         this.markActivity(session);
         // The engine writes a noise as a space.
-        if (event.text.trim() !== "") this.options.announcements.userSpoke(session.id);
+        if (event.text.trim() !== "") {
+          this.options.tasks.userSpoke();
+          this.options.announcements.userSpoke(session.id);
+        }
       } else {
         session.confirmations.assistantSpoke();
       }

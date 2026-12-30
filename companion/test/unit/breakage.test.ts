@@ -85,6 +85,7 @@ function setup(threads: Thread[] = []) {
     clock,
     log,
   });
+  const open = () => sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" });
   let sequence = 1;
   state.apply({ type: "snapshot", sequence, projects: [project("p1", "Joombo")], threads });
   watcher.check();
@@ -104,7 +105,13 @@ function setup(threads: Thread[] = []) {
       });
       watcher.check();
     },
-    open: () => sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris" }),
+    open,
+    /** A new call, up to its first words. */
+    connect: async () => {
+      const session = await open();
+      sessions.handleEvent("d1", (session as { sessionId: string }).sessionId, "connected");
+      await settle();
+    },
     call: async (name: string, args: unknown) => {
       engine.last.emit({ type: "tool_call", callId: name, name, arguments: args });
       await settle();
@@ -221,7 +228,7 @@ describe("the call drops", () => {
   test("the news told to a phone that was gone comes with the next call", {
     todo: true,
   }, async () => {
-    const { engine, sessions, update, open, wait } = setup([RUNNING]);
+    const { engine, update, open, connect, wait } = setup([RUNNING]);
     await open();
     // The phone is in a tunnel: the session is still open here.
     update("t1", { status: "completed", updatedAt: "2026-10-26T10:00:01.000Z" });
@@ -230,17 +237,13 @@ describe("the call drops", () => {
     assert.match(engine.last.spoken.join(" "), /checkout/i);
     await wait(120_000);
 
-    const next = await open();
-    sessions.handleEvent("d1", (next as { sessionId: string }).sessionId, "connected");
-    await settle();
+    await connect();
 
     assert.match(engine.last.spoken.join(" "), /checkout/i);
   });
 });
 
-test("an answer does not go to a question that came after the one the user heard", {
-  todo: true,
-}, async () => {
+describe("the agent's question changes while the user answers", () => {
   const asks = (text: string): AgentRequest => ({
     type: "questions",
     questions: [
@@ -259,20 +262,64 @@ test("an answer does not go to a question that came after the one the user heard
   const waitsFor = (id: string) => ({
     pendingRequest: { id, kind: "user_input" as const, userOnly: false },
   });
-  const { backend, update, open, call } = setup([{ ...RUNNING, ...waitsFor("r1") }]);
-  backend.requests.set("r1", asks("Je lance les tests ?"));
-  backend.requests.set("r2", asks("Je supprime la base de production ?"));
-  await open();
-  await call("read_request", { task: "Checkout" });
 
-  // Answered in T3 meanwhile, and the agent asks the next thing.
-  update("t1", waitsFor("r2"));
-  await call("answer_request", { task: "Checkout", answers: [["Oui"]] });
+  async function firstQuestion() {
+    const run = setup([{ ...RUNNING, ...waitsFor("r1") }]);
+    run.backend.requests.set("r1", asks("Je lance les tests ?"));
+    run.backend.requests.set("r2", asks("Je supprime la base de production ?"));
+    await run.connect();
+    return {
+      ...run,
+      say: (text: string) => run.engine.last.emit({ type: "speech", speaker: "user", text }),
+      yes: () => run.call("answer_request", { task: "Checkout", answers: [["Oui"]] }),
+      answered: () =>
+        run.backend.commands.flatMap((each) => (each.type === "respond" ? [each.requestId] : [])),
+    };
+  }
 
-  assert.deepEqual(
-    backend.commands.filter(({ type }) => type === "respond"),
-    [],
-  );
+  test("the answer goes to no other question, and the new one is read", async () => {
+    const { update, say, call, yes, answered } = await firstQuestion();
+
+    // Answered in T3 meanwhile, and the agent asks the next thing.
+    update("t1", waitsFor("r2"));
+    say("oui");
+    // The model may look at the options before it answers: the user heard nothing of them.
+    await call("read_request", { task: "Checkout" });
+    const refused = (await yes()) as { error: string; questions: Array<{ question: string }> };
+
+    assert.equal(refused.error, "question_changed");
+    assert.equal(refused.questions[0]?.question, "Je supprime la base de production ?");
+    assert.deepEqual(answered(), []);
+
+    say("oui");
+    await yes();
+    assert.deepEqual(answered(), ["r2"]);
+  });
+
+  test("an answer to the new question is sent once it was announced", async () => {
+    const { update, say, yes, wait, engine, answered } = await firstQuestion();
+    say("oui");
+    await yes();
+
+    update("t1", waitsFor("r2"));
+    await wait(5_000);
+    assert.match(engine.last.spoken.at(-1) ?? "", /base de production/);
+    say("oui");
+    await yes();
+
+    assert.deepEqual(answered(), ["r1", "r2"]);
+  });
+
+  test("in a new call, what waits now can be answered at once", async () => {
+    const { update, say, yes, connect, answered } = await firstQuestion();
+    update("t1", waitsFor("r2"));
+
+    await connect();
+    say("oui");
+    await yes();
+
+    assert.deepEqual(answered(), ["r2"]);
+  });
 });
 
 test("a companion that stops says so before it closes the call", { todo: true }, async () => {

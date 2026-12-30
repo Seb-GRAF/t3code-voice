@@ -25,7 +25,8 @@ export interface AnnouncementQueueOptions {
 
 /** What the queue needs from a voice session. */
 export interface SpeakingSession {
-  speak(text: string): void;
+  /** Says the news of these threads. */
+  speak(text: string, threadIds: string[]): void;
   /** IANA time zone of the device, for the times an announcement says. */
   timeZone: string;
 }
@@ -209,6 +210,7 @@ export class AnnouncementQueue {
     const nowDate = new Date(now);
     session.speak(
       items.map((item) => spokenAnnouncement(item, session.timeZone, nowDate)).join(" "),
+      items.map((item) => item.threadId),
     );
     session.lastSpeechAt = now;
     for (const item of items) this.recordTold(item);

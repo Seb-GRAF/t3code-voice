@@ -172,7 +172,9 @@ export const VOICE_TOOLS: VoiceTool[] = [
     description:
       "Send the user's answer to the questions an agent asked. The agent goes on at once, and " +
       "the answer cannot be taken back: call it only when the user clearly answered every " +
-      "question. Call read_request first when you do not know the options. Read back the answer.",
+      "question. Call read_request first when you do not know the options. Read back the answer. " +
+      "error question_changed: nothing was sent, since the agent now asks something else; say so " +
+      "in a few words, then read the new question.",
     parameters: {
       type: "object",
       properties: {
