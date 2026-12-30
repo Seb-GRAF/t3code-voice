@@ -261,9 +261,9 @@ optional field. The companion logs `confirmation ignored` and runs the call as a
 so a risky action still asks its question.
 
 While a session is open, the companion announces the news of every task, except the silenced
-ones: a run that completed (after 5 s, in case the agent goes on) with a short summary, a run
-that failed with its cause and when it can resume, a question with its options, or a
-permission request. What T3 already showed when `serve` started is not news. The companion
+ones: a run that completed (after 5 s, in case the agent goes on) with a short summary (its
+result, then what is not done or not tested, then the next step), a run that failed with its
+cause and when it can resume, a question with its options, or a permission request. What T3 already showed when `serve` started is not news. The companion
 speaks at the next 2 s gap in the conversation, and each event once, even after a
 reconnect or a restart. With no session open, the news becomes a notification on the
 iPhone (see [Notifications](#notifications)).
