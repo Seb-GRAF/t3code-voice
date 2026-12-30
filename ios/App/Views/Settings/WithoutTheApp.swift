@@ -16,6 +16,11 @@ struct WithoutTheApp: View {
                 "Centre de contrôle",
                 "Ouvre-le, touche +, puis Ajouter une commande, et choisis « Parler à T3 ». Pour « Ce qui m'attend », choisis Exécuter un raccourci."
             )
+            way(
+                "square.and.arrow.up",
+                "Partager",
+                "Dans Photos, Safari ou après une capture, touche Partager, puis T3 Voice. Choisis le thread : ça part sans ouvrir l'app."
+            )
             way("airpods.pro", "AirPods", "Pendant l'appel, un appui sur la tige ouvre le micro, un autre le ferme.")
             Text("Un iPhone verrouillé demande d'abord à être déverrouillé pour lancer l'appel.")
                 .font(.footnote)

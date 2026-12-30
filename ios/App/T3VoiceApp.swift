@@ -6,7 +6,7 @@ import UIKit
 /// reach the session through here.
 @MainActor
 enum Services {
-    static let store = KeychainConnectionStore()
+    static let store = KeychainStore.connection
     static let transport = URLSessionTransport()
     static let client = CompanionClient(transport: transport, store: store)
     static let authenticator = FaceIDAuthenticator()
@@ -87,6 +87,7 @@ struct T3VoiceApp: App {
             }
             .task { await Services.lockScreen.follow() }
             .task { await threads.keep() }
+            .task { await giveModelToShareSheet() }
             .task(id: model.isPaired) {
                 if model.isPaired {
                     await PushNotifications.start()
@@ -96,6 +97,12 @@ struct T3VoiceApp: App {
                     threads.forget()
                 }
             }
+        }
+    }
+
+    private func giveModelToShareSheet() async {
+        for await model in Observations({ settings.newThreadModel }) {
+            if let model { try? KeychainStore.newThreadModel.save(model) } else { try? KeychainStore.newThreadModel.delete() }
         }
     }
 

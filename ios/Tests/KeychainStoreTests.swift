@@ -4,8 +4,8 @@ import Security
 import XCTest
 @testable import T3Voice
 
-final class KeychainConnectionStoreTests: XCTestCase {
-    private let store = KeychainConnectionStore(service: "co.joombo.t3voice.tests")
+final class KeychainStoreTests: XCTestCase {
+    private let store = KeychainStore<CompanionConnection>(service: "co.joombo.t3voice.tests", account: "companion-connection")
     private let connection = CompanionConnection(
         companionURL: URL(string: "https://voice.example.com")!,
         token: "device-token-1"

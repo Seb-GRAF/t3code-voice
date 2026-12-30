@@ -2,3 +2,5 @@
 App/Info.plist
 Widget/Info.plist
 App/T3Voice.entitlements
+Share/Info.plist
+Share/T3VoiceShare.entitlements

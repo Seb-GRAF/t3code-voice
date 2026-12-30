@@ -105,6 +105,20 @@ The files are encrypted by iOS until you unlock the iPhone once after a restart,
 them. What left is erased from them, and "Oublier ce Mac" empties them. They hold neither the
 threads nor anything that was said or typed to the assistant.
 
+## Share to a thread
+
+In Photos, in Safari or after a screenshot, tap "Partager", then "T3 Voice" (the first time, it can be
+under "Plus"). Pick a project for a new thread or one of your threads, add a word if you want, and
+send: the app does not open. It takes up to 4 photos, a page, or text. A new thread has the model of
+the [settings](#settings), once you opened the app after choosing it. To a thread at work, it goes
+after the turn.
+
+Nothing waits on the iPhone here: without a network, the sheet says so and stays open until you send
+again or close it. The sheet uses the pairing of the app, and never changes it.
+
+The sheet has its own app id, which the first build creates: with `xcodebuild`, pass
+`-allowProvisioningUpdates`.
+
 ## Notifications
 
 Outside a conversation, a notification says that a task waits for you or failed: its name, its

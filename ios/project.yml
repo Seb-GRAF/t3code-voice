@@ -28,6 +28,7 @@ targets:
     dependencies:
       - package: WebRTC
       - target: T3VoiceWidget
+      - target: T3VoiceShare
     info:
       path: App/Info.plist
       properties:
@@ -76,6 +77,43 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice.widget
         # Shared/ code checks it to leave out what only the app has.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+  # "T3 Voice" in the share sheet of iOS, for photos, pages and text.
+  T3VoiceShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - App/Core
+      - App/Device/KeychainStore.swift
+      - App/Device/URLSessionTransport.swift
+      - App/Views/Style.swift
+      - App/Views/Space/FieldButton.swift
+      - App/Views/Space/PhotoSilk.swift
+      - App/Views/Threads/Knot.swift
+      - App/Views/Threads/KnotRow.swift
+      - Shared/Palette.swift
+      - Shared/VoiceActivityAttributes.swift
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: T3 Voice
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 4
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Share/T3VoiceShare.entitlements
+      properties:
+        # The app keeps its pairing in the group that iOS gives it by itself, which has its name. It
+        # stays there: only this extension asks for more.
+        keychain-access-groups: [$(AppIdentifierPrefix)com.sebgraf.t3voice]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sebgraf.t3voice.share
   T3VoiceTests:
     type: bundle.unit-test
     platform: iOS
