@@ -683,7 +683,7 @@ describe("stopping the companion", () => {
     assert.equal(engine.last.closed, true);
     engine.answerGate = null;
     assert.deepEqual(await sessions.open("d2", { sdpOffer: "v=0 offer", timeZone: null }), {
-      status: "unavailable",
+      status: "failed",
     });
     assert.equal(engine.sessions.length, 1);
   });
@@ -774,7 +774,7 @@ describe("failures and logs", () => {
     ]);
   });
 
-  test("with no engine configured, sessions are unavailable", async () => {
+  test("with no engine configured, no session opens", async () => {
     const sessions = new VoiceSessionManager({
       engine: null,
       shell: () => null,
@@ -788,7 +788,7 @@ describe("failures and logs", () => {
     });
 
     assert.deepEqual(await sessions.open("d1", { sdpOffer: "v=0", timeZone: null }), {
-      status: "unavailable",
+      status: "failed",
     });
   });
 

@@ -21,10 +21,12 @@ import {
   FakeAccountVoices,
   FakeClock,
   FakeDeviceAuth,
+  FakePlanQuota,
   FakeT3Backend,
   FakeVoiceEngine,
   InMemoryConfigStore,
   InMemoryTaskRegistry,
+  planQuota,
   unusedAnnouncements,
   unusedVoiceTasks,
 } from "../../fakePorts.ts";
@@ -987,10 +989,13 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal(engine.sessions.length, 0);
   });
 
-  test("503 when no engine is configured", async () => {
-    const { auth } = voiceApi();
+  test("503 when too little of the plan is left, with when it is back", async () => {
+    const { auth, engine } = voiceApi();
+    const quota = new FakePlanQuota();
+    quota.reading = planQuota(3, 60);
     const voiceSessions = new VoiceSessionManager({
       engine: null,
+      plan: { engine, quota, minPercentLeft: 5 },
       shell: () => null,
       announcements: unusedAnnouncements(),
       registry: new InMemoryTaskRegistry(),
@@ -1005,7 +1010,11 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const response = await openSession(url, { sdp: OFFER });
 
     assert.equal(response.status, 503);
-    assert.deepEqual(await response.json(), { error: "voice_unavailable" });
+    assert.deepEqual(await response.json(), {
+      error: "voice_unavailable",
+      reason: "quota",
+      backAt: "2026-10-26T15:00:00.000Z",
+    });
   });
 
   test("502 when the engine refuses the offer", async () => {

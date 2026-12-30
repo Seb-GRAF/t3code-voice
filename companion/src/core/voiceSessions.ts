@@ -5,6 +5,7 @@
 import type {
   ActivityItem,
   CallPreferences,
+  CallProblem,
   ModelChoice,
   OpenSessionRequest,
   OpenSessionResult,
@@ -13,7 +14,7 @@ import type {
 } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
 import type { SessionLimits } from "../ports/configStore.ts";
-import type { PlanQuota } from "../ports/planQuota.ts";
+import { type PlanQuota, PlanQuotaError } from "../ports/planQuota.ts";
 import type { TaskRegistry, UsageRecord } from "../ports/taskRegistry.ts";
 import type { VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine.ts";
 import { allActivity, finishedSince24Hours, resultOf } from "./activity.ts";
@@ -313,7 +314,7 @@ export class VoiceSessionManager implements VoiceSessions {
   private async openNow(deviceId: string, request: OpenSessionRequest): Promise<OpenSessionResult> {
     const { engine: apiEngine, plan } = this.options;
     if ((apiEngine === null && plan === undefined) || this.stopping) {
-      return { status: "unavailable" };
+      return { status: "failed" };
     }
     // One session per device: a new start (after an app crash, say) replaces the old one,
     // which would otherwise keep costing until it ends on its own.
@@ -338,7 +339,8 @@ export class VoiceSessionManager implements VoiceSessions {
 
     // The engine is picked once, here: an open session stays on its engine.
     let chosen: { engine: VoiceEngine; engineSession: VoiceSession } | null = null;
-    if (plan !== undefined && (await this.planAllows(deviceId, plan))) {
+    const problem = plan === undefined ? null : await this.planProblem(deviceId, plan);
+    if (plan !== undefined && problem === null) {
       try {
         chosen = {
           engine: plan.engine,
@@ -351,7 +353,9 @@ export class VoiceSessionManager implements VoiceSessions {
       }
     }
     if (chosen === null) {
-      if (apiEngine === null) return { status: "unavailable" };
+      if (apiEngine === null) {
+        return problem === null ? { status: "failed" } : { status: "unavailable", problem };
+      }
       if (this.spentToday() >= this.options.limits.dailyBudgetUsd) {
         this.options.log(
           `t3-voice: the daily voice budget is reached; no session for ${deviceId}.`,
@@ -429,18 +433,20 @@ export class VoiceSessionManager implements VoiceSessions {
     if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
   }
 
-  /** Whether the plan's quota lets this session open on the plan engine. */
-  private async planAllows(deviceId: string, plan: PlanVoice): Promise<boolean> {
-    let refusal: string | null;
+  /** Why this session cannot open on the plan engine, or null when it can. */
+  private async planProblem(deviceId: string, plan: PlanVoice): Promise<CallProblem | null> {
+    const refused = (why: string) =>
+      this.options.log(`t3-voice: no plan engine for device ${deviceId}: ${why}.`);
     try {
-      refusal = planQuotaRefusal(await plan.quota.read(), plan.minPercentLeft);
+      const refusal = planQuotaRefusal(await plan.quota.read(), plan.minPercentLeft);
+      if (refusal === null) return null;
+      refused(refusal.why);
+      return { reason: "quota", backAt: refusal.backAt };
     } catch (error) {
-      refusal = `the quota is unreadable: ${scrubSecrets(messageOf(error))}`;
+      refused(`the quota is unreadable: ${scrubSecrets(messageOf(error))}`);
+      const reason = error instanceof PlanQuotaError ? error.problem : "codex_silent";
+      return { reason, backAt: null };
     }
-    if (refusal !== null) {
-      this.options.log(`t3-voice: no plan engine for device ${deviceId}: ${refusal}.`);
-    }
-    return refusal === null;
   }
 
   /** While a session is open, checks every 30 s that no open session's device was revoked. */

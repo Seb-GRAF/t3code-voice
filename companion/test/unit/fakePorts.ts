@@ -15,6 +15,7 @@ import type {
 } from "../../src/ports/configStore.ts";
 import type { Device, DeviceAuth, PairedDevice } from "../../src/ports/deviceAuth.ts";
 import {
+  type CodexProblem,
   type PlanQuota,
   PlanQuotaError,
   type PlanQuotaReading,
@@ -427,15 +428,30 @@ export class FakeVoiceEngine implements VoiceEngine {
 }
 
 /** A plan quota that reads what the test sets, or fails like an unreadable quota. */
-export class FakePlanQuota implements PlanQuota {
-  reading: PlanQuotaReading | "unreadable" = {
-    fiveHourPercentLeft: 80,
-    weekPercentLeft: 90,
-    limitReached: false,
+/** What is left of the plan. Its windows start again on 26 October at 15:00 and on 30 October. */
+export function planQuota(
+  fiveHourPercentLeft: number | null,
+  weekPercentLeft: number | null,
+  limitReached = false,
+): PlanQuotaReading {
+  return {
+    fiveHourPercentLeft,
+    weekPercentLeft,
+    fiveHourBackAt: "2026-10-26T15:00:00.000Z",
+    weekBackAt: "2026-10-30T08:00:00.000Z",
+    limitReached,
   };
+}
+
+export class FakePlanQuota implements PlanQuota {
+  reading: PlanQuotaReading | "unreadable" = planQuota(80, 90);
+  /** Why it is unreadable. */
+  problem: CodexProblem = "codex_silent";
 
   async read(): Promise<PlanQuotaReading> {
-    if (this.reading === "unreadable") throw new PlanQuotaError("codex is not installed.");
+    if (this.reading === "unreadable") {
+      throw new PlanQuotaError("codex is not installed.", this.problem);
+    }
     return this.reading;
   }
 }

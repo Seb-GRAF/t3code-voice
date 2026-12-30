@@ -27,11 +27,17 @@ export interface CodexRpc {
  * request, our prompt included, and the message is logged.
  */
 export class CodexRpcError extends Error {
+  readonly code: unknown;
+
   constructor(code: unknown) {
     super(`codex answered error ${typeof code === "number" ? code : "with no code"}`);
     this.name = "CodexRpcError";
+    this.code = code;
   }
 }
+
+/** This Codex is not one of the pinned versions. */
+export class CodexVersionError extends Error {}
 
 export interface CodexAppServerOptions {
   /** Spawns a fresh `codex app-server`. Throws when it cannot. */
@@ -62,7 +68,7 @@ export async function startPinnedCodex(options: CodexAppServerOptions): Promise<
     );
     const version = codexVersionOf(initialized?.userAgent);
     const problem = findCodexIncompatibility(version, options.acceptedVersions);
-    if (problem !== null) throw new Error(problem);
+    if (problem !== null) throw new CodexVersionError(problem);
     rpc.notify("initialized");
     return rpc;
   } catch (error) {

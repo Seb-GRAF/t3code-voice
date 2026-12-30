@@ -3,17 +3,32 @@
 
 import type { PlanQuotaReading } from "../ports/planQuota.ts";
 
+export interface QuotaRefusal {
+  /** For the log. */
+  why: string;
+  /** When enough of the quota is back (ISO date), or null when the plan does not say. */
+  backAt: string | null;
+}
+
 /** Why the plan engine must not be used, or null when it may. */
-export function planQuotaRefusal(reading: PlanQuotaReading, minPercentLeft: number): string | null {
-  if (reading.limitReached) return "the plan says a limit is reached";
+export function planQuotaRefusal(
+  reading: PlanQuotaReading,
+  minPercentLeft: number,
+): QuotaRefusal | null {
   // Some plans have a weekly limit only.
-  const reported = [reading.fiveHourPercentLeft, reading.weekPercentLeft].filter(
-    (percent) => percent !== null,
-  );
-  if (reported.length === 0) return "the plan reports no limit";
-  const left = Math.min(...reported);
-  if (left < minPercentLeft) {
-    return `${left} % of the plan's quota is left, under ${minPercentLeft} %`;
-  }
-  return null;
+  const windows = [
+    { left: reading.fiveHourPercentLeft, backAt: reading.fiveHourBackAt },
+    { left: reading.weekPercentLeft, backAt: reading.weekBackAt },
+  ].flatMap(({ left, backAt }) => (left === null ? [] : [{ left, backAt }]));
+  const short = windows.filter(({ left }) => left < minPercentLeft);
+  const backAt =
+    short
+      .flatMap((window) => window.backAt ?? [])
+      .sort()
+      .at(-1) ?? null;
+  if (reading.limitReached) return { why: "the plan says a limit is reached", backAt };
+  if (windows.length === 0) return { why: "the plan reports no limit", backAt };
+  if (short.length === 0) return null;
+  const left = Math.min(...short.map((window) => window.left));
+  return { why: `${left} % of the plan's quota is left, under ${minPercentLeft} %`, backAt };
 }

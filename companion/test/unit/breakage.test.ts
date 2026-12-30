@@ -12,6 +12,7 @@ import { TaskSummaries } from "../../src/core/taskSummaries.ts";
 import { ThreadLauncher } from "../../src/core/threadLauncher.ts";
 import { VoiceSessionManager } from "../../src/core/voiceSessions.ts";
 import { VoiceTasks } from "../../src/core/voiceTasks.ts";
+import type { CallProblem } from "../../src/ports/apiServer.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../src/ports/configStore.ts";
 import type { AgentRequest, Thread } from "../../src/ports/t3Backend.ts";
 import { FakeCodexRpc, THREAD } from "./adapters/codex-live/fakes.ts";
@@ -24,6 +25,7 @@ import {
   FakeT3Backend,
   FakeVoiceEngine,
   InMemoryTaskRegistry,
+  planQuota,
   settle,
 } from "./fakePorts.ts";
 
@@ -150,17 +152,23 @@ describe("the plan's quota runs out", () => {
     assert.equal(rpc.sent("thread/realtime/appendText").length, 1);
   });
 
-  test("before a call: the phone does not get the answer of a Mac without voice", {
-    todo: true,
-  }, async () => {
+  test("before a call: the phone knows why none opens, and when the quota is back", async () => {
     const { quota, open } = setup();
+    const refused = (problem: CallProblem) => ({ status: "unavailable", problem });
 
-    quota.reading = { fiveHourPercentLeft: 0, weekPercentLeft: 40, limitReached: true };
-    const withoutQuota = await open();
+    quota.reading = planQuota(4, 40);
+    assert.deepEqual(
+      await open(),
+      refused({ reason: "quota", backAt: "2026-10-26T15:00:00.000Z" }),
+    );
+    quota.reading = planQuota(0, 2, true);
+    assert.deepEqual(
+      await open(),
+      refused({ reason: "quota", backAt: "2026-10-30T08:00:00.000Z" }),
+    );
     quota.reading = "unreadable";
-    const withoutCodex = await open();
-
-    assert.notDeepEqual(withoutQuota, withoutCodex);
+    quota.problem = "codex_login";
+    assert.deepEqual(await open(), refused({ reason: "codex_login", backAt: null }));
   });
 
   test("during a summary: a run whose questions nobody read is not told as done", async () => {

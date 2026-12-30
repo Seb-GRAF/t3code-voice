@@ -2,6 +2,7 @@
 
 import type { AccountVoices } from "./accountVoices.ts";
 import type { PushAddress } from "./deviceAuth.ts";
+import type { CodexProblem } from "./planQuota.ts";
 import type { AgentRequest, AttachedImage, Attachment, ImageFile } from "./t3Backend.ts";
 
 export interface ApiServerOptions {
@@ -100,10 +101,17 @@ export interface OpenSessionRequest {
   timeZone: string | null;
 }
 
+/** Why the companion opens no session, for the app to say what the user can do. */
+export interface CallProblem {
+  reason: "quota" | CodexProblem;
+  /** When enough of the plan's quota is back (ISO date), or null when it is not known. */
+  backAt: string | null;
+}
+
 export type OpenSessionResult =
   | { status: "opened"; sessionId: string; sdpAnswer: string }
-  /** No voice engine is configured (no OpenAI key). */
-  | { status: "unavailable" }
+  /** No engine can be used now. */
+  | { status: "unavailable"; problem: CallProblem }
   /** The engine refused or could not be reached. */
   | { status: "failed" }
   /** Today's voice sessions already cost the daily budget. */

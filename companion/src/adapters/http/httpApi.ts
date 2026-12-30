@@ -159,7 +159,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         });
         return response.end(JSON.stringify({ sessionId: result.sessionId, sdp: result.sdpAnswer }));
       case "unavailable":
-        return sendJson(response, 503, { error: "voice_unavailable" });
+        return sendJson(response, 503, { error: "voice_unavailable", ...result.problem });
       case "failed":
         return sendJson(response, 502, { error: "voice_engine_failed" });
       case "budget_reached":

@@ -72,7 +72,10 @@ Routes:
   has one session at most: a new `POST /sessions` closes the one it still had. Errors:
   `400` `invalid_offer`, `403` `budget_reached` (today's API sessions cost the daily
   budget, and Codex cannot be used), `502` `voice_engine_failed` (OpenAI refused or cannot
-  be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
+  be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used). The last one
+  says why: `reason` is `quota` (too little of the plan is left; `backAt` is when enough is
+  back, or null), `codex_login` (Codex is not logged in to ChatGPT), `codex_version` (Codex is
+  not a tested version) or `codex_silent` (Codex does not answer, or cannot reach OpenAI).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
   its first words: what finished since the last call, how much runs, and what waits; and once a
@@ -366,7 +369,8 @@ reports, the 5-hour window and the week; some plans have the week only:
 
 The log line of each choice gives the reason, for example
 `t3-voice: no plan engine for device d1: 15 % of the plan's quota is left, under 20 %.`
-Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`: set a low
+Without an OpenAI key, the GPT-Live rows answer `503` `voice_unavailable`, or `502`
+`voice_engine_failed` when Codex fails to open the session: set a low
 `voice.minPlanQuotaPercent` to keep voice until the quota is nearly used up.
 
 Codex is a server requirement for voice on the plan: install it (`npm install -g

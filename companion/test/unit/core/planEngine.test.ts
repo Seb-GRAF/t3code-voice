@@ -16,19 +16,12 @@ import {
   FakePushSender,
   FakeVoiceEngine,
   InMemoryTaskRegistry,
+  planQuota as quota,
   unusedVoiceTasks,
 } from "../fakePorts.ts";
 
 const MINUTE = 60_000;
 const TODAY = "2026-10-26";
-
-function quota(fiveHour: number | null, week: number | null, limitReached = false) {
-  return {
-    fiveHourPercentLeft: fiveHour,
-    weekPercentLeft: week,
-    limitReached,
-  } satisfies PlanQuotaReading;
-}
 
 function setup({
   reading = quota(80, 90) as PlanQuotaReading | "unreadable",
@@ -146,6 +139,12 @@ describe("picking the engine when a session opens", () => {
     const { open } = setup({ withApiEngine: false, reading: quota(10, 50) });
     const result = await open();
     assert.equal(result.status, "unavailable");
+  });
+
+  test("a voice that does not start on a plan with quota left has failed", async () => {
+    const { planEngine, open } = setup({ withApiEngine: false });
+    planEngine.failNextOpen = true;
+    assert.deepEqual(await open(), { status: "failed" });
   });
 });
 
