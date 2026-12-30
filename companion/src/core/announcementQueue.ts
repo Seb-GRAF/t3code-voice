@@ -56,8 +56,11 @@ const QUIET_MS = 2_000;
 /** How long a user who cut the assistant has to say something before announcements go on. */
 const FLOOR_MS = 15_000;
 
-/** How long what was told can be told again to a phone that lost its call meanwhile. The app tries for 5 minutes. */
-const TOLD_AGAIN_MS = 6 * 60_000;
+/** How long what was told can be told again to a phone that lost its call, or paused it for a phone call. */
+const TOLD_AGAIN_MS = 60 * 60_000;
+
+/** After a call, what the user perhaps did not hear is pushed this much later. The app tries for 5 minutes. */
+const ALERT_AFTER_MS = 6 * 60_000;
 
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;
@@ -135,7 +138,7 @@ export class AnnouncementQueue {
       if (!this.heldBySession(item) && this.stillToTell(item)) this.pushNow(item);
     }
     this.cancelAlert();
-    this.cancelAlert = this.options.clock.schedule(TOLD_AGAIN_MS, () => {
+    this.cancelAlert = this.options.clock.schedule(ALERT_AFTER_MS, () => {
       for (const item of this.unheard) {
         if (item.state === "completed") continue;
         this.unheard.delete(item);

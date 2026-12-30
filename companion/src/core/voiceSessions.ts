@@ -165,7 +165,7 @@ const ACCESS_WARNING_DAYS = 7;
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
-const RECONNECTED = "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.";
+const RECONNECTED = "Me revoilà ! J'ai perdu le fil de la discussion.";
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";

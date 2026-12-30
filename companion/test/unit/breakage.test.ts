@@ -210,7 +210,7 @@ describe("the call drops", () => {
     await run.call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
 
     assert.deepEqual(await reconnect(run), [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. Juste avant, j'ai lancé «corrige panier».",
+      "Me revoilà ! J'ai perdu le fil de la discussion. Juste avant, j'ai lancé «corrige panier».",
     ]);
     await run.wait(59_000);
     const cancelled = await run.call("cancel_last_action", {});
@@ -252,7 +252,29 @@ describe("the call drops", () => {
 
     assert.equal(
       engine.last.spoken.at(-1),
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «Page t3» a échoué : erreur inconnue. Et 2 autres nouvelles, si tu les veux.",
+      "Me revoilà ! J'ai perdu le fil de la discussion. «Page t3» a échoué : erreur inconnue. Et 2 autres nouvelles, si tu les veux.",
+    );
+  });
+
+  test("after a phone call the user hears the news that came as alerts meanwhile", async () => {
+    const threads = ["t1", "t2"].map((id) => ({ ...RUNNING, id, title: `Page ${id}` }));
+    const { engine, sessions, update, open, wait, push } = setup(threads);
+    const { sessionId } = (await open()) as { sessionId: string };
+    // The app ends the session when the phone call takes the sound.
+    await sessions.close("d1", sessionId);
+    update("t1", { status: "failed" });
+    await wait(0);
+    await wait(15 * 60_000);
+    update("t2", { status: "failed" });
+    await wait(60_000);
+    assert.equal(push.sent.length, 2);
+
+    const back = (await open()) as { sessionId: string };
+    sessions.handleReconnected("d1", back.sessionId, 16 * 60 + 15);
+
+    assert.equal(
+      engine.last.spoken.at(-1),
+      "Me revoilà ! J'ai perdu le fil de la discussion. «Page t1» a échoué : erreur inconnue. «Page t2» a échoué : erreur inconnue.",
     );
   });
 

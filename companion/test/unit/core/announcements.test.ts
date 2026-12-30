@@ -963,9 +963,7 @@ describe("after the user cut the assistant", () => {
     assert.equal(back.status, "opened");
     sessions.handleReconnected("d1", back.sessionId, 30);
 
-    assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
-    ]);
+    assert.deepEqual(engine.last.spoken, ["Me revoilà ! J'ai perdu le fil de la discussion."]);
   });
 });
 
@@ -992,7 +990,7 @@ describe("when a phone lost its call and is back", () => {
     sessions.handleReconnected("d1", back.sessionId, 30);
 
     assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion. «tests Reviews» a échoué : erreur inconnue.",
+      "Me revoilà ! J'ai perdu le fil de la discussion. «tests Reviews» a échoué : erreur inconnue.",
     ]);
     assert.equal(lost.closed, true);
   });
@@ -1047,9 +1045,7 @@ describe("with the completed tasks off", () => {
     await wait(0);
     sessions.handleReconnected("d1", again.sessionId, 20);
 
-    assert.deepEqual(engine.last.spoken, [
-      "Me revoilà ! La connexion a sauté, et j'ai perdu le fil de la discussion.",
-    ]);
+    assert.deepEqual(engine.last.spoken, ["Me revoilà ! J'ai perdu le fil de la discussion."]);
   });
 });
 
