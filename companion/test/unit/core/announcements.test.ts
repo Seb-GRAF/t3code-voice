@@ -139,6 +139,8 @@ function setup({
   };
 }
 
+const UNREAD =
+  "«tests Reviews» a fini, mais je n'ai pas pu lire sa réponse. Regarde-la dans l'app.";
 const FINISHED = "«tests Reviews», c'est plié : Résumé de : J'ai corrigé les tests.";
 
 describe("a followed task that completes", () => {
@@ -230,7 +232,7 @@ describe("a followed task that completes", () => {
     assert.deepEqual(session.spoken, [FINISHED]);
   });
 
-  test("without a summary, the announcement still says the task is finished", async () => {
+  test("without a summary, the announcement says the task ended and sends the user to its answer", async () => {
     const { open, update, wait, summarizer } = setup();
     const session = await open();
     summarizer.failNext = true;
@@ -238,7 +240,7 @@ describe("a followed task that completes", () => {
     update("t1", { status: "completed" });
     await wait(5_000);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews», c'est plié."]);
+    assert.deepEqual(session.spoken, [UNREAD]);
   });
 
   test("a summary that takes more than 30 seconds is given up", async () => {
@@ -252,7 +254,7 @@ describe("a followed task that completes", () => {
     assert.deepEqual(session.spoken, []);
     await wait(1);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews», c'est plié."]);
+    assert.deepEqual(session.spoken, [UNREAD]);
   });
 
   test("a thread T3 cannot read is announced without a summary", async () => {
@@ -263,7 +265,7 @@ describe("a followed task that completes", () => {
     update("t1", { status: "completed" });
     await wait(5_000);
 
-    assert.deepEqual(session.spoken, ["«tests Reviews», c'est plié."]);
+    assert.deepEqual(session.spoken, [UNREAD]);
   });
 });
 

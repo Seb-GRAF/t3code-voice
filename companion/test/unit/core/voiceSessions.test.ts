@@ -193,9 +193,12 @@ describe("the state of the tasks", () => {
       threads: [
         { ...running, status: "completed", updatedAt },
         thread("t3", { projectId: "p1", title: "CI", status: "failed", updatedAt }),
+        thread("t4", { projectId: "p1", title: "Docs", status: "completed", updatedAt }),
         asks("t2", "Base", "user_input"),
       ],
     });
+    const summary = { result: "corrigés", short: "Les tests passent.", decisions: [] };
+    run.registry.saveSummary("t1", `completed:${updatedAt}`, summary, null);
     run.backend.requests.set("request of t2", {
       type: "questions",
       questions: [
@@ -213,7 +216,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Bon, depuis ton dernier appel, «Tests», c'est plié. «CI» a échoué. «Base» te demande : Quelle base ? Au choix : Postgres ou SQLite.",
+      "Salut ! Bon, depuis ton dernier appel, «Tests», c'est plié. «Docs» a fini, mais je n'ai pas pu lire sa réponse. «CI» a échoué. «Base» te demande : Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 

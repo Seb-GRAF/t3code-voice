@@ -67,7 +67,7 @@ export function tasksState(
  */
 export function briefing(
   shell: ShellState,
-  registry: Decisions,
+  registry: Pick<TaskRegistry, "decisionsSince" | "summaryOf">,
   since: string | null,
   request: AgentRequest | null,
 ): string {
@@ -79,7 +79,9 @@ export function briefing(
     .filter((thread) => awarenessOf(thread) === "running").length;
   const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
   const sentences = ["Salut !"];
-  if (news.length > 0) sentences.push(`Bon, depuis ton dernier appel, ${newsOf(news)}.`);
+  if (news.length > 0) {
+    sentences.push(`Bon, depuis ton dernier appel, ${newsOf(shell, registry, news)}.`);
+  }
   const [first] = waiting;
   if (first === undefined) {
     if (working > 0) sentences.push(workOf(working));
@@ -97,11 +99,19 @@ export function briefing(
   return sentences.join(" ");
 }
 
-function newsOf(news: ActivityItem[]): string {
-  const completed = news.filter((item) => item.state === "completed");
+function newsOf(
+  shell: ShellState,
+  registry: Pick<TaskRegistry, "summaryOf">,
+  news: ActivityItem[],
+): string {
+  const finished = news.filter((item) => item.state === "completed");
+  // Without a summary, the agent may have asked something: its task is not told as done.
+  const completed = finished.filter((item) => resultOf(shell, registry, item) !== null);
+  const unread = finished.filter((item) => !completed.includes(item));
   const failed = news.filter((item) => item.state === "failed");
   return [
     ...(completed.length === 0 ? [] : [completedOf(completed)]),
+    ...(unread.length === 0 ? [] : [unreadOf(unread)]),
     ...(failed.length === 0
       ? []
       : [`${namesOf(failed)} ${failed.length === 1 ? "a" : "ont"} échoué`]),
@@ -113,6 +123,12 @@ function completedOf(completed: ActivityItem[]): string {
   return completed.length > 3
     ? `${completed.length} tâches sont pliées`
     : `${namesOf(completed)}, c'est plié`;
+}
+
+function unreadOf(unread: ActivityItem[]): string {
+  return unread.length === 1
+    ? `${namesOf(unread)} a fini, mais je n'ai pas pu lire sa réponse`
+    : `${unread.length} tâches ont fini, mais je n'ai pas pu lire leurs réponses`;
 }
 
 function workOf(working: number): string {

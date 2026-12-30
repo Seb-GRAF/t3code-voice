@@ -154,9 +154,7 @@ describe("the plan's quota runs out", () => {
     assert.notDeepEqual(withoutQuota, withoutCodex);
   });
 
-  test("during a summary: a run whose questions nobody read is not told as done", {
-    todo: true,
-  }, async () => {
+  test("during a summary: a run whose questions nobody read is not told as done", async () => {
     const { backend, engine, summarizer, update, open, wait } = setup([RUNNING]);
     backend.messages.set("t1", [
       { role: "user", text: "Corrige", runId: "run-1", createdAt: "2026-10-26T10:00:00Z" },

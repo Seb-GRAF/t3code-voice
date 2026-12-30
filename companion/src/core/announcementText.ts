@@ -41,7 +41,7 @@ export function spokenAnnouncement(
   switch (announcement.state) {
     case "completed":
       return announcement.summary === null
-        ? `${task}, c'est plié.`
+        ? `${task} a fini, mais je n'ai pas pu lire sa réponse. Regarde-la dans l'app.`
         : `${task}, c'est plié : ${announcement.summary}`;
     case "failed":
       return `${task} a échoué : ${failureOf(announcement.error, timeZone, now)}`;
