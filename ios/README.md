@@ -57,9 +57,13 @@ say that the conversation is over. You hear them also when a conversation does n
 ends without you, and the app shows why.
 
 A phone call, an alarm or Siri pauses the conversation: the app and the Live Activity show "En
-pause", and what your agents need comes as notifications. The conversation goes on when iOS gives
-the sound back, or as soon as you open the app or tap the orb. You hear the start sound, then the
-assistant as after a network drop. The microphone is closed, unless you chose "Toujours activé".
+pause". When the sound is back within 20 seconds, as after a phone call that you decline, you hear
+the start sound and the same conversation goes on, with the microphone as you left it.
+
+After a longer one, as a phone call that you answer, open the app or tap the orb: the assistant
+says that it is back, as after a network drop, and the microphone is closed, unless you chose
+"Toujours activé". Meanwhile what your agents need comes as notifications. After 5 minutes the
+conversation is over, and the Live Activity goes away.
 
 ## Settings
 

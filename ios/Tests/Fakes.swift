@@ -163,9 +163,14 @@ final class FakeFeedback: SessionFeedback {
     private(set) var shown: [SessionState] = []
     private(set) var sounds: [SessionSound] = []
     private(set) var actingSoundPlays = false
+    private(set) var activityEnd: Date?
 
     func show(_ state: SessionState) {
         shown.append(state)
+    }
+
+    func endActivity(at date: Date) {
+        activityEnd = date
     }
 
     func showSpeaker(_ on: Bool) {

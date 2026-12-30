@@ -12,8 +12,8 @@ enum SessionState: Equatable {
     case live(muted: Bool)
     /// The connection dropped, and the app opens a new one for the same conversation.
     case reconnecting
-    /// A phone call, an alarm or Siri has the sound.
-    case paused
+    /// A phone call, an alarm or Siri has the sound. At this date the call is over.
+    case paused(until: Date)
     case ending(EndReason)
 
     /// What the screen and the Live Activity say about the session. Nil when no session runs.
@@ -143,7 +143,7 @@ protocol VoiceCall: AnyObject {
     /// A new connection in place of the one that dropped, and its SDP offer. The microphone is
     /// muted, and the audio session stays as it is.
     func reconnect() async throws -> String
-    /// Closes the connection and the microphone, until `reconnect`.
+    /// Closes the connection, until `reconnect`.
     func disconnect()
     /// False while a phone call keeps the sound.
     func takeAudioBack() async -> Bool
@@ -179,6 +179,8 @@ enum SessionSound {
 protocol SessionFeedback {
     func showSpeaker(_ on: Bool)
     func show(_ state: SessionState)
+    /// The Live Activity goes away at this date, also when iOS suspended the app.
+    func endActivity(at date: Date)
     func play(_ sound: SessionSound)
     /// A quiet sound that repeats from 1.2 s after this call, for 10 s at most.
     func playActingSound()
@@ -241,6 +243,11 @@ final class VoiceSessionController {
     private var lostAt: Date?
     /// When something else took the sound, until the call is live again.
     private var pausedAt: Date?
+    /// A call is over after this long without its connection or its sound.
+    private static let lossLimit: TimeInterval = 5 * 60
+    /// How long a pause keeps the connection. iOS leaves about 30 s to an app that lost the sound,
+    /// and closing the call takes the last ones.
+    private static let connectionKept: TimeInterval = 20
 
     init(
         client: CompanionClient,
@@ -265,7 +272,8 @@ final class VoiceSessionController {
     /// Returns once the call waits for `session.started`, or when the start failed.
     /// Before pairing it does nothing: the app shows the pairing screen.
     func start() async {
-        if state == .paused { return await resume() }
+        await endLongPause()
+        if case .paused = state { return await resume() }
         guard state == .idle, client.isPaired else { return }
         lastFailure = nil
         if settings.asksFaceID {
@@ -418,18 +426,11 @@ final class VoiceSessionController {
         case .sessionStarted:
             guard state == .connecting || state == .reconnecting else { return }
             let isBack = liveSince != nil
-            output = call.output
-            // A phone call takes the voice off the speaker.
-            if output != .speaker { showSpeaker(false) }
-            // Again, so that the next press on the AirPods does the opposite, also after a press
-            // while connecting.
-            call.setMuted(!microphoneOpen)
-            show(.live(muted: !microphoneOpen))
+            goLive(call)
             if liveSince == nil {
                 liveSince = now()
                 if settings.startsOnSpeaker, call.output == .iPhone { toggleSpeaker() }
             }
-            feedback.play(.start)
             let lostAt = pausedAt ?? self.lostAt
             pausedAt = nil
             self.lostAt = nil
@@ -474,10 +475,13 @@ final class VoiceSessionController {
                 await reconnect(call)
             } else if state == .connecting {
                 await giveUp(call, .lost)
+            } else if case .paused = state {
+                letGo(call)
             }
         case .interrupted:
             await pause(call)
         case .canResume:
+            await endLongPause()
             await resume()
         case .headsetLost:
             // Muted rather than going on with the phone's own microphone (spec #15, "Audio"), also
@@ -497,6 +501,18 @@ final class VoiceSessionController {
         case .word(.user, _, _, _):
             break
         }
+    }
+
+    /// The user can press and talk, for the first time or again.
+    private func goLive(_ call: VoiceCall) {
+        output = call.output
+        // A phone call takes the voice off the speaker.
+        if output != .speaker { showSpeaker(false) }
+        // Again, so that the next press on the AirPods does the opposite, also after a press
+        // while connecting.
+        call.setMuted(!microphoneOpen)
+        show(.live(muted: !microphoneOpen))
+        feedback.play(.start)
     }
 
     /// The user said "fin", or something went wrong: only the companion knows.
@@ -542,7 +558,7 @@ final class VoiceSessionController {
         show(.reconnecting)
         var failure = SessionFailure.lost
         // The call can be back, and even lost again, after each wait.
-        while self.lostAt == lostAt, now().timeIntervalSince(lostAt) < 5 * 60 {
+        while self.lostAt == lostAt, now().timeIntervalSince(pausedAt ?? lostAt) < Self.lossLimit {
             do {
                 let offer = try await call.reconnect()
                 let session = try await client.openSession(offer: offer, timeZone: timeZone)
@@ -564,21 +580,51 @@ final class VoiceSessionController {
         await giveUp(call, failure)
     }
 
-    /// The session on the companion ends, so that its news come as notifications meanwhile.
+    /// Most pauses last a few seconds: a phone call that is declined, an alarm, Siri. So the call
+    /// first keeps its connection. After a longer one, the companion ends the session by itself.
     private func pause(_ call: VoiceCall) async {
-        pausedAt = pausedAt ?? lostAt ?? now()
+        let isConnected = state.isLive, session = self.session
+        let pausedAt = self.pausedAt ?? lostAt ?? now()
+        let end = pausedAt + Self.lossLimit
+        self.pausedAt = pausedAt
         lostAt = nil
-        microphoneOpen = settings.microphone == .open
-        call.disconnect()
-        show(.paused)
-        guard let session else { return }
-        self.session = nil
-        try? await client.closeSession(session)
+        call.setMuted(true)
+        silence()
+        feedback.stopActingSound()
+        show(.paused(until: end))
+        if !isConnected { letGo(call) }
+        if let session { try? await client.send(.paused, in: session) }
+        await sleep((pausedAt + Self.connectionKept).timeIntervalSince(now()))
+        guard state == .paused(until: end) else { return }
+        letGo(call)
+        feedback.endActivity(at: end)
+        await sleep(end.timeIntervalSince(now()) + 1)
+        await endLongPause()
     }
 
+    private func letGo(_ call: VoiceCall) {
+        call.disconnect()
+        session = nil
+    }
+
+    /// Within the first seconds the same session goes on. Later it is a new one, with the
+    /// microphone closed: the user was elsewhere.
     private func resume() async {
-        guard state == .paused, let call, await call.takeAudioBack(), state == .paused else { return }
-        await reconnect(call)
+        guard case .paused = state, let call, await call.takeAudioBack(), case .paused = state, let pausedAt else { return }
+        if let session, now().timeIntervalSince(pausedAt) < Self.connectionKept {
+            self.pausedAt = nil
+            goLive(call)
+            try? await client.send(.resumed, in: session)
+            if let text = waitingText, await deliver(text) { waitingText = nil }
+        } else {
+            microphoneOpen = settings.microphone == .open
+            await reconnect(call)
+        }
+    }
+
+    /// iOS suspends the app during a pause, and its timers: the clock tells that the call is over.
+    private func endLongPause() async {
+        if case let .paused(end) = state, now() >= end { await finish(.user) }
     }
 
     /// The iPhone can be in a pocket: the user hears that there is no call, then sees why.
@@ -621,12 +667,16 @@ final class VoiceSessionController {
     private func cutAssistant() -> Bool {
         // It stops for 0.6 s at most between two sentences.
         guard state.isLive, cut == nil, now().timeIntervalSince(heardAt) < 0.8 else { return false }
-        cut = Cut(time: now(), lastWordEnd: lastWordEnd, isTurnComing: captions.isTurnComing)
         cuts += 1
-        call?.setSilenced(true)
-        captions.cut()
+        silence()
         stopActing()
         return true
+    }
+
+    private func silence() {
+        cut = Cut(time: now(), lastWordEnd: lastWordEnd, isTurnComing: captions.isTurnComing)
+        call?.setSilenced(true)
+        captions.cut()
     }
 
     private func tellCut() async {

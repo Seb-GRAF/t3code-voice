@@ -397,6 +397,9 @@ enum SessionEvent: String {
     case unmute
     /// The user cut the assistant.
     case cut
+    /// A phone call, an alarm or Siri took the sound: the companion keeps the session for 30 s.
+    case paused
+    case resumed
 }
 
 /// A voice conversation the companion opened: its id, the voice engine's SDP answer, and the

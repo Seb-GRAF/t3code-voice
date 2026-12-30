@@ -38,9 +38,21 @@ final class LiveActivityFeedback: SessionFeedback {
             break
         case .connecting:
             start()
+        case .reconnecting where activity == nil:
+            // After a pause that ended it.
+            start()
         case .live, .reconnecting, .paused, .ending:
             update()
         }
+    }
+
+    /// iOS draws nothing again at a `staleDate` (tried in the simulator), and lets no app start a
+    /// Live Activity from the background: it ends once only opening the app resumes the call.
+    func endActivity(at date: Date) {
+        guard let activity else { return }
+        self.activity = nil
+        let content = ActivityContent(state: self.content, staleDate: nil)
+        Task { await activity.end(content, dismissalPolicy: .after(date)) }
     }
 
     private func start() {

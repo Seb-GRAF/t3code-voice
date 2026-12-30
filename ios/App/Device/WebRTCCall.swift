@@ -216,7 +216,7 @@ final class WebRTCCall: VoiceCall {
             let options = (info[AVAudioSessionInterruptionOptionKey] as? UInt)
                 .map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
             if type == .began {
-                Task { @MainActor in await self?.onEvent?(.interrupted) }
+                Task { @MainActor in await self?.pause() }
             } else if options.contains(.shouldResume) {
                 Task { @MainActor in await self?.onEvent?(.canResume) }
             }
@@ -228,6 +228,15 @@ final class WebRTCCall: VoiceCall {
         ) { [weak self] _ in
             Task { @MainActor in await self?.onEvent?(.canResume) }
         }
+    }
+
+    /// iOS suspends an app that has no sound, unless it asks for more time: about 30 s.
+    private func pause() async {
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = app.beginBackgroundTask { app.endBackgroundTask(task) }
+        await onEvent?(.interrupted)
+        app.endBackgroundTask(task)
     }
 
     private func stopIfHungUp() throws {
