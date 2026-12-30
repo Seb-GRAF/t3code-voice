@@ -73,44 +73,51 @@ private struct CaptionLine: View, Equatable {
     nonisolated static func == (left: CaptionLine, right: CaptionLine) -> Bool { left.turn == right.turn }
 
     var body: some View {
-        let length = Double(turn.text.count)
-        Text(turn.text)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(turn.speaker == .assistant ? Color.ink : Color.yours)
-            .textRenderer(DryingInk(written: turn.open ? length : length + DryingInk.wet))
-            .animation(.smooth(duration: 0.6), value: length)
-            .animation(.smooth(duration: 0.6), value: turn.open)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("\(turn.speaker == .assistant ? "T3" : "Toi") : \(turn.text)")
+        DryingText(letters: turn.text.count, isWritten: !turn.open) { ink, now in
+            Text(turn.text).textRenderer(InkRenderer(ink: ink, now: now))
+        }
+        .font(.title2.weight(.semibold))
+        .foregroundStyle(turn.speaker == .assistant ? Color.ink : Color.yours)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("\(turn.speaker == .assistant ? "T3" : "Toi") : \(turn.text)")
     }
 }
 
-/// The letters come one after the other, each from a blur, like ink that dries. They never move
-/// once they can be read.
-private struct DryingInk: TextRenderer {
-    /// How many letters are still drying.
-    static let wet = 10.0
-    var written: Double
+/// A text whose letters dry as they come. It is drawn again only while some are wet.
+struct DryingText<Content: View>: View {
+    let letters: Int
+    /// All of it was there before it came on screen.
+    let isWritten: Bool
+    @ViewBuilder let content: (FreshInk, Date) -> Content
+    @State private var ink = FreshInk()
 
-    var animatableData: Double {
-        get { written }
-        set { written = newValue }
+    var body: some View {
+        TimelineView(.explicit(ink.frames)) { context in content(ink, context.date) }
+            .onChange(of: letters, initial: true) { old, new in
+                ink.take(new, at: old == new && isWritten ? .distantPast : .now)
+            }
     }
+}
+
+/// Each letter comes out of a blur. They never move.
+private struct InkRenderer: TextRenderer {
+    let ink: FreshInk
+    let now: Date
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        var letter = 0.0
+        var letter = 0
         for line in layout {
             for run in line {
                 for glyph in run {
-                    let dry = min(1, max(0, (written - letter) / Self.wet))
+                    let dryness = ink.dryness(of: letter, at: now)
                     letter += 1
-                    guard dry < 1 else {
+                    guard dryness < 1 else {
                         context.draw(glyph)
                         continue
                     }
                     var wet = context
-                    wet.opacity = dry
-                    wet.addFilter(.blur(radius: 5 * (1 - dry)))
+                    wet.opacity = dryness
+                    wet.addFilter(.blur(radius: 5 * (1 - dryness)))
                     wet.draw(glyph)
                 }
             }
@@ -145,15 +152,13 @@ private struct NamedThread: View {
 }
 
 extension AttributedString {
-    /// The last letters of a text being written come in like ink that dries.
-    func fadingIn(_ color: Color) -> AttributedString {
+    /// The letters that are still wet are pale.
+    func drying(_ ink: FreshInk, at now: Date, _ color: Color) -> AttributedString {
         var text = self
-        let length = 14
-        var end = text.endIndex
-        for step in 0..<length where end > text.startIndex {
-            let start = text.index(beforeCharacter: end)
-            text[start..<end].swiftUI.foregroundColor = color.opacity(0.15 + 0.85 * Double(step) / Double(length))
-            end = start
+        for (letter, place) in characters.indices.enumerated() {
+            let dryness = ink.dryness(of: letter, at: now)
+            guard dryness < 1 else { continue }
+            text[place..<text.characters.index(after: place)].swiftUI.foregroundColor = color.opacity(dryness)
         }
         return text
     }

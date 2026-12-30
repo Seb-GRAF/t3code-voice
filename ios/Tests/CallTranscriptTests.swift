@@ -64,6 +64,29 @@ final class CallTranscriptTests: XCTestCase {
         XCTAssertEqual(captions.turns.map(\.threads), [["menu"], ["police"]])
     }
 
+    func testEachLetterDriesByItselfEvenWhenNothingFollows() {
+        var ink = FreshInk()
+        let start = Date(timeIntervalSince1970: 0)
+        ink.take(4, at: start)
+        XCTAssertEqual(ink.dryness(of: 0, at: start), 0)
+        XCTAssertGreaterThan(ink.dryness(of: 0, at: start + 0.1), ink.dryness(of: 3, at: start + 0.1))
+        XCTAssertEqual(ink.dryness(of: 3, at: start + 0.35), 1)
+
+        // The next word comes while the first one still dries.
+        ink.take(10, at: start + 0.1)
+        XCTAssertEqual(ink.dryness(of: 4, at: start + 0.1), 0)
+        XCTAssertEqual(ink.dryness(of: 3, at: start + 0.35), 1)
+        XCTAssertLessThan(ink.dryness(of: 9, at: start + 0.35), 1)
+    }
+
+    func testALongPieceOfTextIsDryInHalfASecondAndIsNotDrawnAgain() {
+        var ink = FreshInk()
+        let start = Date(timeIntervalSince1970: 0)
+        ink.take(400, at: start)
+        XCTAssertEqual(ink.dryness(of: 399, at: start + 0.5), 1)
+        XCTAssertLessThanOrEqual(ink.frames.last!, start + 0.5)
+    }
+
     func testANoiseLeavesNoCaption() {
         let captions = Captions()
         captions.read(.started(turn: "a1", .assistant, "Je regarde."))

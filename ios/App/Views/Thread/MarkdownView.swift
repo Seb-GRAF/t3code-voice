@@ -25,10 +25,18 @@ struct MarkdownView: View {
                 .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
-            Text(isLast ? text.styled.fadingIn(.ink) : text.styled)
-                .lineSpacing(3)
-                .foregroundStyle(Color.ink)
-                .textSelection(.enabled)
+            Group {
+                if isLast {
+                    DryingText(letters: text.characters.count, isWritten: false) { ink, now in
+                        Text(text.styled.drying(ink, at: now, .ink))
+                    }
+                } else {
+                    Text(text.styled)
+                }
+            }
+            .lineSpacing(3)
+            .foregroundStyle(Color.ink)
+            .textSelection(.enabled)
         case let .list(items):
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
