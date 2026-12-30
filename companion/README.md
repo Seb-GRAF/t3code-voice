@@ -82,12 +82,14 @@ Routes:
   day, from 7 days before, that the token of T3 expires. When
   one task waits, it reads its question with the options, or what its permission request
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
-  connection dropped, or that the app ended when a phone call took the sound (the assistant then
+  connection dropped, or that a phone call ended (the assistant then
   says that it is back, and tells again the news of these last seconds, the last one only when
   there are more than two, and names the task it started or wrote to meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
   the assistant: the app plays nothing more of the answer, the voice model drops it, and the
-  news wait until the user spoke, 15 s at most. It answers `204`, `400`
+  news wait until the user spoke, 15 s at most. `{"type": "paused"}` is for a phone call, an alarm
+  or Siri that takes the sound of the iPhone: the assistant stops, and its answers and the news wait
+  for `{"type": "resumed"}`. Without it within 30 s, the session ends. It answers `204`, `400`
   `invalid_event`, or `404` when the device has no session with this id.
 - `POST /sessions/:id/text` is what the user types to the assistant instead of saying it. Body
   `{"text": "..."}`. The assistant answers aloud, and a typed "oui" confirms like a spoken one.

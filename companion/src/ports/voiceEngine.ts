@@ -49,6 +49,9 @@ export interface VoiceSession {
   speak(text: string): void;
   /** The user cut the assistant: what is left of its answer must not be said. */
   stopSpeaking(): void;
+  /** A phone call took the sound of the phone: the answer stops, and the next ones wait for `resume`. */
+  pause(): void;
+  resume(): void;
   /** The user typed `text` instead of saying it: the assistant answers aloud. */
   userTyped(text: string): void;
   /** Replaces what the voice model knows of the tasks, without a word to the user. */

@@ -243,6 +243,11 @@ class LiveSession implements VoiceSession {
   /** Not tried on this engine: it ends its answer, which the phone does not play. */
   stopSpeaking(): void {}
 
+  /** Not tried on this engine either: what it says meanwhile is not heard. */
+  pause(): void {}
+
+  resume(): void {}
+
   userTyped(): void {
     throw new Error("Typed text only works on Codex.");
   }

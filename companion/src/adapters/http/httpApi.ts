@@ -173,7 +173,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     }
   }
 
-  /** Connected, reconnected, mute, unmute and cut. */
+  /** Connected, reconnected, mute, unmute, cut, paused and resumed. */
   async function sessionEvent(
     request: IncomingMessage,
     response: ServerResponse,
@@ -187,6 +187,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       case "mute":
       case "unmute":
       case "cut":
+      case "paused":
+      case "resumed":
         handled = options.voiceSessions.handleEvent(deviceId, sessionId, body.type);
         break;
       case "reconnected":

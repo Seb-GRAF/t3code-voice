@@ -256,25 +256,47 @@ describe("the call drops", () => {
     );
   });
 
-  test("after a phone call the user hears the news that came as alerts meanwhile", async () => {
-    const threads = ["t1", "t2"].map((id) => ({ ...RUNNING, id, title: `Page ${id}` }));
-    const { engine, sessions, update, open, wait, push } = setup(threads);
-    const { sessionId } = (await open()) as { sessionId: string };
-    // The app ends the session when the phone call takes the sound.
-    await sessions.close("d1", sessionId);
-    update("t1", { status: "failed" });
-    await wait(0);
-    await wait(15 * 60_000);
-    update("t2", { status: "failed" });
+  /** A phone call takes the sound, and a thread fails 5 s later. */
+  async function pause() {
+    const run = setup([RUNNING]);
+    const sessionId = await run.connect();
+    await run.wait(10_000);
+    const [session, told] = [run.engine.last, run.engine.last.spoken.length];
+    run.sessions.handleEvent("d1", sessionId, "paused");
+    await run.wait(5_000);
+    run.update("t1", { status: "failed" });
+    await run.wait(5_000);
+    assert.equal(session.paused, true);
+    assert.equal(session.spoken.length, told);
+    return { ...run, session, sessionId, news: () => session.spoken.slice(told) };
+  }
+
+  test("after a phone call the user declined, the same session tells the news that waited", async () => {
+    const { sessions, session, sessionId, news, push, wait } = await pause();
+
+    sessions.handleEvent("d1", sessionId, "resumed");
+    await wait(2_000);
+
+    assert.equal(session.paused, false);
+    assert.deepEqual(news(), ["«checkout Joombo» a échoué : erreur inconnue."]);
     await wait(60_000);
-    assert.equal(push.sent.length, 2);
+    assert.equal(session.closed, false);
+    assert.deepEqual(push.sent, []);
+  });
 
+  test("a phone call the user answered ends the session, and the news leaves as an alert", async () => {
+    const { sessions, engine, session, push, open, wait } = await pause();
+
+    await wait(20_000);
+    assert.equal(session.closed, true);
+    assert.equal(push.sent.length, 1);
+
+    await wait(3 * 60_000);
     const back = (await open()) as { sessionId: string };
-    sessions.handleReconnected("d1", back.sessionId, 16 * 60 + 15);
-
+    sessions.handleReconnected("d1", back.sessionId, 225);
     assert.equal(
       engine.last.spoken.at(-1),
-      "Me revoilà ! J'ai perdu le fil de la discussion. «Page t1» a échoué : erreur inconnue. «Page t2» a échoué : erreur inconnue.",
+      "Me revoilà ! J'ai perdu le fil de la discussion. «checkout Joombo» a échoué : erreur inconnue.",
     );
   });
 

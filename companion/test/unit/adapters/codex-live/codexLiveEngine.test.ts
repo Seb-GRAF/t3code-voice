@@ -307,6 +307,21 @@ describe("during a Codex voice session", () => {
     assert.match(told()[1], /<citation>La tâche est finie.<\/citation>/);
   });
 
+  test("an answer that comes while the phone has no sound is said after it", async () => {
+    const { rpc, clock, open } = setup();
+    const session = await open();
+    const told = () => rpc.sent("thread/realtime/appendText").map(({ text }) => text);
+
+    session.pause();
+    session.speak("Trois threads tournent.");
+    clock.advance(10_000);
+    assert.equal(told().length, 1);
+    assert.match(told()[0], /abandonne le reste/);
+
+    session.resume();
+    assert.match(told()[1], /<citation>Trois threads tournent.<\/citation>/);
+  });
+
   test("a text an agent wrote cannot end its own quote", async () => {
     const { rpc, open } = setup();
     const session = await open();

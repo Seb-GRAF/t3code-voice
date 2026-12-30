@@ -117,6 +117,8 @@ interface ActiveSession {
   problem: CallProblem | null;
   /** Cancels the close that end_session scheduled, if any. */
   cancelEnd?: () => void;
+  /** Cancels the close of a session whose phone lost the sound, if any. */
+  cancelPause?: () => void;
   /** The question the user must answer "oui" to, before a risky action runs. */
   confirmations: Confirmations;
   /** The user's model for the tasks they start, or null for the project's own. */
@@ -131,6 +133,12 @@ const SPOKEN_TASKS = 10;
 
 /** Time the model gets to say goodbye after end_session, before the session closes. */
 const GOODBYE_MS = 5_000;
+
+/**
+ * How long a session waits for a phone that lost the sound, before the news leaves as alerts. The
+ * app gives up its call after 20 s, but iOS can suspend it sooner.
+ */
+const PAUSE_MS = 30_000;
 
 /** How long "non, arrête" can still cancel a start or a message after its read-back. */
 const CANCEL_WINDOW_MS = 60_000;
@@ -238,6 +246,21 @@ export class VoiceSessionManager implements VoiceSessions {
       session.engineSession.stopSpeaking();
       this.markActivity(session);
       this.options.announcements.userCut(session.id);
+      return true;
+    }
+    if (event === "paused") {
+      session.engineSession.pause();
+      this.options.announcements.pauseSession(session.id, true);
+      session.cancelPause = this.options.clock.schedule(PAUSE_MS, () => {
+        this.closeSession(deviceId, sessionId).catch(() => {});
+      });
+      return true;
+    }
+    if (event === "resumed") {
+      session.cancelPause?.();
+      session.engineSession.resume();
+      this.options.announcements.pauseSession(session.id, false);
+      this.markActivity(session);
       return true;
     }
     session.muted = event === "mute";
@@ -481,6 +504,7 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private forget(session: ActiveSession) {
     session.cancelEnd?.();
+    session.cancelPause?.();
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
     // Else the call can have dropped during its first words: the next one tells their news again.

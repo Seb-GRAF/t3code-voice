@@ -148,6 +148,8 @@ class CodexLiveSession implements VoiceSession {
   private ended = false;
   /** Clock time by which the voice model said its last word of the answer the user cut. */
   private stopsBy = Number.NEGATIVE_INFINITY;
+  /** During a pause, what to say after it. */
+  private heldTexts: string[] | null = null;
   /** Whether openSession returned this session: only then does the core hear it closed. */
   private opened = false;
 
@@ -196,6 +198,10 @@ class CodexLiveSession implements VoiceSession {
    * stays silent on 3 in 5, or hands the same request over again.
    */
   speak(text: string): void {
+    if (this.heldTexts !== null) {
+      this.heldTexts.push(text);
+      return;
+    }
     const wait = this.stopsBy - this.options.clock.now();
     if (wait > 0) {
       this.options.clock.schedule(wait, () => this.speak(text));
@@ -213,6 +219,17 @@ class CodexLiveSession implements VoiceSession {
       "L'utilisateur vient de couper ta réponse : elle est terminée, abandonne le reste. " +
         "Dis seulement « D'accord. », puis attends qu'il parle.",
     );
+  }
+
+  pause(): void {
+    this.heldTexts = [];
+    this.stopSpeaking();
+  }
+
+  resume(): void {
+    const texts = this.heldTexts ?? [];
+    this.heldTexts = null;
+    if (texts.length > 0) this.speak(texts.join(" "));
   }
 
   /**

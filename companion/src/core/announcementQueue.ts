@@ -42,6 +42,8 @@ interface QueuedSession extends SpeakingSession {
   pendingToolCalls: number;
   /** A confirmation question is open: an announcement would blur its answer. */
   questionOpen: boolean;
+  /** The phone lost the sound for a moment. */
+  paused: boolean;
   /** Off, completed tasks stay in `items` until the end of the session. */
   announcesFinished: boolean;
   cancelFlush: () => void;
@@ -56,11 +58,8 @@ const QUIET_MS = 2_000;
 /** How long a user who cut the assistant has to say something before announcements go on. */
 const FLOOR_MS = 15_000;
 
-/** How long what was told can be told again to a phone that lost its call, or paused it for a phone call. */
-const TOLD_AGAIN_MS = 60 * 60_000;
-
-/** After a call, what the user perhaps did not hear is pushed this much later. The app tries for 5 minutes. */
-const ALERT_AFTER_MS = 6 * 60_000;
+/** How long what was told can be told again to a phone that lost its call meanwhile. The app gives up after 5 minutes. */
+const TOLD_AGAIN_MS = 6 * 60_000;
 
 export class AnnouncementQueue {
   private readonly options: AnnouncementQueueOptions;
@@ -120,6 +119,7 @@ export class AnnouncementQueue {
       floorUntil: Number.NEGATIVE_INFINITY,
       pendingToolCalls: 0,
       questionOpen: false,
+      paused: false,
       announcesFinished: true,
       cancelFlush: () => {},
     });
@@ -138,7 +138,7 @@ export class AnnouncementQueue {
       if (!this.heldBySession(item) && this.stillToTell(item)) this.pushNow(item);
     }
     this.cancelAlert();
-    this.cancelAlert = this.options.clock.schedule(ALERT_AFTER_MS, () => {
+    this.cancelAlert = this.options.clock.schedule(TOLD_AGAIN_MS, () => {
       for (const item of this.unheard) {
         if (item.state === "completed") continue;
         this.unheard.delete(item);
@@ -200,6 +200,14 @@ export class AnnouncementQueue {
     this.flush(session);
   }
 
+  /** Holds announcements while the phone has no sound. After it, an answer that waited comes first. */
+  pauseSession(id: string, on: boolean): void {
+    const session = this.sessions.get(id);
+    if (session === undefined) return;
+    session.paused = on;
+    this.heardSpeech(id);
+  }
+
   /** Whether the session announces completed tasks. */
   announceFinished(id: string, on: boolean): void {
     const session = this.sessions.get(id);
@@ -210,7 +218,8 @@ export class AnnouncementQueue {
 
   /**
    * Whether the session is at a gap: nobody spoke for 2 s, the user did not just cut the
-   * assistant, no tool result is awaited and no confirmation question is open.
+   * assistant, no tool result is awaited, no confirmation question is open and the phone has the
+   * sound.
    */
   isQuiet(id: string): boolean {
     const session = this.sessions.get(id);
@@ -218,6 +227,7 @@ export class AnnouncementQueue {
     return (
       session.pendingToolCalls === 0 &&
       !session.questionOpen &&
+      !session.paused &&
       this.options.clock.now() >= quietAt(session)
     );
   }
@@ -259,9 +269,8 @@ export class AnnouncementQueue {
     session.cancelFlush();
     session.cancelFlush = () => {};
     const wanted = session.items.filter((item) => isWanted(item, session));
-    if (wanted.length === 0 || session.pendingToolCalls > 0 || session.questionOpen) {
-      return;
-    }
+    if (wanted.length === 0) return;
+    if (session.pendingToolCalls > 0 || session.questionOpen || session.paused) return;
     const now = this.options.clock.now();
     const wait = quietAt(session) - now;
     if (wait > 0) {

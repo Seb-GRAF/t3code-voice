@@ -354,6 +354,8 @@ export interface FakeVoiceSession extends VoiceSession {
   readonly spoken: string[];
   /** How many times the core had it stop speaking. */
   stops: number;
+  /** Whether the phone lost the sound for a moment. */
+  paused: boolean;
   /** What the user typed, in order. */
   readonly typed: string[];
   /** The states of the tasks the core sent after the opening, in order. */
@@ -397,6 +399,7 @@ export class FakeVoiceEngine implements VoiceEngine {
       toolResults: [],
       spoken: [],
       stops: 0,
+      paused: false,
       typed: [],
       taskUpdates: [],
       closed: false,
@@ -406,6 +409,12 @@ export class FakeVoiceEngine implements VoiceEngine {
       },
       stopSpeaking: () => {
         session.stops++;
+      },
+      pause: () => {
+        session.paused = true;
+      },
+      resume: () => {
+        session.paused = false;
       },
       userTyped: (text) => {
         session.typed.push(text);
