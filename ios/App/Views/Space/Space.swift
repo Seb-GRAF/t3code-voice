@@ -139,7 +139,7 @@ final class Space {
             pages?.bar = SpaceLayout.bar + (session.state == .idle ? 0 : SpaceLayout.strip + SpaceLayout.gap)
             // While the orb opens for a call, they are only read.
             // A page takes longer than a frame: from the orb, it waits for a silence in the call.
-            let isBusy = isMoving || rise < 0.5 && session.captions.speaker != nil
+            let isBusy = isMoving || rise < 0.5 && decisions == nil && session.captions.speaker != nil
             let next = isBusy ? nil : store.nextToPrepare(besides: open) {
                 session.state == .connecting || pages?.isReady($0) == true
             }
