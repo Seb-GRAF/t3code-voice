@@ -33,6 +33,10 @@ targets:
       properties:
         CFBundleDisplayName: T3 Voice
         UILaunchScreen: { UIColorName: Ground }
+        # t3voice://thread?id=… opens the app on a thread, without a call.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.sebgraf.t3voice
+            CFBundleURLSchemes: [t3voice]
         # The orb follows the voices at 120 frames per second.
         CADisableMinimumFrameDurationOnPhone: true
         UIRequiresFullScreen: true

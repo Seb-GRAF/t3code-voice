@@ -169,6 +169,43 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.status, .live)
     }
 
+    func testALinkLeadsToItsThreadOnceTheListIsReadAgain() async {
+        transport.streams = [[]]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        store.open(ThreadLink(id: "t1"))
+        XCTAssertEqual(store.retries, 1)
+        XCTAssertTrue(store.cameByLink)
+        XCTAssertNil(store.destination)
+
+        let following = Task { await store.follow() }
+        while store.destination == nil { await Task.yield() }
+        following.cancel()
+        XCTAssertEqual(store.destination, ThreadLink(id: "t1"))
+    }
+
+    func testAnAppThatLeftTheScreenForgetsItsLink() async {
+        store.open(ThreadLink(id: "t1"))
+        store.leave()
+        XCTAssertFalse(store.cameByLink)
+
+        transport.streams = [[]]
+        transport.responses = [
+            response(200, json: #"{"threads":[],"older":null}"#),
+            response(200, json: #"{"agents":[],"projects":[],"defaultModel":null}"#),
+        ]
+        let following = Task { await store.follow() }
+        while store.status != .live { await Task.yield() }
+        following.cancel()
+        XCTAssertNil(store.destination)
+    }
+
+    func testALinkLeadsToAThreadAndToWhatItsAgentAsks() {
+        let link = ThreadLink(id: "t1", allows: "r1&r2")
+        XCTAssertEqual(ThreadLink(link.url), link)
+        XCTAssertEqual(ThreadLink(URL(string: "t3voice://thread?id=t1")!), ThreadLink(id: "t1"))
+        XCTAssertNil(ThreadLink(URL(string: "t3voice://pair?code=1")!))
+    }
+
     func testTryingAgainShowsThatItLooksForTheMacUntilItAnswers() async {
         let following = Task { await store.follow() }
         while !store.isLost { await Task.yield() }

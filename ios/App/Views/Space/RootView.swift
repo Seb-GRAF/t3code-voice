@@ -89,13 +89,12 @@ private struct CallEffects: View {
             .task(id: follows ? store.retries : nil) {
                 if follows { await store.follow() }
             }
-            .onOpenURL { url in
-                guard let link = DecisionLink(url) else { return }
-                let stack = DecisionStack(store: store, first: link.threadId)
-                space.openDecisions(stack)
-                guard let ask = link.allows, let thread = stack.cards.first?.thread else { return }
-                Task { await Services.lockScreen.allow(ask, of: thread) }
+            .onChange(of: store.destination) { _, link in
+                guard let link else { return }
+                store.destination = nil
+                Task { await go(to: link) }
             }
+            .onChange(of: space.recipient?.id) { _, id in store.shown = id }
             .onChange(of: isAlone) { withAnimation(Space.spring) { space.isAlone = isAlone } }
             .onChange(of: settings.keepsScreenOn && inCall) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
             .onChange(of: session.state) { _, state in
@@ -120,6 +119,26 @@ private struct CallEffects: View {
                 default: nil
                 }
             }
+    }
+
+    private func go(to link: ThreadLink) async {
+        if let id = link.id, !store.waiting.contains(where: { $0.id == id }) {
+            let thread = store.open(id)
+            do {
+                // The list has only the last ones.
+                if thread.item == nil { try await thread.read() }
+                space.open(thread)
+            } catch CompanionError.unexpected(status: 404) {
+                store.problem = "Ce thread n'existe plus."
+            } catch {
+                space.open(thread)
+            }
+            return
+        }
+        let stack = DecisionStack(store: store, first: link.id)
+        space.openDecisions(stack)
+        guard let ask = link.allows, let thread = stack.cards.first?.thread else { return }
+        await Services.lockScreen.allow(ask, of: thread)
     }
 }
 

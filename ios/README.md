@@ -77,7 +77,9 @@ at once. They stay on this iPhone.
 ## Notifications
 
 Outside a conversation, the news of your tasks comes as notifications: the task, its project
-and its state. Tap one to open the app. The app asks for the permission once it is paired.
+and its state. Tap one to open the app on that thread, without starting a conversation: on its
+question when it waits for you. So does a link `t3voice://thread?id=<thread id>`. No notification
+covers the thread already on screen. The app asks for the permission once it is paired.
 The companion needs a key from Apple to send them: see "Notifications" in
 `companion/README.md`. The app then needs a paid Apple Developer team. The first build after this
 change adds Push Notifications to the app's id: with `xcodebuild`, pass

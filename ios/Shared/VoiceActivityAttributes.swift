@@ -52,24 +52,25 @@ struct VoiceActivityAttributes: ActivityAttributes {
     var startedAt: Date
 }
 
-/// Opens the app on one of the decisions, and allows what the agent asks there.
-struct DecisionLink {
-    /// Nil for the first one.
-    var threadId: String?
+/// Opens the app on a thread, without a call: on its card when it waits for the user.
+struct ThreadLink: Equatable {
+    /// Nil for the first one that waits.
+    var id: String?
+    /// The request of its agent to allow there.
     var allows: String?
 
     var url: URL {
-        var parts = URLComponents(string: "t3voice://decision")!
-        parts.queryItems = [URLQueryItem(name: "thread", value: threadId), URLQueryItem(name: "allows", value: allows)]
+        var parts = URLComponents(string: "t3voice://thread")!
+        parts.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "allows", value: allows)]
             .filter { $0.value != nil }
         return parts.url!
     }
 }
 
-extension DecisionLink {
+extension ThreadLink {
     init?(_ url: URL) {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.host == "decision" else { return nil }
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.host == "thread" else { return nil }
         func value(_ name: String) -> String? { parts.queryItems?.first { $0.name == name }?.value }
-        self.init(threadId: value("thread"), allows: value("allows"))
+        self.init(id: value("id"), allows: value("allows"))
     }
 }
