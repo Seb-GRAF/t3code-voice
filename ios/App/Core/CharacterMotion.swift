@@ -99,7 +99,7 @@ struct CharacterMotion {
         glanceIn -= seconds
         if glanceIn < 0 { look() }
 
-        var pose = pose(time: time, user: user, assistant: assistant)
+        var pose = pose(time: time, user: user * motion, assistant: assistant * motion)
         if let place = place(orb) { pose.look = place * 0.6 / max(1, length(place) * 0.7) }
 
         // The eyes go first, and the head follows.
@@ -111,7 +111,7 @@ struct CharacterMotion {
         let breath = 0.012 * sin(time * 1.55) * motion
         body.advance(
             seconds, to: SIMD2(pose.squash + breath - 0.65 * orb.uniforms.swell - 0.03 * assistant * motion, 0),
-            stiffness: 190, damping: 13
+            stiffness: 190, damping: 13 + 14 * (1 - motion)
         )
         lids.advance(seconds, to: SIMD4(pose.lids, pose.low, pose.sorrow, pose.eyes), stiffness: 240, damping: 24)
         // They are heavy: they stay behind when the body moves.
