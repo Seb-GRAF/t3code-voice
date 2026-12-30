@@ -48,7 +48,7 @@ struct CaptionsView: View {
                 Color.black
             }
         }
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .bottomTrailing) {
             if !isAtEnd {
                 Button("Revenir à ce qui se dit", systemImage: "arrow.down") {
                     (isAtEnd, space.readsBack) = (true, false)
@@ -59,6 +59,7 @@ struct CaptionsView: View {
                 .foregroundStyle(Color.ink)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.trailing, SpaceLayout.edge)
                 .padding(.bottom, 6)
                 .transition(.scale(scale: 0.5).combined(with: .opacity))
             }

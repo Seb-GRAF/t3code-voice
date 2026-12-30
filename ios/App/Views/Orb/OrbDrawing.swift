@@ -27,6 +27,7 @@ final class OrbDrawing: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendabl
         var motion = OrbMotion()
         var matter = OrbMatter.silk
         var isDark = true
+        var runs = false
         /// How far the ball had turned at the last tick.
         var ticked: Float = 0
     }
@@ -64,6 +65,8 @@ final class OrbDrawing: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendabl
     }
 
     func run(_ runs: Bool) {
+        // At once: iOS refuses what an app draws in the background, and the link stops a little later.
+        state.withLockUnchecked { $0.runs = runs }
         Self.thread.perform { [self] in
             link.isPaused = !runs
             // After a pause, the orb goes on from where it was.
@@ -83,13 +86,14 @@ final class OrbDrawing: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendabl
         let size = Float(update.drawable.texture.width), time = update.targetPresentationTimestamp
         let seconds = Float(min(time - (lastFrame ?? time), 0.05)), tilt = lean.now()
         lastFrame = time
-        let (motion, matter, ticks) = state.withLockUnchecked { state in
+        let (runs, motion, matter, ticks) = state.withLockUnchecked { state in
             state.motion.tilt = tilt
             state.motion.advance(seconds, size: SIMD2(size, size), dark: state.isDark)
             let ticks = state.motion.turns - state.ticked > 0.42
             if ticks { state.ticked = state.motion.turns }
-            return (state.motion, state.matter, ticks)
+            return (state.runs, state.motion, state.matter, ticks)
         }
+        guard runs else { return }
         if ticks { DispatchQueue.main.async { [onTick] in onTick() } }
         // A calm orb needs few frames; a voice or a finger gets all the screen can show.
         let isSlow = motion.isCalm || size <= 360 && motion.pace == .calm

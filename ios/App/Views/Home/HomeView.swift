@@ -99,6 +99,7 @@ private struct CallClock: View {
                 .accessibilityLabel(output.name)
         }
         .font(.subheadline.weight(.medium))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 15)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
@@ -215,21 +216,20 @@ private struct Waiting: View {
         let waiting = store.threads.filter(\.needsUser)
         let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         VStack(alignment: .leading, spacing: 0) {
-            if showsThreads {
-                // The words of the call already lead to the threads they name.
-                let named = session.captions.named, rows = waiting.filter { !named.contains($0.id) }
-                ViewThatFits(in: .vertical) {
-                    ForEach([3, 2, 1, 0], id: \.self) { count in
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(rows.prefix(count)) { thread in
-                                Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
-                                    .buttonStyle(.row)
-                            }
+            // The words of the call already lead to the threads they name.
+            let named = session.captions.named, rows = showsThreads ? waiting.filter { !named.contains($0.id) } : []
+            ViewThatFits(in: .vertical) {
+                ForEach([3, 2, 1, 0], id: \.self) { count in
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows.prefix(count)) { thread in
+                            Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
+                                .buttonStyle(.row)
                         }
                     }
                 }
-                .transition(.opacity.combined(with: .offset(y: 30)))
             }
+            // A row that fades out would still take a touch meant for the words.
+            .allowsHitTesting(showsThreads)
             if !store.isLost || !store.threads.isEmpty {
                 Button(action: space.showThreads) {
                     HStack(spacing: 14) {

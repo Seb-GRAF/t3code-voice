@@ -150,6 +150,8 @@ private struct CallOrb: View {
             if let thread { space.flight = OrbFlight(thread: thread.id, place: list, leaves: false, isUser: false) }
         }
         .accessibilityElement()
+        // The ball, without the place around it.
+        .contentShape(.accessibility, .circle.scale(1 / OrbView.margin))
         .accessibilityLabel(label)
         .accessibilityValue(session.state.label ?? "")
         .accessibilityAddTraits(.isButton)
