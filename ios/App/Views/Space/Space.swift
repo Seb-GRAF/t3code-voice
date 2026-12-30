@@ -136,7 +136,7 @@ final class Space {
     }
 
     func showModels(_ shown: Bool) {
-        withAnimation(Self.spring) { modelRise = shown ? 1 : 0 }
+        withAnimation(shown ? .spring(duration: 0.38, bounce: 0.2) : .spring(duration: 0.32, bounce: 0)) { modelRise = shown ? 1 : 0 }
     }
 
     // MARK: The finger
@@ -193,7 +193,7 @@ final class Space {
         case .models: modelRise
         }
         let target: CGFloat = place + velocity * 0.2 > 0.5 ? 1 : 0
-        let spring = SwiftUI.Spring(duration: 0.42, bounce: 0.12), distance = target - place
+        let spring = SwiftUI.Spring(duration: move == .models ? 0.34 : 0.42, bounce: 0.12), distance = target - place
         let start = abs(distance) < 0.01 ? 0 : min(12, max(-12, velocity / distance))
         switch move {
         case .rise:
