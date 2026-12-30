@@ -42,7 +42,7 @@ struct PastedPicture: Transferable {
 }
 
 extension View {
-    /// « Coller » in the menu of the text field, and over the keyboard. Before iOS 27, a field takes only text.
+    /// « Coller » in the menu of the text field. Before iOS 27, a field takes only text.
     @ViewBuilder
     func onPastedPictures(perform action: @escaping ([PastedPicture]) -> Void) -> some View {
         if #available(iOS 27, *) { pasteDestination(action: action) } else { self }

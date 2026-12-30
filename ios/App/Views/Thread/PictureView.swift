@@ -11,7 +11,7 @@ struct PictureView: View {
     /// Enough for the width of the conversation.
     static let pixels: CGFloat = 1400
     let picture: Picture
-    var maxHeight: CGFloat = .infinity
+    var maxHeight: CGFloat?
     /// Among others, it fills a tile of this size.
     var tile: CGSize?
     let onOpen: (Picture, CGRect) -> Void
@@ -29,7 +29,8 @@ struct PictureView: View {
                         .frame(width: tile?.width, height: tile?.height)
                         .clipShape(.rect(cornerRadius: 14, style: .continuous))
                         .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.ink.opacity(0.1)) }
-                        .frame(maxHeight: maxHeight, alignment: .leading)
+                        // The width, so that a tall one takes no more room than it shows.
+                        .frame(maxWidth: maxHeight.map { $0 * image.size.width / image.size.height })
                 }
                 .buttonStyle(.plain)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
