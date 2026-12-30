@@ -45,6 +45,13 @@ struct CharacterStyle: Hashable {
     var temper = CharacterTemper.steady
 }
 
+/// When the lock screen shows what a thread asks. The names are Apple's, for notifications.
+enum Previews: String, CaseIterable {
+    case always
+    case whenUnlocked
+    case never
+}
+
 /// What the user chose, kept on this iPhone.
 @MainActor
 @Observable
@@ -98,6 +105,9 @@ final class AppSettings {
     var vibrates: Bool {
         didSet { defaults.set(vibrates, forKey: "vibrates") }
     }
+    var previews: Previews {
+        didSet { defaults.set(previews.rawValue, forKey: "previews") }
+    }
     /// The model of the threads the user starts, or nil for each project's own.
     var newThreadModel: ModelChoice? {
         didSet { defaults.set(newThreadModel.flatMap { try? JSONEncoder().encode($0) }, forKey: "newThreadModel") }
@@ -127,6 +137,7 @@ final class AppSettings {
         showsThreadsAround = defaults.bool(forKey: "showsThreadsAround")
         isCalm = defaults.bool(forKey: "isCalm")
         vibrates = defaults.bool(forKey: "vibrates")
+        previews = defaults.string(forKey: "previews").flatMap(Previews.init) ?? .whenUnlocked
         newThreadModel = defaults.data(forKey: "newThreadModel")
             .flatMap { try? JSONDecoder().decode(ModelChoice.self, from: $0) }
     }
