@@ -76,8 +76,9 @@ struct DecisionsView: View {
         }
         .onChange(of: stack.cards.first?.id) { AccessibilityNotification.ScreenChanged().post() }
         .sensoryFeedback(trigger: stack.cards.map(\.id)) { old, new in
-            guard old.count >= new.count, old.first != new.first else { return nil }
-            return stack.lastExit == .answered ? .success : .impact(flexibility: .soft)
+            // An answer has its own, like all that reaches a thread.
+            guard old.count >= new.count, old.first != new.first, stack.lastExit != .answered else { return nil }
+            return .impact(flexibility: .soft)
         }
         .accessibilityAction(.escape, space.closeDecisions)
     }

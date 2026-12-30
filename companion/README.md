@@ -140,7 +140,7 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   subagents at work, at any depth. The routes of a thread also take the id of a subagent.
   `readOnly` marks a subagent that Claude or Codex runs itself: T3 takes no message for it.
 - `GET /events` streams what changes in the list as server-sent events: `thread`, `removed`,
-  and `focus` when the assistant starts a thread, writes to it, or talks about it.
+  and `focus` when the assistant starts a thread, writes to it, answers it, or talks about it.
 - `GET /threads/:id/events` streams one thread: `snapshot` (its last 40 messages, its pending
   request, what the agent does now), then `message` (whole, up to 20 times a second while the
   agent writes), `thread`, `request` and `doing`.

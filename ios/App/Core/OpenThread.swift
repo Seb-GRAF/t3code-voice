@@ -255,7 +255,12 @@ final class OpenThread: Identifiable {
         (isAnswering, answerProblem) = (true, nil)
         let worked = await store.attempt(send)
         isAnswering = false
-        if worked { answerCount += 1 } else { answerProblem = store.problem }
+        if worked {
+            answerCount += 1
+            store.sentCount += 1
+        } else {
+            answerProblem = store.problem
+        }
         return worked
     }
 

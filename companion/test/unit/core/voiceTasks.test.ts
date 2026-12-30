@@ -64,6 +64,7 @@ async function setup({
   const engine = new FakeVoiceEngine();
   const clock = new FakeClock();
   const logs: string[] = [];
+  const focused: string[] = [];
   let ids = 0;
   const newId = () => `id-${++ids}`;
   const decisionAnswers = new DecisionAnswers(registry);
@@ -74,7 +75,7 @@ async function setup({
     summaries: unusedSummaries(clock, registry),
     launcher: new ThreadLauncher({ backend, clock, newId }),
     decisionAnswers,
-    focus: () => {},
+    focus: (threadId, reason) => focused.push(`${reason} ${threadId}`),
     onRequestRead: () => {},
     clock,
     newId,
@@ -146,6 +147,7 @@ async function setup({
     engine,
     clock,
     logs,
+    focused,
     call,
     say,
     setUsualModel,
@@ -1114,7 +1116,7 @@ describe("the agents' questions and permission requests", () => {
 
   test("an answer comes back with what the next waiting task asks", async () => {
     const done = thread("t2", { projectId: "p1", title: "Footer", status: "completed" });
-    const { backend, registry, call } = await setup({ threads: [asking, done] });
+    const { backend, registry, focused, call } = await setup({ threads: [asking, done] });
     backend.requests.set("r1", { type: "questions", questions: [database] });
     const summary = { short: "Footer refait.", result: "footer refait", decisions: ["On merge ?"] };
     registry.saveSummary("t2", "completed:run-1", summary, done.lastUserMessageAt);
@@ -1131,6 +1133,13 @@ describe("the agents' questions and permission requests", () => {
       task: "Choix de la base",
       questions: [spokenDatabase],
     });
+    assert.deepEqual(focused.slice(-5), [
+      "asked t1",
+      "answered t1",
+      "asked t2",
+      "message_sent t2",
+      "asked t1",
+    ]);
   });
 
   test("read_request lists the tasks when several wait", async () => {

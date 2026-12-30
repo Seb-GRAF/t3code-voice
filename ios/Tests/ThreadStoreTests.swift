@@ -455,11 +455,11 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.sentCount, 1)
     }
 
-    func testTheVoiceSendsTwoRequestsToTheSameThread() {
-        for reason in ["asked", "message_sent", "message_sent", "announced"] {
+    func testAllThatTheVoiceSendsToAThreadCounts() {
+        for reason in ["asked", "message_sent", "message_sent", "answered", "announced"] {
             store.apply(.focus(ThreadFocus(threadId: "a", reason: reason)))
         }
-        XCTAssertEqual(store.sentCount, 2)
+        XCTAssertEqual(store.sentCount, 3)
     }
 
     func testALateMessageDoesNotLeaveAfterTheOneOfSomebodyElse() async {
@@ -769,6 +769,7 @@ final class ThreadStoreTests: XCTestCase {
             try JSONSerialization.jsonObject(with: request.httpBody!) as? NSDictionary,
             ["answers": ["q1": ["oui"], "q2": ["x", "y"]], "attachments": NSDictionary()]
         )
+        XCTAssertEqual(store.sentCount, 1)
     }
 
     func testAnswersThatCannotGoLeaveTheLastQuestionOnScreen() async {

@@ -648,6 +648,7 @@ export class VoiceTasks {
     } catch (error) {
       return this.failed(tool, error);
     }
+    this.options.focus(threadId, "answered");
     return this.withNext(done, threadId);
   }
 

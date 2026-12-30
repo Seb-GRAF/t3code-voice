@@ -176,7 +176,7 @@ final class ThreadStore {
             threads.removeAll { $0.id == id }
         case let .focus(focus):
             self.focus = focus
-            if focus.reason == "launched" || focus.reason == "message_sent" { sentCount += 1 }
+            if ["launched", "message_sent", "answered"].contains(focus.reason) { sentCount += 1 }
         }
     }
 

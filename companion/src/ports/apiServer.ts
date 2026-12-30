@@ -239,8 +239,8 @@ export interface ThreadListEvents {
   focus: { threadId: string; reason: FocusReason };
 }
 
-/** What the assistant just did with the thread: it started it, wrote to it, or talks about it. */
-export type FocusReason = "launched" | "message_sent" | "announced" | "asked";
+/** What the assistant just did with the thread: it started it, wrote to it, answered it, or talks about it. */
+export type FocusReason = "launched" | "message_sent" | "answered" | "announced" | "asked";
 
 export interface OpenThreadEvents {
   snapshot: MessagePage & {
