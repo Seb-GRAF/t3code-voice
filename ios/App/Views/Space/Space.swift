@@ -50,6 +50,8 @@ final class Space {
     /// How far a finger pulls the panel to put it back in the chip.
     @ObservationIgnored var modelPull: CGFloat = 1
     @ObservationIgnored var listIsAtTop = true
+    /// Nothing waits for the user and there is no call: the orb has the middle of the screen.
+    var isAlone = false
     /// The user went back in what was said during the call.
     @ObservationIgnored var readsBack = false
     @ObservationIgnored var listScrolls = false
@@ -123,7 +125,13 @@ final class Space {
     /// Reads the threads in sight and builds their pages, one after the other and only while nothing
     /// moves, so that a thread has its text from the first frame.
     func prepareThreads(of store: ThreadStore, during session: VoiceSessionController) async {
+        var wasInCall = session.state != .idle
         while !Task.isCancelled {
+            // The bar changes with the call, and the pages with it: first the call takes its place.
+            if (session.state != .idle) != wasInCall {
+                wasInCall.toggle()
+                try? await Task.sleep(for: .seconds(1.5))
+            }
             let open = showsThread ? thread?.id : nil
             pages?.bar = SpaceLayout.bar + (session.state == .idle ? 0 : SpaceLayout.strip + SpaceLayout.gap)
             // While the orb opens for a call, they are only read.
@@ -345,7 +353,7 @@ struct SpaceLayout: Equatable {
 
     /// Alone on the screen, it is in the middle. It is higher when there is something to read under it.
     func orb(dock: CGFloat, isAlone: Bool) -> CGRect {
-        let full = min(size.width * 0.64, size.height * 0.29)
+        let full = min(size.width * 0.60, size.height * 0.29)
         // How far the keyboard is up, also while a finger pulls it down.
         let typing = min(1, max(0, (bottom - 40) / 240))
         let home = full * (1 - 0.44 * typing)

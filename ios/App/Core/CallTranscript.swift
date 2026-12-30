@@ -30,6 +30,12 @@ final class Captions {
     }
 
     private(set) var turns: [Turn] = []
+    // `turns` changes at each word. A view that needs less reads one of these.
+    private(set) var isEmpty = true
+    /// Who says something now.
+    private(set) var speaker: Speaker?
+    /// The threads the call named.
+    private(set) var named: [String] = []
 
     var last: Turn? { turns.last }
 
@@ -47,21 +53,31 @@ final class Captions {
             // A noise makes a turn with no word in it.
             if text.allSatisfy(\.isWhitespace) { turns.remove(at: index) }
         }
+        summarize()
+    }
+
+    private func summarize() {
+        let speaker = turns.last.flatMap { $0.open ? $0.speaker : nil }
+        if speaker != self.speaker { self.speaker = speaker }
+        if turns.isEmpty != isEmpty { isEmpty = turns.isEmpty }
     }
 
     /// The assistant acts on a thread, or talks about it.
     func name(thread id: String) {
         guard !turns.isEmpty, turns.last(where: { !$0.threads.isEmpty })?.threads.last != id else { return }
         turns[turns.count - 1].threads.append(id)
+        named.append(id)
     }
 
     /// What the user typed to the assistant.
     func typed(_ text: String) {
         turns.append(Turn(id: UUID().uuidString, speaker: .user, text: text, open: false))
+        summarize()
     }
 
     func clear() {
-        turns = []
+        (turns, named) = ([], [])
+        summarize()
     }
 
     private func index(of id: String) -> Int? {

@@ -159,6 +159,23 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.status, .live)
     }
 
+    func testTryingAgainShowsThatItLooksForTheMacUntilItAnswers() async {
+        let following = Task { await store.follow() }
+        while !store.isLost { await Task.yield() }
+        following.cancel()
+
+        await store.retry()
+        XCTAssertTrue(store.isSearching)
+        XCTAssertEqual(store.retries, 1)
+
+        transport.streams = [[]]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        let again = Task { await store.follow() }
+        while store.status != .live { await Task.yield() }
+        again.cancel()
+        XCTAssertFalse(store.isSearching)
+    }
+
     func testTheUsersOwnModelReplacesTheProjectsWhileT3OffersIt() async throws {
         let models = """
         {"agents":[{"instanceId":"codex","driver":"codex","name":"Codex","models":[

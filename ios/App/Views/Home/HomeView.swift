@@ -2,21 +2,23 @@ import SwiftUI
 
 /// Around the orb: what waits for the user, and during a call what is said.
 struct HomeView: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(Space.self) private var space
     let layout: SpaceLayout
-    /// Where the orb is, which this view leaves free.
-    let orb: CGRect
     let writing: Bool
     @State private var showsSettings = false
     /// The words of the call need the place of the threads that wait.
     @State private var isFull = false
 
     var body: some View {
-        let speaks = !session.captions.turns.isEmpty
+        let speaks = !session.captions.isEmpty
+        // The orb is there, whatever its dock: this view leaves its place free.
+        let orb = layout.orb(dock: 0, isAlone: space.isAlone)
         VStack(spacing: 0) {
             Color.clear.frame(height: orb.maxY + orb.height * 0.13)
             CallStatus()
+                // A long text in the field needs its place.
+                .opacity(layout.barTop(space.barHeight) - orb.maxY < orb.height * 0.13 + 30 ? 0 : 1)
             Group {
                 if speaks {
                     CaptionsView(captions: session.captions, isFull: $isFull).transition(.wound)
@@ -42,7 +44,7 @@ struct HomeView: View {
 
     private var header: some View {
         HStack {
-            if let start = session.liveSince { CallClock(start: start).transition(.blurReplace) }
+            CallClock()
             Spacer()
             Button { showsSettings.toggle() } label: {
                 Image(systemName: "gearshape")
@@ -56,10 +58,11 @@ struct HomeView: View {
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.top, layout.top + 4)
-        .animation(Space.spring, value: session.liveSince)
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
+                // The orb stays in sight while the user looks for its settings.
+                .presentationContentInteraction(.scrolls)
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.underOrb))
         }
         .onChange(of: space.rise > 0.5) { showsSettings = false }
@@ -68,12 +71,18 @@ struct HomeView: View {
 
 /// How long the call lasts, whether the microphone is open, and where the voice comes out.
 private struct CallClock: View {
-    @EnvironmentObject private var session: VoiceSessionController
-    let start: Date
+    @Environment(VoiceSessionController.self) private var session
 
     var body: some View {
+        ZStack {
+            if let start = session.liveSince { clock(from: start).transition(.blurReplace) }
+        }
+        .animation(Space.spring, value: session.liveSince)
+    }
+
+    private func clock(from start: Date) -> some View {
         let isOpen = session.state == .live(muted: false)
-        HStack(spacing: 9) {
+        return HStack(spacing: 9) {
             Image(systemName: isOpen ? "mic.fill" : "mic.slash.fill")
                 .foregroundStyle(isOpen ? Color.yours : .inkSoft)
                 .contentTransition(.symbolEffect(.replace))
@@ -122,7 +131,7 @@ private extension AudioOutput {
 
 /// One short line under the orb: what it does, or what a press on it will do.
 private struct CallStatus: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
 
@@ -145,7 +154,7 @@ private struct CallStatus: View {
                     .transition(.opacity)
             }
             if isLost {
-                Button("Réessayer", action: store.retry)
+                Button("Réessayer") { Task { await store.retry() } }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.ink)
                     .padding(.horizontal, 22)
@@ -162,10 +171,10 @@ private struct CallStatus: View {
         .accessibilityHidden(problem == nil)
     }
 
-    private var isLost: Bool { session.state == .idle && store.isLost }
+    private var isLost: Bool { session.state == .idle && store.isLost && !store.isSearching }
 
     private var problem: String? {
-        guard session.state == .idle else { return nil }
+        guard session.state == .idle, !store.isSearching else { return nil }
         if store.isLost { return "Regarde s'il est allumé et si ton iPhone a du réseau. Je réessaie aussi tout seul." }
         return session.lastFailure?.message
     }
@@ -179,7 +188,8 @@ private struct CallStatus: View {
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
         case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
-        case .live(muted: false): "Micro ouvert"
+        // The orb shows that the assistant speaks. A press would close the microphone, as always.
+        case .live(muted: false): session.captions.speaker == .assistant ? " " : "Je t'écoute"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
     }
@@ -187,7 +197,7 @@ private struct CallStatus: View {
     private var color: Color {
         if session.state.isLive, session.acting || session.answerDue { return .theirs }
         return switch session.state {
-        case .live(muted: false): session.captions.last?.speaker == .assistant ? .inkSoft : .yours
+        case .live(muted: false): .yours
         case .idle where problem != nil: .ink
         default: .inkSoft
         }
@@ -196,19 +206,22 @@ private struct CallStatus: View {
 
 /// What waits for the user, to open it without going through the list, and the way to the list.
 private struct Waiting: View {
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let showsThreads: Bool
 
     var body: some View {
-        let waiting = store.threads.filter(\.state.waitsForUser)
-        let running = store.threads.count { $0.state == .running }
+        let waiting = store.threads.filter(\.needsUser)
+        let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         VStack(alignment: .leading, spacing: 0) {
             if showsThreads {
+                // The words of the call already lead to the threads they name.
+                let named = session.captions.named, rows = waiting.filter { !named.contains($0.id) }
                 ViewThatFits(in: .vertical) {
                     ForEach([3, 2, 1, 0], id: \.self) { count in
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(waiting.prefix(count)) { thread in
+                            ForEach(rows.prefix(count)) { thread in
                                 Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
                                     .buttonStyle(.row)
                             }

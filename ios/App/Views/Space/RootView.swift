@@ -2,9 +2,9 @@ import SwiftUI
 
 /// The whole app once paired.
 struct RootView: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    // A change of the call must not build the whole space again: `CallEffects` follows it.
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
-    @Environment(AppSettings.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
     @State private var space = Space()
     @FocusState private var writing: Bool
@@ -24,6 +24,7 @@ struct RootView: View {
                 .ignoresSafeArea()
         }
         .background(Color.ground.ignoresSafeArea())
+        .background { CallEffects() }
         .environment(space)
         .task(id: scenePhase == .background ? nil : store.retries) {
             if scenePhase != .background { await store.follow() }
@@ -31,27 +32,13 @@ struct RootView: View {
         .task(id: scenePhase == .background) {
             if scenePhase != .background { await space.prepareThreads(of: store, during: session) }
         }
-        .onChange(of: session.state) { _, state in
-            // The companion also says which thread another iPhone's call talks about.
-            if state == .connecting || state == .idle { store.clearFocus() }
-            guard state == .idle else { return }
-            if session.lastFailure == .companionUnreachable { store.retry() }
-            if let text = session.takeWaitingText() { space.callText = text }
-        }
-        .onChange(of: store.focus) { _, focus in
-            if let focus { session.captions.name(thread: focus.threadId) }
-        }
     }
 
     private func content(_ layout: SpaceLayout) -> some View {
-        let inCall = session.state != .idle
         let inGallery = space.gallery != nil
-        let isAlone = !inCall && (store.status != .loading || store.isSearching) && !store.threads.contains { $0.state.waitsForUser }
-        let orb = layout.orb(dock: space.dock, isAlone: isAlone)
         return ZStack {
-            HomeView(layout: layout, orb: layout.orb(dock: 0, isAlone: isAlone), writing: writing)
+            HomeView(layout: layout, writing: writing)
                 .animation(Space.spring, value: layout.keyboard)
-                .animation(Space.spring, value: isAlone)
                 .opacity(space.decisions == nil ? 1 - space.rise * 1.8 : 0)
                 .scaleEffect(1 - space.rise * 0.05)
                 .accessibilityHidden(space.rise > 0.5 || space.decisions != nil)
@@ -72,51 +59,77 @@ struct RootView: View {
             if space.gallery != nil {
                 GalleryView(layout: layout)
             }
-            CallOrb(orb: orb, isHidden: inGallery && !inCall, isHome: space.dock == 0 && !layout.keyboard)
-                .animation(Space.spring, value: isAlone)
+            CallOrb(layout: layout)
             ProblemNote(layout: layout).zIndex(2)
         }
         .background { if writing { KeyboardPull(space: space) } }
         .contentShape(.rect)
-        .gesture(SpaceDrag(space: space, layout: layout, orb: orb, isHeld: session.isHeld, writing: writing))
+        .gesture(SpaceDrag(space: space, layout: layout, session: session, writing: writing))
         // On a new thread, the same tap also chooses the project.
         .gesture(TapAway(space: space, area: writing ? layout.top + 52...layout.barTop(space.barHeight) : nil, isAlone: space.newThread == nil) {
             writing = false
         })
         .onChange(of: space.rise) { if writing { writing = false } }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5) { _, _ in settings.vibrates }
-        .sensoryFeedback(trigger: session.state) { old, new in
-            guard settings.vibrates else { return nil }
-            return switch (old, new) {
-            case (.live(muted: true), .live(muted: false)): .impact(weight: .medium)
-            case (.live(muted: false), .live(muted: true)): .impact(flexibility: .rigid, intensity: 0.7)
-            case (.connecting, .live): .success
-            case (.live, .ending): .impact(flexibility: .soft, intensity: 0.9)
-            default: nil
+    }
+}
+
+/// What follows from the call, and is not a view: it is alone to hear about each change.
+private struct CallEffects: View {
+    @Environment(VoiceSessionController.self) private var session
+    @Environment(ThreadStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(Space.self) private var space
+
+    var body: some View {
+        let inCall = session.state != .idle
+        let isAlone = !inCall && store.status != .loading && !store.threads.contains(where: \.needsUser)
+        Color.clear
+            .onChange(of: isAlone) { withAnimation(Space.spring) { space.isAlone = isAlone } }
+            .onChange(of: settings.keepsScreenOn && inCall) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
+            .onChange(of: session.state) { _, state in
+                // The companion also says which thread another iPhone's call talks about.
+                if state == .connecting || state == .idle { store.clearFocus() }
+                guard state == .idle else { return }
+                if session.lastFailure == .companionUnreachable { Task { await store.retry() } }
+                if let text = session.takeWaitingText() { space.callText = text }
             }
-        }
+            .onChange(of: store.focus) { _, focus in
+                if let focus { session.captions.name(thread: focus.threadId) }
+            }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5) { _, _ in settings.vibrates }
+            .sensoryFeedback(trigger: session.state) { old, new in
+                guard settings.vibrates else { return nil }
+                return switch (old, new) {
+                case (.live(muted: true), .live(muted: false)): .impact(weight: .medium)
+                case (.live(muted: false), .live(muted: true)): .impact(flexibility: .rigid, intensity: 0.7)
+                case (.connecting, .live): .success
+                case (.live, .ending): .impact(flexibility: .soft, intensity: 0.9)
+                default: nil
+                }
+            }
     }
 }
 
 /// The orb where it is now, and what a press on it does: it starts the call, then opens and
 /// closes the microphone.
 private struct CallOrb: View {
-    @EnvironmentObject private var session: VoiceSessionController
+    @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(Space.self) private var space
-    let orb: CGRect
-    let isHidden: Bool
-    /// It is in the middle, with room for the threads around it.
-    let isHome: Bool
+    let layout: SpaceLayout
 
     var body: some View {
-        let docked = space.dock > 0.5
-        let around = settings.showsThreadsAround ? store.threads.filter(\.state.waitsForUser) + store.threads.filter { $0.state == .running } : []
+        let orb = layout.orb(dock: space.dock, isAlone: space.isAlone), docked = space.dock > 0.5
+        let isHidden = space.gallery != nil && session.state == .idle
+        // It is in the middle, with room for the threads around it.
+        let isHome = space.dock == 0 && !layout.keyboard
+        let around = settings.showsThreadsAround ? store.threads.filter(\.needsUser) + store.threads.filter { !$0.needsUser && $0.isAtWork } : []
         OrbView(
             mood: mood,
+            matter: settings.orbMatter,
             acting: session.acting || session.answerDue,
-            threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.state.waitsForUser) },
+            threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
             others: max(0, around.count - OrbMotion.places.count),
             holdsThreads: !isHome,
             flight: space.flight,
