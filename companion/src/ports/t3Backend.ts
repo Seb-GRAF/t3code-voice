@@ -240,7 +240,10 @@ export type LaunchWorkspace =
   | { type: "new_worktree"; baseBranch: string };
 
 export interface LaunchThreadRequest {
-  /** Sending the same id again returns the same thread instead of starting another one. */
+  /**
+   * Also the id of the new thread and of its first message. Sending the same id again returns
+   * the same thread instead of starting another one.
+   */
   commandId: string;
   projectId: string;
   /** A first title; T3 replaces it with one it writes from the prompt. */

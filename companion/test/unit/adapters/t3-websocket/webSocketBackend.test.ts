@@ -524,6 +524,7 @@ describe("commands", () => {
         payload: {
           commandId: "cmd-1",
           creationSource: "mobile",
+          threadId: "cmd-1",
           projectId: "p1",
           title: "Corriger les tests",
           generateTitle: true,
@@ -535,7 +536,11 @@ describe("commands", () => {
           runtimeMode: "auto-accept-edits",
           interactionMode: "default",
           workspaceStrategy: { type: "worktree", baseRef: "master", startFromOrigin: true },
-          initialMessage: { text: "Corriger les tests des Reviews", attachments: [] },
+          initialMessage: {
+            messageId: "cmd-1",
+            text: "Corriger les tests des Reviews",
+            attachments: [],
+          },
         },
       },
     ]);

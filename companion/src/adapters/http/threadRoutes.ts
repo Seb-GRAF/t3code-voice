@@ -53,10 +53,17 @@ export async function answerThreadRoute(
         return true;
       case "POST threads": {
         const body = await readJson(request, MAX_TEXT_BYTES);
-        if (!isText(body?.text) || typeof body.projectId !== "string" || !isModel(body.model)) {
+        const commandId = body?.commandId ?? null;
+        if (
+          !isCommandId(commandId) ||
+          !isText(body?.text) ||
+          typeof body.projectId !== "string" ||
+          !isModel(body.model)
+        ) {
           return refuse(response, "invalid_thread");
         }
-        sendJson(response, 201, await threads.start(body.projectId, body.text, body.model));
+        const { projectId, text, model } = body;
+        sendJson(response, 201, await threads.start({ commandId, projectId, text, model }));
         return true;
       }
       case "GET threads/:id/events":
@@ -67,7 +74,9 @@ export async function answerThreadRoute(
         return true;
       case "POST threads/:id/messages": {
         const body = await readJson(request, MAX_TEXT_BYTES);
+        const commandId = body?.commandId ?? null;
         if (
+          !isCommandId(commandId) ||
           !isText(body?.text) ||
           !(body.mode === "queue" || body.mode === "steer") ||
           !isModel(body.model)
@@ -75,7 +84,7 @@ export async function answerThreadRoute(
           return refuse(response, "invalid_message");
         }
         const { text, mode, model } = body;
-        sendJson(response, 202, await threads.send(id, { text, mode, model }));
+        sendJson(response, 202, await threads.send(id, { commandId, text, mode, model }));
         return true;
       }
       case "POST threads/:id/stop":
@@ -166,6 +175,10 @@ function refuse(response: ServerResponse, error: string): true {
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
+}
+
+function isCommandId(value: unknown): value is string | null {
+  return value === null || isText(value);
 }
 
 export function isModel(value: unknown): value is ModelChoice | null {

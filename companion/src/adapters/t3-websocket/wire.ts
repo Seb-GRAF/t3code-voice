@@ -228,6 +228,7 @@ export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {
   return {
     commandId: request.commandId,
     creationSource: CREATION_SOURCE,
+    threadId: request.commandId,
     projectId: request.projectId,
     title: request.title,
     // The title is a seed: T3 writes the real one from the prompt.
@@ -244,7 +245,7 @@ export function toLaunchThreadInput(request: LaunchThreadRequest): WireJson {
         ? // From origin's copy of the branch, fetched first; the local one when there is no remote.
           { type: "worktree", baseRef: workspace.baseBranch, startFromOrigin: true }
         : { type: "root" },
-    initialMessage: { text: request.prompt, attachments: [] },
+    initialMessage: { messageId: request.commandId, text: request.prompt, attachments: [] },
   };
 }
 

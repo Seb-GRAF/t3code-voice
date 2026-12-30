@@ -133,6 +133,8 @@ segment. An error has a JSON body `{"error": "<code>"}`: `503` `t3_unavailable`,
   worktree, or shares the folder when the project is not a git repository.
 - `POST /threads/:id/messages` writes to a thread. Body `{"text", "mode", "model"}`: `mode` is
   `queue` or `steer`, and a `model` that is not null is the thread's from then on.
+- Both of these can hold a `commandId`, a new UUID the app keeps to try again: the same one
+  starts one thread or sends one message, and gets the same answer.
 - `POST /threads/:id/requests/:requestId` answers what the agent asks: `{"answers":
   {"<question id>": ["..."]}}` or `{"decision": "accept" | "decline"}`. `409`
   `no_longer_waits` when it was answered elsewhere.

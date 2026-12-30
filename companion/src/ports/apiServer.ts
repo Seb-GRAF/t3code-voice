@@ -119,7 +119,7 @@ export interface Threads {
   open(threadId: string, watcher: ThreadWatcher<OpenThreadEvent>): Promise<() => void>;
   olderMessages(threadId: string, before: string): Promise<MessagePage>;
   send(threadId: string, message: NewMessage): Promise<{ messageId: string }>;
-  start(projectId: string, text: string, model: ModelChoice | null): Promise<{ threadId: string }>;
+  start(thread: NewThread): Promise<{ threadId: string }>;
   stop(threadId: string): Promise<void>;
   /** The user is done with the thread. */
   settle(threadId: string): Promise<void>;
@@ -251,9 +251,20 @@ export interface Message {
 export type PendingAgentRequest = { id: string } & (AgentRequest | { type: "answer_in_t3" });
 
 export interface NewMessage {
+  /** Chosen by the app, or null: the same one sent again gives the same answer and sends nothing more. */
+  commandId: string | null;
   text: string;
   mode: "queue" | "steer";
   /** The thread's model from this message on; null keeps its own. */
+  model: ModelChoice | null;
+}
+
+export interface NewThread {
+  /** See `NewMessage.commandId`. */
+  commandId: string | null;
+  projectId: string;
+  text: string;
+  /** Null for the project's own. */
   model: ModelChoice | null;
 }
 

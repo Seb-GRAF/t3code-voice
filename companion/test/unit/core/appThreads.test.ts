@@ -372,7 +372,7 @@ describe("the model the user picks", () => {
       }),
     ]);
     const send = (model: Parameters<AppThreads["send"]>[1]["model"]) =>
-      app.send("t1", { text: "Continue", mode: "queue", model });
+      app.send("t1", { commandId: null, text: "Continue", mode: "queue", model });
 
     await send({ ...opus, effort: "xhigh" });
     await send({ instanceId: "claudeAgent", model: "claude-haiku-5-5", effort: null });
@@ -419,7 +419,7 @@ describe("the model the user picks", () => {
   test("one T3 does not offer sends nothing", async () => {
     const { app, backend } = setup([thread("t1")]);
     const send = (model: { instanceId: string; model: string; effort: string | null }) =>
-      app.send("t1", { text: "Continue", mode: "queue", model });
+      app.send("t1", { commandId: null, text: "Continue", mode: "queue", model });
 
     await assert.rejects(send({ instanceId: "codex", model: "gpt-6", effort: null }), {
       code: "unknown_model",
@@ -436,7 +436,12 @@ describe("the model the user picks", () => {
     };
     const { app, backend } = setup([], [project("p1", "Joombo", { defaultModel })]);
 
-    await app.start("p1", "Corrige les tests", null);
+    await app.start({
+      commandId: null,
+      projectId: "p1",
+      text: "Corrige les tests",
+      model: null,
+    });
 
     const [launch] = backend.commands;
     assert.ok(launch?.type === "launch");
@@ -446,5 +451,22 @@ describe("the model the user picks", () => {
     });
     assert.deepEqual(launch.effort, { id: "effort", value: "xhigh" });
     assert.deepEqual(launch.workspace, { type: "project_folder" });
+  });
+});
+
+describe("a command id chosen by the app", () => {
+  test("goes to T3 as it is, and names the message: a retry gives the same answer", async () => {
+    const { app, backend } = setup([thread("t1")]);
+    const message = { commandId: "c1", text: "Continue", mode: "queue", model: null } as const;
+
+    assert.deepEqual(await app.send("t1", message), { messageId: "c1" });
+    assert.deepEqual(await app.send("t1", message), { messageId: "c1" });
+
+    const model = { instanceId: "claudeAgent", model: "claude-opus-5-6", effort: null };
+    await app.start({ commandId: "c2", projectId: "p1", text: "Corrige les tests", model });
+    assert.deepEqual(
+      backend.commands.map((command) => command.type !== "respond" && command.commandId),
+      ["c1", "c1", "c2"],
+    );
   });
 });

@@ -8,6 +8,7 @@ import {
   type ModelChoice,
   type ModelList,
   type NewMessage,
+  type NewThread,
   type OpenThreadEvent,
   type PendingAgentRequest,
   type Subagent,
@@ -276,9 +277,9 @@ export class AppThreads implements Threads {
     const thread = this.thread(threadId);
     const { text, mode, model } = message;
     const settings = model === null ? null : settingsFor(await backend.getConfig(), model, thread);
-    const messageId = newId();
+    const messageId = message.commandId ?? newId();
     await backend.sendMessage({
-      commandId: newId(),
+      commandId: messageId,
       threadId,
       messageId,
       text,
@@ -288,12 +289,9 @@ export class AppThreads implements Threads {
     return { messageId };
   }
 
-  async start(
-    projectId: string,
-    text: string,
-    model: ModelChoice | null,
-  ): Promise<{ threadId: string }> {
-    const { backend, launcher } = this.options;
+  async start(thread: NewThread): Promise<{ threadId: string }> {
+    const { backend, launcher, newId } = this.options;
+    const { projectId, text, model } = thread;
     const shell = this.shell();
     const project = shell.projects.get(projectId);
     if (project === undefined) throw new ThreadsError("not_found");
@@ -307,7 +305,11 @@ export class AppThreads implements Threads {
       prompt: text,
     };
     const place = await launcher.chooseWorkspace(shell, project, null);
-    return launcher.launch(launch, place.kind === "ok" ? place : launcher.shareFolder(project));
+    return launcher.launch(
+      launch,
+      place.kind === "ok" ? place : launcher.shareFolder(project),
+      thread.commandId ?? newId(),
+    );
   }
 
   async stop(threadId: string): Promise<void> {

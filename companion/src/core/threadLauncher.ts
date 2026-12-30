@@ -88,12 +88,13 @@ export class ThreadLauncher {
   async launch(
     launch: ThreadLaunch,
     { workspace, claim }: { workspace: LaunchWorkspace; claim: FolderClaim | null },
+    commandId = this.options.newId(),
   ): Promise<{ threadId: string }> {
     let threadId: string;
     try {
       ({ threadId } = await this.options.backend.launchThread({
         ...launch,
-        commandId: this.options.newId(),
+        commandId,
         title: launch.prompt.slice(0, TITLE_LENGTH),
         workspace,
       }));
