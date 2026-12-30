@@ -27,7 +27,7 @@ private struct VoicesPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let list = voices.list, let selected = voices.selected {
-                    Text("T3 a la voix de \(selected.name), comme ton app ChatGPT. Une autre commence au prochain appel.")
+                    Text("T3 et ton app ChatGPT ont la même voix : \(selected.name). Un changement s'entend au prochain appel.")
                         .font(.subheadline)
                         .foregroundStyle(Color.inkSoft)
                         .scenePadding(.horizontal)
