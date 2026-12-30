@@ -317,6 +317,30 @@ describe("during a Codex voice session", () => {
     );
   });
 
+  test("a turn that failed is reported with its cause, one the user cut is not", async () => {
+    const { rpc, events, open } = setup();
+    await open();
+    const completed = (status: string, codexErrorInfo: unknown = null) =>
+      rpc.notifyClient("turn/completed", {
+        threadId: THREAD,
+        turn: { id: "turn_1", status, error: { message: "secret", codexErrorInfo } },
+      });
+
+    completed("failed", "usageLimitExceeded");
+    completed("failed", "unauthorized");
+    completed("failed", { responseStreamDisconnected: { httpStatusCode: 502 } });
+    completed("interrupted");
+
+    assert.deepEqual(
+      events.filter((event) => event.type === "request_failed"),
+      [
+        { type: "request_failed", cause: "quota" },
+        { type: "request_failed", cause: "codex_login" },
+        { type: "request_failed", cause: "other" },
+      ],
+    );
+  });
+
   test("what the user types goes to the Codex thread, which has the tools", async () => {
     const { rpc, open } = setup();
     const session = await open();

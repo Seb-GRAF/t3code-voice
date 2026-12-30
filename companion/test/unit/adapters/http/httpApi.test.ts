@@ -37,6 +37,7 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/pair"],
   ["POST", "/sessions"],
   ["POST", "/sessions/s1/events"],
+  ["GET", "/sessions/s1"],
   ["DELETE", "/sessions/s1"],
   ["PUT", "/devices/me/push"],
   ["POST", "/requests/r1/respond"],
@@ -1067,6 +1068,27 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });
+  });
+
+  test("the phone asks why its session ended", async () => {
+    const { engine, auth, voiceSessions } = voiceApi();
+    const url = await startApi({ auth, voiceSessions });
+    const { sessionId } = (await (await openSession(url, { sdp: OFFER })).json()) as {
+      sessionId: string;
+    };
+    engine.last.emit({ type: "closed", reason: "closed" });
+    const problem = async (token: string) => {
+      const response = await fetch(`${url}/sessions/${sessionId}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+
+    assert.deepEqual(await problem("phone-1"), {
+      problem: { reason: "engine_closed", backAt: null },
+    });
+    assert.deepEqual(await problem("phone-2"), { problem: null });
   });
 
   test("preferences reach the device's own session: 204, else 404 or 400", async () => {

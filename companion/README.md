@@ -115,6 +115,10 @@ Routes:
 - `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
   from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
   `invalid_push_address`.
+- `GET /sessions/:id` tells the app why its session ended: `{"problem": null}` when the user or
+  one of the limits below ended it, or `{"problem": {"reason", "backAt"}}`, with the reasons of
+  `POST /sessions`, `stopping` (the companion stops) or `engine_closed` (the voice engine ended it
+  by itself).
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
@@ -313,13 +317,16 @@ thread, by voice or in T3, or dismisses it there.
 While T3 reconnects, the tools answer `t3_unavailable`. A revoked device gets no T3 data:
 the companion checks the device before each tool call and every 30 s, and closes the
 session of a revoked one. When `serve` stops, it closes every session, those still opening
-included. If the companion's control channel to GPT-Live drops, it attaches again (after
+included, 5 s after the assistant said so. If the companion's control channel to GPT-Live drops, it attaches again (after
 1, 2 and 4 s) before it gives up. A new channel is usable once it has stayed up 10 s; until
 then, tool results wait, and a drop counts as a failed attach. While a session closes, a
 channel is used as soon as it attaches: the queued events go out on the first new channel,
 then the close; the close is sent again on each new channel until OpenAI confirms it, 20 s
 at most after the first close sent. The logs say when a session opens and ends, and what it
 cost, never what was said, asked or answered.
+
+When Codex fails a request, the assistant says so, after the task it had started for it. When the
+plan's quota is gone or Codex is logged out, the session then ends.
 
 A session stops by itself after a silence: 3 minutes (`voice.idleMinutes`), or 20 minutes
 (`voice.idleMinutesWhileTasksRun`) while a task runs. While T3 is away, the limit

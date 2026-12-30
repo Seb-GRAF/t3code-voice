@@ -141,7 +141,11 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
     listenOptions,
     activity,
     done,
-    stop: () => stop(),
+    /** Also lets the goodbye of the open sessions pass. */
+    stop: () => {
+      stop();
+      settle().then(() => clock.advance(5_000));
+    },
     isClosed: () => closed,
   };
 }

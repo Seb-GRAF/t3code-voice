@@ -109,6 +109,8 @@ interface ActiveSession {
   budgetWarned: boolean;
   /** Set once the session said it stops: it closes after the goodbye. */
   stopping: boolean;
+  /** Why it ends, when the user did not end it. */
+  problem: CallProblem | null;
   /** Cancels the close that end_session scheduled, if any. */
   cancelEnd?: () => void;
   /** The question the user must answer "oui" to, before a risky action runs. */
@@ -147,6 +149,9 @@ const BUDGET_WARNING_SHARE = 0.8;
 /** T3 gives a question in a few milliseconds. A slower T3 must not hold the first words. */
 const READ_REQUEST_MS = 500;
 
+/** A request takes less than this, from the user's words to its answer. */
+const REQUEST_MS = 60_000;
+
 /** From this many days before the end of the access to T3, the first call of each day says it. */
 const ACCESS_WARNING_DAYS = 7;
 
@@ -157,6 +162,13 @@ const RECONNECTED = "Me revoilà ! La connexion a sauté, et j'ai perdu le fil d
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
+const SERVICE_STOP = "T3 Voice s'arrête. Rappelle dans une minute.";
+const REQUEST_FAILED = {
+  quota: "Je n'ai plus de quota pour finir.",
+  codex_login: "Codex est déconnecté, je ne peux pas finir.",
+  other: "Codex n'a pas répondu, je n'ai pas pu finir.",
+};
+const ENGINE_CLOSED: CallProblem = { reason: "engine_closed", backAt: null };
 const BUDGET_STOP = "Le budget voix du jour est atteint : je coupe la conversation.";
 
 export class VoiceSessionManager implements VoiceSessions {
@@ -165,6 +177,8 @@ export class VoiceSessionManager implements VoiceSessions {
   private readonly byDevice = new Map<string, ActiveSession>();
   /** Per device, the open or close in progress: they run one at a time. */
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** The last session that ended, by device id. */
+  private readonly ended = new Map<string, ActiveSession>();
   /** By device id: it outlives a session whose connection dropped. */
   private readonly lastActions = new Map<string, LastAction>();
   /** Set by closeAll: the companion is stopping, so no session opens any more. */
@@ -215,16 +229,23 @@ export class VoiceSessionManager implements VoiceSessions {
     return true;
   }
 
+  problemOf(deviceId: string, sessionId: string): CallProblem | null {
+    // The phone can see the engine end the session first.
+    const open = this.sessionOf(deviceId, sessionId);
+    if (open !== null) return problemAtClose(open);
+    const ended = this.ended.get(deviceId);
+    return ended?.id === sessionId ? ended.problem : null;
+  }
+
   handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
-    const last = this.lastActions.get(deviceId);
-    // The call can drop before the user hears what was done. An action that failed names no task.
-    if (last !== undefined && last.at >= lostAt && last.result.task !== undefined) {
-      const done = last.result.status === "started" ? "lancé" : "écrit à";
-      missed.unshift(`Juste avant, j'ai ${done} «${last.result.task}».`);
+    // The call can drop before the user hears what was done.
+    const last = this.lastActionSince(deviceId, lostAt);
+    if (last !== null) {
+      missed.unshift(`Juste avant, ${doneIn(last)}`);
       last.until = this.options.clock.now() + CANCEL_WINDOW_MS;
     }
     this.say(session, [RECONNECTED, ...missed].join(" "));
@@ -304,10 +325,15 @@ export class VoiceSessionManager implements VoiceSessions {
     this.cancelLimitCheck?.();
     this.cancelLimitCheck = null;
     await Promise.all([...this.queues.values()]);
+    const sessions = [...this.byDevice.values()];
+    if (sessions.length === 0) return;
+    for (const session of sessions) {
+      session.problem = { reason: "stopping", backAt: null };
+      this.say(session, SERVICE_STOP);
+    }
+    await new Promise<void>((resolve) => this.options.clock.schedule(GOODBYE_MS, resolve));
     await Promise.all(
-      [...this.byDevice.values()].map((session) =>
-        this.close(session.deviceId, session.id).catch(() => {}),
-      ),
+      sessions.map((session) => this.close(session.deviceId, session.id).catch(() => {})),
     );
   }
 
@@ -396,6 +422,7 @@ export class VoiceSessionManager implements VoiceSessions {
       idleWarnedAt: null,
       budgetWarned: false,
       stopping: false,
+      problem: null,
       newThreadModel: null,
     };
     session = opened;
@@ -430,6 +457,7 @@ export class VoiceSessionManager implements VoiceSessions {
     this.options.announcements.closeSession(session.id);
     session.confirmations.close();
     this.lastEndedAt = new Date(this.options.clock.now()).toISOString();
+    this.ended.set(session.deviceId, session);
     if (this.byDevice.get(session.deviceId) === session) this.byDevice.delete(session.deviceId);
   }
 
@@ -622,6 +650,9 @@ export class VoiceSessionManager implements VoiceSessions {
 
   private onEvent(session: ActiveSession, event: VoiceEvent) {
     if (event.type === "closed") {
+      // Still there, so the companion did not end it.
+      if (this.byDevice.get(session.deviceId) === session)
+        session.problem = problemAtClose(session);
       this.forget(session);
       this.saveUsage(session);
       const { minutes, estimatedCostUsd } = usageOf(session, this.options.clock.now());
@@ -652,6 +683,10 @@ export class VoiceSessionManager implements VoiceSessions {
       this.options.announcements.heardSpeech(session.id);
       return;
     }
+    if (event.type === "request_failed") {
+      this.requestFailed(session, event.cause);
+      return;
+    }
     if (event.type === "tool_call") {
       this.markActivity(session);
       const { announcements } = this.options;
@@ -661,6 +696,29 @@ export class VoiceSessionManager implements VoiceSessions {
         .catch(() => {})
         .finally(() => announcements.toolCallEnded(session.id));
     }
+  }
+
+  /** Without a word, the user would wait for what they asked. */
+  private requestFailed(session: ActiveSession, cause: "quota" | "codex_login" | "other") {
+    if (session.stopping) return;
+    // A thread can have started before the engine gave up: asked again, it would start twice.
+    const last = this.lastActionSince(session.deviceId, this.options.clock.now() - REQUEST_MS);
+    const failed = REQUEST_FAILED[cause];
+    const text = last === null ? failed : `Bon, ${doneIn(last)} ${failed}`;
+    if (cause === "other") {
+      this.say(session, text);
+      return;
+    }
+    // Every other request would fail too.
+    session.problem = { reason: cause, backAt: null };
+    this.stop(session, `${text} Je coupe.`, `a request failed (${cause})`);
+  }
+
+  /** The last start or message of the device, when it was done since `time` (clock time). */
+  private lastActionSince(deviceId: string, time: number): LastAction | null {
+    const last = this.lastActions.get(deviceId);
+    // An action that failed names no task.
+    return last !== undefined && last.at >= time && last.result.task !== undefined ? last : null;
   }
 
   private async answerToolCall(
@@ -876,6 +934,15 @@ function spokenTask(item: ActivityItem, result: string | null) {
 
 function serverTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** Why the engine closed a session that is still open here. After the goodbye, nothing went wrong. */
+function problemAtClose(session: ActiveSession): CallProblem | null {
+  return session.problem ?? (session.cancelEnd === undefined ? ENGINE_CLOSED : null);
+}
+
+function doneIn({ result }: LastAction): string {
+  return `j'ai ${result.status === "started" ? "lancé" : "écrit à"} «${result.task}».`;
 }
 
 /** The calendar day ("2026-10-26") of `date` in `timeZone`. */

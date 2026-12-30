@@ -220,7 +220,7 @@ class CodexLiveSession implements VoiceSession {
   userTyped(text: string): void {
     this.rpc
       .request("turn/start", { threadId: this.threadId, input: [{ type: "text", text }] })
-      .catch(() => {});
+      .catch(() => this.options.onEvent({ type: "request_failed", cause: "other" }));
   }
 
   private instruct(text: string) {
@@ -307,6 +307,10 @@ class CodexLiveSession implements VoiceSession {
         const answer = this.answers.get(turnId);
         this.answers.delete(turnId);
         if (answer !== undefined) this.speak(answer);
+        else if (params.turn?.status === "failed") {
+          const cause = causeOf(params.turn.error);
+          this.options.onEvent({ type: "request_failed", cause });
+        }
         return;
       }
       case "thread/realtime/error":
@@ -314,6 +318,17 @@ class CodexLiveSession implements VoiceSession {
         this.end(method === "thread/realtime/error" ? "failed" : "closed");
         return;
     }
+  }
+}
+
+function causeOf(error: WireJson): "quota" | "codex_login" | "other" {
+  switch (error?.codexErrorInfo) {
+    case "usageLimitExceeded":
+      return "quota";
+    case "unauthorized":
+      return "codex_login";
+    default:
+      return "other";
   }
 }
 

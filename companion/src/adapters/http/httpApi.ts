@@ -132,6 +132,10 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sessionPreferences(request, response, authentication.device.id, preferencesOf);
     }
     const sessionId = /^\/sessions\/([A-Za-z0-9_-]{1,64})$/.exec(path)?.[1];
+    if (request.method === "GET" && sessionId !== undefined) {
+      const problem = options.voiceSessions.problemOf(authentication.device.id, sessionId);
+      return sendJson(response, 200, { problem });
+    }
     if (request.method === "DELETE" && sessionId !== undefined) {
       const closed = await options.voiceSessions.close(authentication.device.id, sessionId);
       if (!closed) return sendJson(response, 404, { error: "not_found" });

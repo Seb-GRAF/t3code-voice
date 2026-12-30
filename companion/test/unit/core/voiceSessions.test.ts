@@ -667,7 +667,7 @@ describe("ending a session", () => {
 
 describe("stopping the companion", () => {
   test("a session still opening when the companion stops is closed too, and no new one opens", async () => {
-    const { engine, sessions } = setup();
+    const { engine, sessions, clock } = setup();
     let answer = () => {};
     engine.answerGate = new Promise((resolve) => {
       answer = resolve;
@@ -678,6 +678,8 @@ describe("stopping the companion", () => {
     const stopping = sessions.closeAll();
     answer();
     await opening;
+    await settle();
+    clock.advance(5_000);
     await stopping;
 
     assert.equal(engine.last.closed, true);
@@ -689,11 +691,14 @@ describe("stopping the companion", () => {
   });
 
   test("closeAll ends every open session, so none keeps costing", async () => {
-    const { engine, sessions } = setup();
+    const { engine, sessions, clock } = setup();
     await openOne(sessions, { deviceId: "d1" });
     await openOne(sessions, { deviceId: "d2" });
 
-    await sessions.closeAll();
+    const stopping = sessions.closeAll();
+    await settle();
+    clock.advance(5_000);
+    await stopping;
 
     assert.deepEqual(
       engine.sessions.map((session) => session.closed),

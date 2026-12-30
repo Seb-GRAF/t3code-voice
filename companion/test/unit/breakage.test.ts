@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CodexLiveEngine } from "../../src/adapters/codex-live/codexLiveEngine.ts";
 import { AnnouncementQueue } from "../../src/core/announcementQueue.ts";
 import { TaskWatcher } from "../../src/core/announcements.ts";
 import { DecisionAnswers } from "../../src/core/decisionAnswers.ts";
@@ -15,7 +14,6 @@ import { VoiceTasks } from "../../src/core/voiceTasks.ts";
 import type { CallProblem } from "../../src/ports/apiServer.ts";
 import { DEFAULT_SESSION_LIMITS } from "../../src/ports/configStore.ts";
 import type { AgentRequest, Thread } from "../../src/ports/t3Backend.ts";
-import { FakeCodexRpc, THREAD } from "./adapters/codex-live/fakes.ts";
 import { project, provider, providerModel, thread } from "./builders.ts";
 import {
   FakeClock,
@@ -129,27 +127,31 @@ function setup(threads: Thread[] = [], t3AccessEndsAt: string | null = null) {
 }
 
 describe("the plan's quota runs out", () => {
-  test("during a call: the user hears why the assistant does nothing", { todo: true }, async () => {
-    const rpc = new FakeCodexRpc();
-    const engine = new CodexLiveEngine({
-      startAppServer: () => rpc,
-      clock: new FakeClock(),
-      acceptedVersions: ["0.163.0"],
-      threadModel: "gpt-6.1-terra",
-      threadReasoningEffort: "low",
-    });
-    await engine.openSession({ sdpOffer: "v=0", instructions: "", tasks: "", tools: [] }, () => {});
+  test("during a call: the user hears it, and the phone can show it", async () => {
+    const { engine, sessions, connect, wait } = setup();
+    const id = await connect();
 
-    rpc.notifyClient("turn/completed", {
-      threadId: THREAD,
-      turn: {
-        id: "turn-1",
-        status: "failed",
-        error: { message: "Usage limit reached.", codexErrorInfo: "usageLimitExceeded" },
-      },
-    });
+    engine.last.emit({ type: "request_failed", cause: "quota" });
 
-    assert.equal(rpc.sent("thread/realtime/appendText").length, 1);
+    assert.equal(engine.last.spoken.at(-1), "Je n'ai plus de quota pour finir. Je coupe.");
+    await wait(5_000);
+    assert.equal(engine.last.closed, true);
+    assert.deepEqual(sessions.problemOf("d1", id), { reason: "quota", backAt: null });
+  });
+
+  test("the user hears what was started before the request failed, and the call goes on", async () => {
+    const { engine, connect, call, wait } = setup();
+    await connect();
+    await call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
+
+    engine.last.emit({ type: "request_failed", cause: "other" });
+
+    assert.equal(
+      engine.last.spoken.at(-1),
+      "Bon, j'ai lancé «corrige panier». Codex n'a pas répondu, je n'ai pas pu finir.",
+    );
+    await wait(10_000);
+    assert.equal(engine.last.closed, false);
   });
 
   test("before a call: the phone knows why none opens, and when the quota is back", async () => {
@@ -332,13 +334,59 @@ describe("the agent's question changes while the user answers", () => {
   });
 });
 
-test("a companion that stops says so before it closes the call", { todo: true }, async () => {
-  const { engine, sessions, open } = setup();
-  await open();
+describe("the call stops and the user did not end it", () => {
+  const problem = (reason: CallProblem["reason"]) => ({ reason, backAt: null });
 
-  await sessions.closeAll();
+  test("a companion that stops says so before it closes the call", async () => {
+    const { engine, sessions, connect, wait } = setup();
+    const id = await connect();
 
-  assert.equal(engine.last.spoken.length, 1);
+    const stopping = sessions.closeAll();
+    await settle();
+    await wait(4_999);
+    assert.equal(engine.last.spoken.at(-1), "T3 Voice s'arrête. Rappelle dans une minute.");
+    assert.equal(engine.last.closed, false);
+    await wait(1);
+    await stopping;
+
+    assert.equal(engine.last.closed, true);
+    assert.deepEqual(sessions.problemOf("d1", id), problem("stopping"));
+  });
+
+  test("the phone can ask why the voice engine ended it, also before the companion knows", async () => {
+    const { engine, sessions, connect } = setup();
+    const id = await connect();
+    assert.deepEqual(sessions.problemOf("d1", id), problem("engine_closed"));
+
+    engine.last.emit({ type: "closed", reason: "closed" });
+
+    assert.deepEqual(sessions.problemOf("d1", id), problem("engine_closed"));
+  });
+
+  test("there is no problem to tell when the user ended it", async () => {
+    const { engine, sessions, connect, call, wait } = setup();
+    const id = await connect();
+    await call("end_session", {});
+    assert.equal(sessions.problemOf("d1", id), null);
+    await wait(5_000);
+    assert.equal(sessions.problemOf("d1", id), null);
+
+    const next = await connect();
+    await call("end_session", {});
+    // Before the companion does.
+    engine.last.emit({ type: "closed", reason: "closed" });
+    assert.equal(sessions.problemOf("d1", next), null);
+  });
+
+  test("a quota that is gone stays the reason when the engine closes first", async () => {
+    const { engine, sessions, connect } = setup();
+    const id = await connect();
+    engine.last.emit({ type: "request_failed", cause: "quota" });
+
+    engine.last.emit({ type: "closed", reason: "failed" });
+
+    assert.deepEqual(sessions.problemOf("d1", id), problem("quota"));
+  });
 });
 
 test("the first call of each day says that the access to T3 ends, from 7 days before", async () => {
