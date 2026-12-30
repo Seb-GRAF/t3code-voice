@@ -26,7 +26,7 @@ struct CharacterUniforms {
 }
 
 /// The wool of the character, as light.
-struct CharacterColour {
+struct CharacterWool {
     let base, shade: SIMD3<Float>
 
     init(_ base: UInt32, shade: UInt32) {
@@ -35,6 +35,31 @@ struct CharacterColour {
             return SIMD3(pow(parts.x, 2.2), pow(parts.y, 2.2), pow(parts.z, 2.2))
         }
         (self.base, self.shade) = (light(base), light(shade))
+    }
+
+    init(base: SIMD3<Float>, shade: SIMD3<Float>) {
+        (self.base, self.shade) = (base, shade)
+    }
+}
+
+extension CharacterColour {
+    var wool: CharacterWool {
+        switch self {
+        case .violet: CharacterWool(0xCDB8FF, shade: 0x6440B8)
+        case .pink: CharacterWool(0xFFB3D2, shade: 0xB23C7C)
+        case .ecru: CharacterWool(0xFFF0DA, shade: 0xB89878)
+        case .grey: CharacterWool(0xD0D4DE, shade: 0x585D6C)
+        }
+    }
+}
+
+extension CharacterEyes {
+    var size: Float {
+        switch self {
+        case .round: 1
+        case .small: 0.76
+        case .large: 1.26
+        }
     }
 }
 
@@ -57,7 +82,9 @@ struct CharacterMotion {
         var look = SIMD2<Float>(0, 0)
     }
 
-    var colour = CharacterColour(0xCDB8FF, shade: 0x6440B8)
+    var style = CharacterStyle()
+    /// Its wool now: a new colour soaks in.
+    private var wool: CharacterWool?
     private(set) var uniforms = CharacterUniforms()
     private(set) var feeling = Feeling.resting
     /// Since when it feels so.
@@ -72,6 +99,8 @@ struct CharacterMotion {
 
     private var glance = SIMD2<Float>(0, 0)
     private var glanceIn: Float = 1
+    /// The thread it follows with its eyes, when it is curious.
+    private var watched: String?
     private var blinkIn: Float = 1.4
     private var blinkAge: Float = 10
     private var chances: Float = 0
@@ -104,7 +133,7 @@ struct CharacterMotion {
         looksFor -= seconds
         writesFor = orb.field == nil ? 0 : writesFor + seconds
         glanceIn -= seconds
-        if glanceIn < 0 { look() }
+        if glanceIn < 0 { look(orb) }
 
         var pose = pose(time: time, user: user * motion, assistant: assistant * motion)
         if let place = place(orb) { pose.look = place * 0.6 / max(1, length(place) * 0.7) }
@@ -120,7 +149,7 @@ struct CharacterMotion {
             seconds, to: SIMD2(pose.squash + breath - 0.65 * orb.uniforms.swell - 0.03 * assistant * motion, 0),
             stiffness: 190, damping: 13 + 14 * (1 - motion)
         )
-        lids.advance(seconds, to: SIMD4(pose.lids, pose.low, pose.sorrow, pose.eyes), stiffness: 240, damping: 24)
+        lids.advance(seconds, to: SIMD4(pose.lids, pose.low, pose.sorrow, pose.eyes * style.eyes.size), stiffness: 240, damping: 24)
         // They are heavy: they stay behind when the body moves.
         let drag = SIMD2(lean.velocity.x, -lean.velocity.x) * 0.9 + body.velocity.x * 1.1
         lobes.velocity -= drag * 6 * seconds * motion
@@ -132,7 +161,9 @@ struct CharacterMotion {
             blinkAge = 0
         }
         blinkAge += seconds
-        show(voice: max(user, assistant))
+        let dye = style.colour.wool, soaked = 1 - exp(-6 * seconds)
+        wool = wool.map { CharacterWool(base: mix($0.base, dye.base, t: soaked), shade: mix($0.shade, dye.shade, t: soaked)) } ?? dye
+        show(voice: max(user, assistant), wool: wool!)
     }
 
     private mutating func chance() -> Float {
@@ -227,12 +258,21 @@ struct CharacterMotion {
 
     // MARK: Where it looks
 
-    private mutating func look() {
-        let next = chance() < 0.55 ? SIMD2(0, 0) : SIMD2(chance() - 0.5, chance() * 0.32 - 0.12)
+    private mutating func look(_ orb: OrbMotion) {
+        let next: SIMD2<Float>
+        if style.temper == .curious {
+            let looksBack = chance() < 0.4, side: Float = chance() < 0.5 ? -1 : 1
+            next = looksBack ? SIMD2(0, 0) : SIMD2(side * (0.4 + 0.5 * chance()), chance() * 0.5 - 0.2)
+            watched = !looksBack && chance() < 0.4 ? orb.knots.dropFirst(Int(chance() * Float(orb.knots.count))).first?.id : nil
+            glanceIn = 1 + 1.8 * chance()
+        } else {
+            next = chance() < 0.55 ? SIMD2(0, 0) : SIMD2(chance() - 0.5, chance() * 0.32 - 0.12)
+            watched = nil
+            glanceIn = 2.4 + 3.6 * chance()
+        }
         // It often blinks when it looks elsewhere.
         if distance(next, glance) > 0.3, blinkIn > 0.5 { blinkIn = 0.04 }
         glance = next
-        glanceIn = 2.4 + 3.6 * chance()
     }
 
     /// What it looks at, in radiuses from the centre, or nil when nothing calls it.
@@ -245,11 +285,12 @@ struct CharacterMotion {
         if looksFor > 0, let knot = orb.knots.first(where: { $0.id == newest }) { return knot.place }
         // It reads what the user writes, and looks up now and then.
         if let field = orb.field, writesFor.truncatingRemainder(dividingBy: 8) < 6.5 { return field }
-        return feeling == .waiting && looksAtWaiting ? orb.knots.first(where: \.waits)?.place : nil
+        if feeling == .waiting { return looksAtWaiting ? orb.knots.first(where: \.waits)?.place : nil }
+        return feeling == .resting || feeling == .attentive ? orb.knots.first { $0.id == watched }?.place : nil
     }
 
     /// It looks at the thread that waits, then at the user, and only now and then again.
-    private var looksAtWaiting: Bool { since.truncatingRemainder(dividingBy: 10) < 1.8 }
+    private var looksAtWaiting: Bool { since.truncatingRemainder(dividingBy: style.temper == .curious ? 5 : 10) < 1.8 }
 
     /// It goes around with the finger, and comes back to face the user.
     private mutating func turn(_ seconds: Float, with orb: OrbMotion) {
@@ -265,7 +306,7 @@ struct CharacterMotion {
 
     // MARK: What is drawn
 
-    private mutating func show(voice: Float) {
+    private mutating func show(voice: Float, wool: CharacterWool) {
         let turned = simd_quatf(angle: head.value.x + spin.value.x, axis: SIMD3(0, 1, 0))
             * simd_quatf(angle: -head.value.y - spin.value.y, axis: SIMD3(1, 0, 0))
             * simd_quatf(angle: -head.value.z, axis: SIMD3(0, 0, 1))
@@ -277,9 +318,9 @@ struct CharacterMotion {
         uniforms.voice = voice
         uniforms.eyes = (eye(-1), eye(1))
         uniforms.lobes = (lobe(lobes.value.x), lobe(lobes.value.y))
-        let grey = dot(colour.base, SIMD3(0.3, 0.55, 0.15)), pale = 0.62 * sad
-        uniforms.base = SIMD4(mix(colour.base, SIMD3(repeating: grey * 0.8), t: pale), 1)
-        uniforms.shade = SIMD4(colour.shade, 1)
+        let grey = dot(wool.base, SIMD3(0.3, 0.55, 0.15)), pale = 0.62 * sad
+        uniforms.base = SIMD4(mix(wool.base, SIMD3(repeating: grey * 0.8), t: pale), 1)
+        uniforms.shade = SIMD4(wool.shade, 1)
         uniforms.tip = SIMD4(mix(SIMD3(1, 1, 1), SIMD3(repeating: grey), t: pale), 1)
     }
 

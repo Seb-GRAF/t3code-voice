@@ -106,25 +106,49 @@ enum CharacterRenderer {
 
     private static func depthTexture(like color: MTLTexture) -> MTLTexture {
         if let depthTexture, depthTexture.width == color.width { return depthTexture }
+        depthTexture = newDepth(like: color)
+        return depthTexture!
+    }
+
+    private static func newDepth(like color: MTLTexture) -> MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .depth32Float, width: color.width, height: color.height, mipmapped: false
         )
         descriptor.usage = .renderTarget
         descriptor.storageMode = .memoryless
-        depthTexture = device.makeTexture(descriptor: descriptor)
-        return depthTexture!
+        return device.makeTexture(descriptor: descriptor)!
     }
 
     // MARK: A frame
 
     static func draw(_ orb: OrbMotion, in drawable: CAMetalDrawable) {
         guard let commands = OrbRenderer.queue.makeCommandBuffer() else { return }
-        encode(orb, to: drawable.texture, commands)
+        encode(orb, to: drawable.texture, depth: depthTexture(like: drawable.texture), commands)
         commands.present(drawable)
         commands.commit()
     }
 
-    static func encode(_ orb: OrbMotion, to texture: MTLTexture, _ commands: MTLCommandBuffer) {
+    /// The character at rest, drawn once.
+    static func picture(_ style: CharacterStyle, side: Int, dark: Bool) async -> CGImage {
+        var orb = OrbMotion()
+        orb.character.style = style
+        // After two seconds a curious one looks elsewhere.
+        for _ in 0..<120 { orb.advance(1 / 60, size: SIMD2(Float(side), Float(side)), dark: dark) }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+        descriptor.usage = .renderTarget
+        let texture = device.makeTexture(descriptor: descriptor)!, commands = OrbRenderer.queue.makeCommandBuffer()!
+        encode(orb, to: texture, depth: newDepth(like: texture), commands)
+        commands.commit()
+        await commands.completed()
+        let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        )!
+        texture.getBytes(context.data!, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+        return context.makeImage()!
+    }
+
+    static func encode(_ orb: OrbMotion, to texture: MTLTexture, depth: MTLTexture, _ commands: MTLCommandBuffer) {
         let made = made
         var uniforms = orb.uniforms, body = orb.character.uniforms
         let compute = commands.makeComputeCommandEncoder()!
@@ -141,7 +165,7 @@ enum CharacterRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        pass.depthAttachment.texture = depthTexture(like: texture)
+        pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .dontCare
         let encoder = commands.makeRenderCommandEncoder(descriptor: pass)!

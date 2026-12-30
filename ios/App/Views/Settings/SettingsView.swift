@@ -103,27 +103,31 @@ private struct OrbMatters: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
-        ForEach(OrbMatter.allCases, id: \.self) { matter in
-            let isChosen = matter == settings.orbMatter
-            Button { settings.orbMatter = matter } label: {
-                HStack(spacing: 16) {
-                    OrbView(mood: .rest, matter: matter)
-                        .frame(width: 44 * OrbView.margin, height: 44 * OrbView.margin)
-                        .frame(width: 44, height: 44)
-                        .allowsHitTesting(false)
-                    SettingsLabel(title: matter.title, detail: matter.detail)
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.yours)
-                        .opacity(isChosen ? 1 : 0)
+        VStack(spacing: 0) {
+            ForEach(OrbMatter.allCases, id: \.self) { matter in
+                let isChosen = matter == settings.orbMatter
+                Button { settings.orbMatter = matter } label: {
+                    HStack(spacing: 16) {
+                        OrbView(mood: .rest, matter: matter, character: settings.character)
+                            .frame(width: 44 * OrbView.margin, height: 44 * OrbView.margin)
+                            .frame(width: 44, height: 44)
+                            .allowsHitTesting(false)
+                        SettingsLabel(title: matter.title, detail: matter.detail)
+                        Image(systemName: "checkmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.yours)
+                            .opacity(isChosen ? 1 : 0)
+                    }
+                    .scenePadding(.horizontal)
+                    .padding(.vertical, 10)
+                    .contentShape(.rect)
                 }
-                .scenePadding(.horizontal)
-                .padding(.vertical, 10)
-                .contentShape(.rect)
+                .buttonStyle(.row)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
-            .buttonStyle(.row)
-            .accessibilityAddTraits(isChosen ? .isSelected : [])
+            if settings.orbMatter == .character { CharacterSettings().transition(.opacity) }
         }
+        .animation(.smooth(duration: 0.3), value: settings.orbMatter)
         .sensoryFeedback(.selection, trigger: settings.orbMatter)
     }
 }
