@@ -292,7 +292,7 @@ final class ThreadStore {
             try await action()
             return true
         } catch {
-            await tell(error)
+            if !Task.isCancelled { await tell(error) }
             return false
         }
     }

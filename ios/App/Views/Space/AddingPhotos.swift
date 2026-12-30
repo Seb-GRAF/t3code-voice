@@ -129,13 +129,12 @@ struct PhotosInField: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ForEach(photos) { photo in
-                let place = photos.firstIndex(of: photo).map { $0 + 1 } ?? 0
+            ForEach(Array(photos.enumerated()), id: \.element) { index, photo in
                 PhotoTile(photo: photo, onOpen: { onOpen(photo, $0) }) {
                     photo.discard()
                     photos.removeAll { $0 == photo }
                 }
-                .accessibilityLabel("Photo \(place) sur \(photos.count)")
+                .accessibilityLabel("Photo \(index + 1) sur \(photos.count)")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }

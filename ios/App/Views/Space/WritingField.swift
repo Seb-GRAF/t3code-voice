@@ -11,6 +11,8 @@ struct WritingField: View {
     @State private var chipWidth: CGFloat = 0
     /// The camera or the library, over the app.
     @State private var origin: AddPhotos.Origin?
+    /// The new thread on its way. Its photos can take a while.
+    @State private var starting: Task<Void, Never>?
     @ScaledMetric private var line: CGFloat = 22
 
     var body: some View {
@@ -49,7 +51,12 @@ struct WritingField: View {
                     if hasChip {
                         chips.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidth = $0 }
                     }
-                    if let button { button.transition(.scale(scale: 0.4).combined(with: .opacity)) }
+                    if let button {
+                        button
+                            .disabled(starting != nil)
+                            .opacity(starting == nil ? 1 : 0.4)
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
                 }
                 .padding(6)
             }
@@ -77,6 +84,7 @@ struct WritingField: View {
         .modifier(PhotoOrigins(photos: photos, opened: $origin))
         // Back to what they were writing.
         .onChange(of: origin) { old, new in if old != nil, new == nil { writing = true } }
+        .onChange(of: space.newThread == nil) { _, isClosed in if isClosed { starting?.cancel() } }
         .onChange(of: text.wrappedValue) { _, new in
             if space.choosesModel { space.showModels(false) }
             // The return key makes a new line in a message, and ends a search.
@@ -199,11 +207,13 @@ struct WritingField: View {
         case .newThread:
             guard let draft = space.newThread else { return }
             writing = false
-            Task {
-                if let id = await store.start(in: draft.project, text: words, photos: draft.photos, model: draft.model) {
+            starting = Task {
+                let id = await store.start(in: draft.project, text: words, photos: draft.photos, model: draft.model)
+                if let id, !Task.isCancelled {
                     space.closeWriting()
                     space.open(store.open(id))
                 }
+                starting = nil
             }
         case .thread, .decision:
             guard let thread = space.recipient else { return }

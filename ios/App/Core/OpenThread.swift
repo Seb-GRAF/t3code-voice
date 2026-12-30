@@ -27,7 +27,7 @@ final class OpenThread: Identifiable {
         /// The open decisions that it answers.
         let decisions: [String]
         /// The agent was working: the message waits for its turn.
-        let waitsForTurn: Bool
+        fileprivate(set) var waitsForTurn: Bool
         fileprivate(set) var writtenAt: Date
         /// The last message of somebody else that the user could read.
         fileprivate var lastOfOthers: String?
@@ -320,6 +320,7 @@ final class OpenThread: Identifiable {
                 if isLate {
                     try await read()
                     if let doubt = doubt(about: message) { return change(message) { $0.delay = doubt } }
+                    change(message) { $0.waitsForTurn = isRunning && $0.mode == .queue }
                 }
                 return try await post(message)
             } catch {

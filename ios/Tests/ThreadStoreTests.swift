@@ -354,6 +354,8 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(bodies.map { $0["text"] as? String }, ["Un", "Un", "Deux"])
         XCTAssertEqual(bodies[0]["commandId"] as? String, thread.outgoing[0].id)
         XCTAssertEqual(bodies[1]["commandId"] as? String, thread.outgoing[0].id)
+        // The agent started to work meanwhile.
+        XCTAssertEqual(thread.outgoing[0].waitsForTurn, true)
     }
 
     func testAMessageThatWaitedFiveMinutesLeavesOnlyWithTheUser() async throws {
