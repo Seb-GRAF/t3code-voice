@@ -100,6 +100,7 @@ final class OrbDrawing: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendabl
             if shown == nil { DispatchQueue.main.async { [onReady] in onReady() } }
             shown = matter
         }
-        if let shown { OrbRenderer.draw(motion, as: shown, in: update.drawable) }
+        // Nothing else empties the pool of this thread.
+        if let shown { autoreleasepool { OrbRenderer.draw(motion, as: shown, in: update.drawable) } }
     }
 }
