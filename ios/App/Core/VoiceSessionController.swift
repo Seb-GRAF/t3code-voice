@@ -457,8 +457,10 @@ final class VoiceSessionController {
                 await giveUp(call, .lost)
             }
         case .headsetLost:
-            // Muted rather than going on with the phone's own microphone (spec #15, "Audio").
-            closedByHeadset = state == .live(muted: false)
+            // Muted rather than going on with the phone's own microphone (spec #15, "Audio"), also
+            // when a lost call comes back.
+            closedByHeadset = microphoneOpen
+            microphoneOpen = false
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)

@@ -91,6 +91,21 @@ final class BreakageTests: XCTestCase {
         XCTAssertEqual(call.reconnections, 1)
     }
 
+    func testTheMicrophoneStaysClosedWhenTheAirPodsLeaveDuringADrop() async {
+        settings.microphone = .open
+        await startLiveSession()
+        transport.responses = [opened, response(204)]
+        duringWait = { [unowned self] in
+            await call.emit(.headsetLost)
+            await call.emit(.sessionStarted)
+        }
+
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertTrue(call.muted)
+    }
+
     func testAirPodsBackInTellThatTheMicrophoneStayedClosed() async {
         settings.microphone = .open
         await startLiveSession()
