@@ -16,7 +16,8 @@ struct CaptionsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(captions.turns) { turn in
                     let isNow = turn.id == captions.last?.id || !isAtEnd
-                    CaptionLine(turn: turn).equatable().opacity(isNow ? 1 : 0.42)
+                    // Older, T3's words are paler, but still read in the sun. The user's are pale enough.
+                    CaptionLine(turn: turn).equatable().opacity(isNow || turn.speaker == .user ? 1 : 0.75)
                     ForEach(turn.threads, id: \.self) { NamedThread(id: $0) }
                 }
             }
