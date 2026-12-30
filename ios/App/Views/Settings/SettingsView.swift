@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(Voices.self) private var voices
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -79,7 +80,9 @@ struct SettingsView: View {
                 detail: "Pendant l'appel, dans l'app.",
                 isOn: $settings.keepsScreenOn
             )
-            HStack(spacing: 14) {
+            // Next to the menu, large text has no room left.
+            let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+            row {
                 SettingsLabel(
                     title: "Afficher les aperçus",
                     detail: "Ce qu'un thread te demande, sur l'écran verrouillé et dans la réponse de Siri."
