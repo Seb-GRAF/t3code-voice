@@ -137,11 +137,8 @@ private struct ConversationView: View {
                         .task(id: isStill) { if isStill { await thread.loadOlder() } }
                 }
                 ForEach(thread.messages.flatMap(\.rows).suffix(rows)) { row in
-                    if row.message.id == task?.id {
-                        TaskView(text: row.message.text.source)
-                    } else {
-                        MessageRowView(row: row, threadId: thread.id, onPicture: show).padding(.top, row.index == 0 ? 26 : 14)
-                    }
+                    MessageRowView(row: row, isTask: row.message.id == task?.id, threadId: thread.id, onPicture: show)
+                        .padding(.top, row.index == 0 ? 26 : 14)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Group {
@@ -300,29 +297,6 @@ private struct LateSpinner: View {
             try? await Task.sleep(for: .seconds(0.5))
             isLate = true
         }
-    }
-}
-
-/// What a subagent has to do, as the one that started it wrote it: often a long text.
-private struct TaskView: View {
-    let text: String
-    @State private var isWhole = false
-
-    var body: some View {
-        Button { isWhole.toggle() } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Sa consigne").font(.footnote.weight(.semibold)).foregroundStyle(Color.theirs)
-                Text(text).font(.subheadline).foregroundStyle(Color.ink).lineLimit(isWhole ? nil : 5)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 13)
-            .background(Color.theirs.opacity(0.1), in: .rect(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 26)
-        .animation(Space.spring, value: isWhole)
     }
 }
 

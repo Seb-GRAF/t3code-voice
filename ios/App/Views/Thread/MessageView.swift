@@ -18,12 +18,15 @@ extension ThreadMessage {
 
 struct MessageRowView: View {
     let row: MessageRow
+    /// What a subagent has to do.
+    let isTask: Bool
     let threadId: String
     let onPicture: (Picture, CGRect) -> Void
 
     var body: some View {
         let message = row.message
         switch message.role {
+        case .user where isTask: TaskView(text: message.text.source)
         case .user:
             VStack(alignment: .trailing, spacing: 10) {
                 ForEach(message.pictures(in: threadId)) { picture in
@@ -42,6 +45,28 @@ struct MessageRowView: View {
             )
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The first message of a subagent, as the one that started it wrote it: often a long text.
+private struct TaskView: View {
+    let text: String
+    @State private var isWhole = false
+
+    var body: some View {
+        Button { isWhole.toggle() } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Sa consigne").font(.footnote.weight(.semibold)).foregroundStyle(Color.theirs)
+                Text(text).font(.subheadline).foregroundStyle(Color.ink).lineLimit(isWhole ? nil : 5)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(Color.theirs.opacity(0.1), in: .rect(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .animation(Space.spring, value: isWhole)
     }
 }
 
