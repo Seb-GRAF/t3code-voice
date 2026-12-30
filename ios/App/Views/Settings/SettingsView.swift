@@ -19,6 +19,8 @@ struct SettingsView: View {
                     MicrophoneModes()
                     SettingsTitle("Appel")
                     call
+                    SettingsTitle("Sans ouvrir l'app")
+                    WithoutTheApp()
                     SettingsTitle("Orbe")
                     orb
                     if let catalog = store.catalog {
