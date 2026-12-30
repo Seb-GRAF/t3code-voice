@@ -16,6 +16,7 @@ enum MicrophoneMode: String, CaseIterable {
 enum OrbMatter: String, CaseIterable {
     case silk
     case glass
+    case character
 }
 
 /// What the user chose, kept on this iPhone.
