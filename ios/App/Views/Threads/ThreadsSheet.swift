@@ -116,7 +116,14 @@ private struct ThreadsView: View {
 
     @ViewBuilder
     private func sections(_ sections: ThreadSections) -> some View {
-        section("À toi", sections.waiting)
+        section("À toi", sections.waiting) {
+            if store.waiting.count > 1 {
+                Button("Tout régler") { space.openDecisions(DecisionStack(store: store)) }
+                    .foregroundStyle(Color.yours)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+            }
+        }
         section("En cours", sections.running)
         ForEach(sections.days) { day in
             section(day.title, day.threads)
@@ -126,15 +133,21 @@ private struct ThreadsView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ threads: [ThreadItem]) -> some View {
+    private func section(
+        _ title: String,
+        _ threads: [ThreadItem],
+        @ViewBuilder action: () -> some View = { EmptyView() }
+    ) -> some View {
         if !threads.isEmpty {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.inkSoft)
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 0) {
+                Text(title).foregroundStyle(Color.inkSoft).accessibilityAddTraits(.isHeader)
+                Spacer()
+                action().padding(.vertical, -12)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 24)
+            .padding(.top, 22)
+            .padding(.bottom, 2)
             ForEach(threads) { row($0) }
         }
     }

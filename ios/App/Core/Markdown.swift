@@ -60,6 +60,11 @@ struct Markdown: Decodable, Equatable {
 
     var pictures: [Image] { Self.pictures(of: blocks) }
 
+    var firstParagraph: AttributedString? {
+        for case let .paragraph(text) in blocks { return text }
+        return nil
+    }
+
     private static func pictures(of blocks: [Block]) -> [Image] {
         blocks.flatMap { block -> [Image] in
             switch block {

@@ -37,18 +37,28 @@ struct BottomArea: View {
         .animation(Space.spring, value: writing)
         .animation(Space.spring, value: inCall)
         .animation(Space.spring, value: space.field)
+        .animation(Space.spring, value: space.recipient?.takesAnswer)
     }
 
     private var bar: some View {
         HStack(alignment: .bottom, spacing: SpaceLayout.gap) {
-            if space.field != .thread { leading }
-            if space.field == .thread, let thread = space.thread, thread.item?.readOnly == true, let parent = thread.parent {
+            if space.field == .decision {
+                if let card = space.decisions?.cards.first, card.settled == nil, !writing {
+                    LaterButton(isForTheMac: card.isForTheMac)
+                }
+            } else if space.field != .thread {
+                leading
+            }
+            if space.field == .decision, space.recipient?.takesAnswer != true {
+                Spacer(minLength: 0)
+            } else if space.field == .thread, let thread = space.thread, thread.item?.readOnly == true, let parent = thread.parent {
                 ReadOnlyBar(parent: parent, writing: $writing)
             } else {
                 WritingField(writing: $writing)
             }
             trailing
         }
+        .frame(minHeight: SpaceLayout.bar)
     }
 
     @ViewBuilder
@@ -82,6 +92,28 @@ struct BottomArea: View {
         } else if space.dock > 0 {
             Color.clear.frame(width: max(0, (SpaceLayout.bar + SpaceLayout.gap) * space.dock - SpaceLayout.gap), height: 1)
         }
+    }
+}
+
+/// Puts the card on screen off, like a finger that pulls it to the side.
+private struct LaterButton: View {
+    @Environment(Space.self) private var space
+    let isForTheMac: Bool
+
+    var body: some View {
+        let isPulled = space.putsOff(space.cardPull)
+        Button(action: space.putOffCard) {
+            Text(isForTheMac ? "Compris" : "Plus tard")
+                .font(.body.weight(.medium))
+                .foregroundStyle(isPulled ? Color.yours : Color.ink)
+                .padding(.horizontal, 18)
+                .frame(minHeight: SpaceLayout.bar)
+                .contentShape(.capsule)
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .scaleEffect(isPulled ? 1.06 : 1)
+        .animation(.snappy(duration: 0.2), value: isPulled)
+        .sensoryFeedback(.selection, trigger: isPulled)
     }
 }
 

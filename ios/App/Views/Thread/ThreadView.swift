@@ -19,19 +19,7 @@ struct ThreadView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button(action: space.closeThread) {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.left").font(.body.weight(.semibold)).foregroundStyle(Color.ink)
-                    if let parent = thread.parent {
-                        Knot(id: parent.id, state: parent.item?.state ?? .idle).frame(width: 24, height: 24)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.capsule)
-            }
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityLabel(thread.parent?.item.map { "Revenir à \($0.title)" } ?? "Threads")
+            BackButton(thread: thread)
             HStack(spacing: 10) {
                 Knot(id: thread.id, state: thread.item?.state ?? .idle).frame(width: 24, height: 24)
                 title
@@ -40,16 +28,6 @@ struct ThreadView: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
             .glassEffect(.regular, in: .capsule)
-            .overlay(alignment: .leading) {
-                if let parent = thread.parent {
-                    // From the knot in the button to this one.
-                    Tie(start: Knot.silk(of: parent.id, size: 24, toward: CGVector(dx: 1, dy: 0)),
-                        end: Knot.silk(of: thread.id, size: 24, toward: CGVector(dx: -1, dy: 0)))
-                        .stroke(Color.strand, lineWidth: 1.9)
-                        .frame(width: 60)
-                        .offset(x: -34)
-                }
-            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             if thread.parent == nil {
@@ -102,6 +80,39 @@ private struct Tie: Shape {
         path.move(to: CGPoint(x: start, y: rect.midY))
         path.addQuadCurve(to: CGPoint(x: rect.maxX - end, y: rect.midY), control: CGPoint(x: rect.midX, y: rect.midY + 12))
         return path
+    }
+}
+
+/// Back to the list, to the card the thread opened from, or from a subagent to the one it works for.
+private struct BackButton: View {
+    @Environment(Space.self) private var space
+    let thread: OpenThread
+
+    var body: some View {
+        let origin = space.origin(of: thread)
+        Button(action: space.closeThread) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").font(.body.weight(.semibold)).foregroundStyle(Color.ink)
+                if let origin { Knot(id: origin.id, state: origin.item?.state ?? .idle).frame(width: 24, height: 24) }
+            }
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.capsule)
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .overlay(alignment: .trailing) {
+            if let origin {
+                // From its knot to the one of the thread.
+                Tie(start: Knot.silk(of: origin.id, size: 24, toward: CGVector(dx: 1, dy: 0)),
+                    end: Knot.silk(of: thread.id, size: 24, toward: CGVector(dx: -1, dy: 0)))
+                    .stroke(Color.strand, lineWidth: 1.9)
+                    .frame(width: 60)
+                    .offset(x: 36)
+                    .allowsHitTesting(false)
+            }
+        }
+        .zIndex(1)
+        .accessibilityLabel(origin?.item.map { "Revenir à \($0.title)" } ?? (space.decisions == nil ? "Threads" : "Revenir à la décision"))
     }
 }
 

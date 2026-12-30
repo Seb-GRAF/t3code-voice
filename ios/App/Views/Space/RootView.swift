@@ -52,11 +52,15 @@ struct RootView: View {
             HomeView(layout: layout, orb: layout.orb(dock: 0, isAlone: isAlone), writing: writing)
                 .animation(Space.spring, value: layout.keyboard)
                 .animation(Space.spring, value: isAlone)
-                .opacity(1 - space.rise * 1.8)
+                .opacity(space.decisions == nil ? 1 - space.rise * 1.8 : 0)
                 .scaleEffect(1 - space.rise * 0.05)
-                .accessibilityHidden(space.rise > 0.5)
+                .accessibilityHidden(space.rise > 0.5 || space.decisions != nil)
                 // The flying threads go behind the words.
                 .zIndex(space.dock == 0 && !space.coversOrb ? 1 : 0)
+            if let stack = space.decisions {
+                Color.ground.transition(.opacity)
+                DecisionsView(stack: stack, layout: layout).transition(Arrival(stack: stack, height: layout.size.height))
+            }
             ThreadsSheet(layout: layout)
             if let draft = space.newThread {
                 NewThreadView(draft: draft, layout: layout)
@@ -184,11 +188,13 @@ private struct CallOrb: View {
 /// What the last action could not do. It goes away by itself.
 private struct ProblemNote: View {
     @Environment(ThreadStore.self) private var store
+    @Environment(Space.self) private var space
     let layout: SpaceLayout
 
     var body: some View {
         VStack {
-            if let problem = store.problem {
+            // A card says itself why its answer did not arrive.
+            if let problem = store.problem, space.field != .decision {
                 Text(problem)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.ink)

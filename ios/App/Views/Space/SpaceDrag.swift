@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The one gesture that moves the space: up to the threads, down to the orb, right to go back,
-/// down to put the models away.
+/// down to put the models away, to the side to put a card off.
 /// Lists wait for it, and it gives up at once when the movement is theirs.
 struct SpaceDrag: UIGestureRecognizerRepresentable {
     let space: Space
@@ -40,12 +40,14 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             case .rise: space.follow(.rise, to: Self.held(start - context.coordinator.direction * translation.y / height))
             case .back: space.follow(.back, to: Self.held(start - translation.x / layout.size.width))
             case .models: space.follow(.models, to: Self.held(start - translation.y / space.modelPull))
+            case .card: space.follow(.card, to: start + translation.x)
             }
         case .ended, .cancelled, .failed:
             let speed = switch move {
             case .rise: -context.coordinator.direction * velocity.y / height
             case .back: -velocity.x / layout.size.width
             case .models: -velocity.y / space.modelPull
+            case .card: velocity.x
             }
             space.release(move, velocity: speed)
         default: break
@@ -74,7 +76,7 @@ struct SpaceDrag: UIGestureRecognizerRepresentable {
             if drag.writing, drag.space.modelRise == 0, velocity.y > abs(velocity.x) { return false }
             move = drag.space.move(from: start, velocity: velocity, orb: drag.orb)
             guard move != nil else { return false }
-            if move == .back, scrolls(view.hitTest(start, with: nil), \.width) { return false }
+            if move == .back || move == .card, scrolls(view.hitTest(start, with: nil), \.width) { return false }
             if move == .models, scrolls(view.hitTest(start, with: nil), \.height) { return false }
             direction = drag.space.rise > 0.5 && velocity.y < 0 && !drag.space.sheet.isMoving ? -1 : 1
             return true

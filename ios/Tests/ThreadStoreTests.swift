@@ -367,6 +367,91 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertNotNil(store.nextToPrepare(besides: nil, now: start + 20) { _ in true })
     }
 
+    // MARK: One decision after the other
+
+    private func waiting(_ id: String, _ request: AgentRequest?, at minutes: Double) -> OpenThread {
+        let item = item(id, .waitingForApproval, at: minutes)
+        store.apply(.thread(item))
+        store.open(id).apply(snapshot(item, request: request))
+        return store.open(id)
+    }
+
+    private func permission(_ id: String) -> AgentRequest.Permission {
+        AgentRequest.Permission(id: id, permission: "git push", prompt: nil, reason: nil)
+    }
+
+    func testTheStackHasTheSubagentsThatWaitAndEndsWithWhatOnlyTheMacCanAnswer() {
+        store.apply(.thread(item("t", .running, at: 5, agents: [agent("a", under: "t", .waitingForInput), agent("b", under: "t")])))
+        _ = waiting("secret", .answerInT3(id: "r1"), at: 4)
+        _ = waiting("push", .permission(permission("r2")), at: 3)
+
+        let stack = DecisionStack(store: store)
+
+        XCTAssertEqual(stack.cards.map(\.id), ["a", "push", "secret"])
+        XCTAssertEqual(stack.left, 3)
+    }
+
+    func testAnAnswerThatArrivesTakesTheCardAwayBeforeTheAgentGoesOn() async {
+        let first = waiting("first", .permission(permission("r1")), at: 2)
+        _ = waiting("second", .permission(permission("r2")), at: 1)
+        let stack = DecisionStack(store: store)
+
+        await first.decide(permission("r1"), allow: false)
+        stack.update()
+        XCTAssertEqual(stack.cards.map(\.id), ["first", "second"])
+        XCTAssertNotNil(first.answerProblem)
+
+        transport.responses = [response(204)]
+        await first.decide(permission("r1"), allow: false)
+        stack.update()
+        XCTAssertEqual(stack.cards.map(\.id), ["second"])
+        XCTAssertEqual(stack.left, 1)
+
+        // T3 says that it goes on, then the agent asks something else.
+        store.apply(.thread(item("first", .running, at: 3)))
+        stack.update()
+        store.apply(.thread(item("first", .waitingForInput, at: 4)))
+        stack.update()
+        XCTAssertEqual(stack.cards.map(\.id), ["second", "first"])
+    }
+
+    func testACardPutOffComesBackOnceAndSendsNothing() {
+        _ = waiting("a", .permission(permission("r1")), at: 2)
+        _ = waiting("b", .permission(permission("r2")), at: 1)
+        let stack = DecisionStack(store: store)
+
+        stack.putOff()
+        XCTAssertEqual(stack.cards.map(\.id), ["b", "a"])
+        XCTAssertLessThan(stack.cards[0].depth, stack.cards[1].depth)
+        stack.putOff()
+        stack.putOff()
+        stack.update()
+        XCTAssertEqual(stack.cards.map(\.id), ["b"])
+        stack.putOff()
+        stack.update()
+
+        XCTAssertTrue(stack.cards.isEmpty)
+        XCTAssertEqual(stack.left, 2)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testACardAnsweredElsewhereSaysItBeforeItLeavesAndTheOthersJustLeave() {
+        _ = waiting("a", .permission(permission("r1")), at: 3)
+        _ = waiting("b", .permission(permission("r2")), at: 2)
+        _ = waiting("c", .permission(permission("r3")), at: 1)
+        let stack = DecisionStack(store: store)
+
+        store.apply(.focus(ThreadFocus(threadId: "a")))
+        store.apply(.thread(item("a", .running, at: 4)))
+        store.apply(.thread(item("b", .running, at: 5)))
+        stack.update()
+
+        XCTAssertEqual(stack.cards.map(\.id), ["a", "c"])
+        XCTAssertEqual(stack.cards[0].settled, "Réglé à la voix")
+        stack.dropSettled()
+        XCTAssertEqual(stack.cards.map(\.id), ["c"])
+    }
+
     // MARK: Answering
 
     func testTheAnswersToAnAgentGoOutTogetherAfterTheLastQuestion() async throws {

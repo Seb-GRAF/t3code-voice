@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The question is alone on a card, which is put off as a whole.
+    @Entry var isOnCard = false
+}
+
 /// What the thread waits for from the user, at the end of the conversation: a question, an open
 /// decision, or a permission. Own words go in the text field.
 struct RequestView: View {
@@ -21,8 +26,10 @@ struct RequestView: View {
             case let .permission(permission):
                 PermissionView(thread: thread, permission: permission)
             case .answerInT3:
-                Text("Cette réponse contient un secret ou une connexion : donne-la dans T3 Code, sur ton Mac.")
-                    .foregroundStyle(Color.yours)
+                VStack(alignment: .leading, spacing: 12) {
+                    AskedWords(text: "Ça se passe sur ton Mac")
+                    Text("T3 Code a besoin d'un secret ou d'une connexion.").foregroundStyle(Color.ink)
+                }
             case nil:
                 if let decisions = thread.decisions, let decision = decisions.next {
                     DecisionView(
@@ -35,6 +42,10 @@ struct RequestView: View {
                 }
             }
         }
+        .disabled(thread.isAnswering)
+        // Only when the answer takes long.
+        .opacity(thread.isAnswering ? 0.4 : 1)
+        .animation(.smooth(duration: 0.2).delay(thread.isAnswering ? 0.35 : 0), value: thread.isAnswering)
         .transition(.asymmetric(
             insertion: .offset(x: 40).combined(with: .opacity),
             removal: .offset(x: -40).combined(with: .opacity)
@@ -66,9 +77,20 @@ private struct AskedText: View {
                     }
                 }
             }
-            Text(text).font(.title3.weight(.semibold)).foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            AskedWords(text: text)
         }
+    }
+}
+
+private struct AskedWords: View {
+    @Environment(\.isOnCard) private var isOnCard
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font((isOnCard ? text.count > 120 ? Font.title2 : .title : .title3).weight(.semibold))
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -122,6 +144,7 @@ private struct QuestionView: View {
 
 /// A question to answer, or something the user must do on their side.
 private struct DecisionView: View {
+    @Environment(\.isOnCard) private var isOnCard
     let thread: OpenThread
     let decision: String
     let step: Int
@@ -140,7 +163,7 @@ private struct DecisionView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 HStack(spacing: 10) {
-                    choice("Plus tard") { await thread.putOffDecision() }
+                    if !isOnCard || count > 1 { choice("Plus tard") { await thread.putOffDecision() } }
                     choice("C'est fait") { await thread.answerDecision("C'est fait") }
                 }
             }
@@ -155,14 +178,13 @@ private struct DecisionView: View {
 
 /// Allowing asks for Face ID: it lets the agent act on the Mac.
 private struct PermissionView: View {
+    @Environment(\.isOnCard) private var isOnCard
     let thread: OpenThread
     let permission: AgentRequest.Permission
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(permission.prompt ?? "L'agent demande ton accord")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.ink)
+            AskedWords(text: permission.prompt ?? "L'agent demande ton accord")
             if let reason = permission.reason { Text(reason).foregroundStyle(Color.ink) }
             Text(permission.permission)
                 .font(.system(.footnote, design: .monospaced))
@@ -170,7 +192,7 @@ private struct PermissionView: View {
                 .textSelection(.enabled)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.surface, in: .rect(cornerRadius: 14, style: .continuous))
+                .background(isOnCard ? Color.ground : .surface, in: .rect(cornerRadius: 14, style: .continuous))
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { answers }
                 VStack(spacing: 10) { answers }

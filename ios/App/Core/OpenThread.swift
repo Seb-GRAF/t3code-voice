@@ -39,6 +39,13 @@ final class OpenThread: Identifiable {
     var answers: QuestionAnswers?
     var decisions: DecisionAnswers?
 
+    /// An answer is on its way: a second tap must not send another one.
+    private(set) var isAnswering = false
+    /// How many times all that the thread asked got its answer from here.
+    private(set) var answerCount = 0
+    /// Why the last answer did not arrive.
+    private(set) var answerProblem: String?
+
     private var loadsOlder = false
     private let client: CompanionClient
     private let authenticator: Authenticator
@@ -64,6 +71,11 @@ final class OpenThread: Identifiable {
     }
 
     var isRunning: Bool { item?.state == .running }
+
+    /// The next message answers the question on screen.
+    var takesAnswer: Bool {
+        answers?.next?.allowsFreeAnswer == true || request == nil && decisions?.next != nil
+    }
 
     /// The model the next message goes to.
     var model: ModelChoice? { nextModel ?? item?.model }
@@ -162,7 +174,15 @@ final class OpenThread: Identifiable {
 
     private func sendDecisions() async {
         guard let done = decisions, done.next == nil else { return }
-        if await send(done.message, mode: .queue) { decisions = nil } else { decisions?.undo() }
+        if await deliver({ await send(done.message, mode: .queue) }) { decisions = nil } else { decisions?.undo() }
+    }
+
+    private func deliver(_ send: () async -> Bool) async -> Bool {
+        (isAnswering, answerProblem) = (true, nil)
+        let worked = await send()
+        isAnswering = false
+        if worked { answerCount += 1 } else { answerProblem = store.problem }
+        return worked
     }
 
     /// Answers one question. The answers go out together, after the last one.
@@ -170,13 +190,15 @@ final class OpenThread: Identifiable {
         guard let request else { return }
         answers?.answer(question, with: values)
         guard let done = answers, done.next == nil else { return }
-        if await !store.attempt({ try await client.answer(request.id, of: id, with: done.values) }) { answers?.undo() }
+        if await !deliver({ await store.attempt { try await client.answer(request.id, of: id, with: done.values) } }) {
+            answers?.undo()
+        }
     }
 
     /// Allowing asks for Face ID, like the start of a call: it lets the agent act on the Mac.
     func decide(_ permission: AgentRequest.Permission, allow: Bool) async {
         if allow, await !authenticator.authenticate(to: "Autoriser l'agent") { return }
-        await store.attempt { try await client.decide(permission.id, of: id, allow: allow) }
+        _ = await deliver { await store.attempt { try await client.decide(permission.id, of: id, allow: allow) } }
     }
 
     private func send(_ text: String, mode: SendMode) async -> Bool {
