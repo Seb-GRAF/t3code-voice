@@ -213,7 +213,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Bon, depuis ton dernier appel, «Tests» sur Joombo, c'est plié. «CI» sur Joombo a échoué. Rien ne tourne. «Base» sur Joombo te demande : Quelle base ? Au choix : Postgres ou SQLite.",
+      "Salut ! Bon, depuis ton dernier appel, «Tests», c'est plié. «CI» a échoué. «Base» te demande : Quelle base ? Au choix : Postgres ou SQLite.",
     ]);
   });
 
@@ -227,7 +227,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Rien ne tourne. «Tag» sur Joombo demande une autorisation de type command : git tag v2.",
+      "Salut ! «Tag» demande une autorisation de type command : git tag v2.",
     ]);
   });
 
@@ -241,21 +241,21 @@ describe("the state of the tasks", () => {
       { short: "Tout passe.", result: "tests verts", decisions: ["On merge ?", "On déploie ?"] },
       done.lastUserMessageAt,
     );
-    const asked = "«Tests» sur Joombo. 2 questions pour toi. La première : On merge ?";
+    const asked = "«Tests». 2 questions pour toi. La première : On merge ?";
     const update = (sequence: number, fields: Partial<Thread>) =>
       shell.apply({ type: "thread.updated", sequence, thread: { ...done, ...fields } });
 
-    assert.deepEqual(await firstWords(run), [`Salut ! Rien ne tourne. ${asked}`]);
+    assert.deepEqual(await firstWords(run), [`Salut ! ${asked}`]);
     // The result of a subagent woke the agent: the user still answered nothing.
     update(2, { status: "running", latestRunId: "run-2" });
-    assert.deepEqual(await firstWords(run), [`Salut ! Une tâche tourne encore. ${asked}`]);
+    assert.deepEqual(await firstWords(run), [`Salut ! ${asked}`]);
     update(3, { status: "running", lastUserMessageAt: "2026-10-26T10:30:00.000Z" });
     assert.deepEqual(await firstWords(run), ["Salut ! Une tâche tourne encore."]);
     update(4, { settled: true });
     assert.deepEqual(await firstWords(run), ["Salut ! Calme plat : rien ne tourne."]);
   });
 
-  test("with several tasks waiting, the first words name them and ask what the first one needs", async () => {
+  test("with several tasks waiting, the first words count them and ask what the first one needs", async () => {
     const run = setup({
       shell: shellWith(joombo, [asks("t2", "Tag", "command"), asks("t3", "Base", "user_input")]),
     });
@@ -267,7 +267,7 @@ describe("the state of the tasks", () => {
     });
 
     assert.deepEqual(await firstWords(run), [
-      "Salut ! Rien ne tourne. Et ça coince à 2 endroits, on t'attend : «Tag» sur Joombo et «Base» sur Joombo. On commence. «Tag» sur Joombo demande une autorisation de type command : git tag v2.",
+      "Salut ! 2 tâches t'attendent. On commence. «Tag» demande une autorisation de type command : git tag v2.",
     ]);
   });
 
@@ -280,9 +280,7 @@ describe("the state of the tasks", () => {
     run.clock.advance(500);
     await settle();
 
-    assert.deepEqual(spoken, [
-      "Salut ! Rien ne tourne. «Base» sur Joombo attend quelque chose de toi, à voir dans T3.",
-    ]);
+    assert.deepEqual(spoken, ["Salut ! «Base» attend quelque chose de toi, à voir dans T3."]);
   });
 
   test("the voice model has what a task asks as soon as T3 gives it", async () => {

@@ -53,7 +53,7 @@ export function tasksState(
   return [
     "État actuel des tâches T3. Il remplace tout état reçu avant.",
     "Quand l'utilisateur demande ce qui tourne, ce qui est terminé ou ce qui l'attend, réponds toi-même tout de suite à partir de cet état, sans déléguer et sans dire que tu regardes. Délègue pour agir, ou pour le détail d'une tâche.",
-    "Quand il demande de faire le point, dis le nom de chaque tâche et son bilan, ou qu'elle a échoué et pourquoi, sans rien développer.",
+    "Quand il demande de faire le point, dis en 25 mots au plus, sans rien développer : le nom de ce qui a échoué, la dernière tâche terminée et son bilan, puis en chiffres les autres terminées et celles qui tournent, et enfin ce qui l'attend.",
     ...(asks ? [ASK_QUESTIONS] : []),
     tasks.length === 0
       ? "Aucune tâche en cours, ni terminée depuis 24 heures."
@@ -80,19 +80,19 @@ export function briefing(
   const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
   const sentences = ["Salut !"];
   if (news.length > 0) sentences.push(`Bon, depuis ton dernier appel, ${newsOf(news)}.`);
-  sentences.push(workOf(working, news.length === 0 && waiting.length === 0));
   const [first] = waiting;
-  if (first === undefined) return sentences.join(" ");
-  if (waiting.length > 1) {
-    sentences.push(
-      `Et ça coince à ${waiting.length} endroits, on t'attend : ${namesOf(waiting)}. On commence.`,
-    );
+  if (first === undefined) {
+    if (working > 0) sentences.push(workOf(working));
+    else if (news.length === 0) sentences.push("Calme plat : rien ne tourne.");
+    return sentences.join(" ");
   }
+  if (waiting.length > 1) sentences.push(`${waiting.length} tâches t'attendent. On commence.`);
+  const task = `«${first.title}»`;
   const decisions = decisionsOf(shell, registry, first);
   sentences.push(
     decisions.length > 0
-      ? decisionsSentence(nameOf(first), decisions)
-      : waitingSentence(nameOf(first), first.state, request, null),
+      ? decisionsSentence(task, decisions)
+      : waitingSentence(task, first.state, request, null),
   );
   return sentences.join(" ");
 }
@@ -101,20 +101,26 @@ function newsOf(news: ActivityItem[]): string {
   const completed = news.filter((item) => item.state === "completed");
   const failed = news.filter((item) => item.state === "failed");
   return [
-    ...(completed.length === 0 ? [] : [`${namesOf(completed)}, c'est plié`]),
+    ...(completed.length === 0 ? [] : [completedOf(completed)]),
     ...(failed.length === 0
       ? []
       : [`${namesOf(failed)} ${failed.length === 1 ? "a" : "ont"} échoué`]),
   ].join(". ");
 }
 
-function workOf(working: number, nothingElse: boolean): string {
-  if (working === 0) return nothingElse ? "Calme plat : rien ne tourne." : "Rien ne tourne.";
+/** More than three names in a row are only noise to the ear. */
+function completedOf(completed: ActivityItem[]): string {
+  return completed.length > 3
+    ? `${completed.length} tâches sont pliées`
+    : `${namesOf(completed)}, c'est plié`;
+}
+
+function workOf(working: number): string {
   return working === 1 ? "Une tâche tourne encore." : `${working} tâches tournent encore.`;
 }
 
 function namesOf(items: ActivityItem[]): string {
-  return new Intl.ListFormat("fr").format(items.map(nameOf));
+  return new Intl.ListFormat("fr").format(items.map(({ title }) => `«${title}»`));
 }
 
 function nameOf(item: ActivityItem): string {

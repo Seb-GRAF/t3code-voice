@@ -37,11 +37,11 @@ const SPOKEN_RULES = [
 const RUN_INSTRUCTIONS = [
   "You summarize what a coding agent did, for a developer who listens on earphones and cannot see a screen.",
   ...SPOKEN_RULES,
-  '"short": 1 or 2 sentences: the result of the last messages, then what is not done, not tested or must come first, then the next step the agent names. Link them as in speech, never as a form. Tell only those that the messages hold. When they hold only a result, stop after it: never say that there is nothing else.',
-  "Keep each warning, even at the end of a long message. Leave out how it was done and every name taken from the code, such as a class, a table or a package: say what it is.",
+  '"short": what the developer remembers after hearing it once while walking. One sentence, 12 words at most: the result, in everyday words. Then, only if the messages hold one, a second sentence, 10 words at most: the first of these that applies: what blocks or is not done, what must come first, what is not tested.',
+  "Leave out how it was done, the numbers, the next steps and every name taken from the code, such as a class, a table or a package.",
   "The developer just heard the name of the task and that it is over: go on from there, never say either again. When something failed or is not done, say it first.",
   '"result": what the run gave, in 8 words at most, said right after the task\'s name in a list of tasks, with what is missing or must come first: "login corrigé, pas testé", "export prêt, migration à lancer avant". Never a question.',
-  '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 2 short sentences at most.',
+  '"decisions": what the agent asks the developer and waits for: a choice, a go-ahead, an answer, something only they can give. One entry per question, in the agent\'s order: the context needed to answer without the screen, what the agent recommends if it says so, then the question, in 20 words at most.',
   'Leave "decisions" empty when the agent asks nothing. An offer to help with anything else, advice, a next step, or a remark on what is missing is not a question. Never make one up, never repeat one in "short", and leave out the open questions of earlier runs.',
   '"settled": the numbers of the open questions that the last messages settle or make pointless. A question they do not mention is still open.',
 ].join("\n");
@@ -49,7 +49,7 @@ const RUN_INSTRUCTIONS = [
 const CONVERSATION_INSTRUCTIONS = [
   "You summarize a conversation between a developer and a coding agent, for the developer, who listens on earphones and cannot see a screen.",
   ...SPOKEN_RULES,
-  '"summary": at most 8 sentences: the result so far, then what is not done, not tested or blocked, then what the agent asks of the developer, or the next step it names. Link them as in speech, never as a form. Tell only those that the messages hold.',
+  '"summary": what the developer remembers after hearing it once while walking: 3 short sentences at most, 40 words in all, one idea in each. The result so far, then what is not done, not tested or blocked, then what the agent asks of the developer. Tell only those that the messages hold. Leave out how it was done and lists of numbers.',
   "The status comes from the server: never contradict it. When it is running, say that the agent is still running and has not finished.",
   "When it is waiting_for_input or waiting_for_approval, say that the run is paused and waits for the developer's answer, not that it is finished. When it is queued, say that the next run waits its turn to start.",
 ].join("\n");

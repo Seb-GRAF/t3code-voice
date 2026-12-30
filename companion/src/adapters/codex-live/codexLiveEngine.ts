@@ -195,7 +195,9 @@ class CodexLiveSession implements VoiceSession {
       this.options.clock.schedule(wait, () => this.speak(text));
       return;
     }
-    this.instruct(`Dis maintenant à voix haute, mot pour mot : ${quoted(text)}`);
+    this.instruct(
+      `Dis maintenant à voix haute, lentement et en articulant, mot pour mot : ${quoted(text)}`,
+    );
   }
 
   /** With something to say instead, it leaves its answer. Told only to be silent, it goes on later. */
