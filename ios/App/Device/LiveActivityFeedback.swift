@@ -1,6 +1,6 @@
 import ActivityKit
 import AVFoundation
-import Foundation
+import UIKit
 
 /// Shows the session on the Live Activity from the moment it connects, and plays its sounds.
 @MainActor
@@ -10,7 +10,17 @@ final class LiveActivityFeedback: SessionFeedback {
     private let player = SoundPlayer(), actingPlayer = SoundPlayer()
     /// What the Live Activity shows. Each event changes its own field and sends the whole
     /// state, so one update never brings back what another replaced.
-    private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: true)
+    private var content = VoiceActivityAttributes.ContentState(live: false, speaker: false, status: "", muted: true, matter: "")
+
+    init() {
+        // What an app that was killed during a call left behind.
+        end()
+    }
+
+    func show(_ need: VoiceActivityAttributes.Need?, isNew: Bool) {
+        content.need = need
+        update(alerts: isNew && UIApplication.shared.applicationState != .active)
+    }
 
     func showSpeaker(_ on: Bool) {
         content.speaker = on
@@ -35,6 +45,7 @@ final class LiveActivityFeedback: SessionFeedback {
 
     private func start() {
         end()
+        content.matter = Services.settings.orbMatter.rawValue
         activity = try? ActivityKit.Activity.request(
             attributes: VoiceActivityAttributes(startedAt: Date()),
             content: ActivityContent(state: content, staleDate: nil),
@@ -42,10 +53,15 @@ final class LiveActivityFeedback: SessionFeedback {
         )
     }
 
-    private func update() {
+    private func update(alerts: Bool = false) {
         guard let activity else { return }
+        content.matter = Services.settings.orbMatter.rawValue
         let content = self.content
-        Task { await activity.update(ActivityContent(state: content, staleDate: nil)) }
+        // The screen lights up. The assistant says it aloud, so the sound is a silence.
+        let alert = AlertConfiguration(title: "T3 Voice", body: "Un thread t'attend", sound: .named("Silence.wav"))
+        Task {
+            await activity.update(ActivityContent(state: content, staleDate: nil), alertConfiguration: alerts ? alert : nil)
+        }
     }
 
     /// Ends every Live Activity of the app, also one left by a killed process: it would show

@@ -72,6 +72,20 @@ struct SettingsView: View {
                 detail: "Pendant l'appel, dans l'app.",
                 isOn: $settings.keepsScreenOn
             )
+            HStack(spacing: 14) {
+                SettingsLabel(
+                    title: "Afficher les aperçus",
+                    detail: "Ce qu'un thread te demande pendant un appel, sur l'écran verrouillé."
+                )
+                Picker("Afficher les aperçus", selection: $settings.previews) {
+                    ForEach(Previews.allCases, id: \.self) { Text($0.title) }
+                }
+                .labelsHidden()
+                .tint(.inkSoft)
+                .fixedSize()
+            }
+            .scenePadding(.horizontal)
+            .padding(.vertical, 10)
         }
     }
 
@@ -129,6 +143,16 @@ private struct OrbMatters: View {
         }
         .animation(.smooth(duration: 0.3), value: settings.orbMatter)
         .sensoryFeedback(.selection, trigger: settings.orbMatter)
+    }
+}
+
+private extension Previews {
+    var title: String {
+        switch self {
+        case .always: "Toujours"
+        case .whenUnlocked: "Si déverrouillé"
+        case .never: "Jamais"
+        }
     }
 }
 

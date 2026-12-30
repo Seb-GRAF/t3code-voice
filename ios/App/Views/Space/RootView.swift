@@ -27,9 +27,6 @@ struct RootView: View {
         .background(Color.ground.ignoresSafeArea())
         .background { CallEffects() }
         .environment(space)
-        .task(id: scenePhase == .background ? nil : store.retries) {
-            if scenePhase != .background { await store.follow() }
-        }
         .task(id: scenePhase == .background) {
             if scenePhase != .background { await space.prepareThreads(of: store, during: session) }
         }
@@ -81,11 +78,24 @@ private struct CallEffects: View {
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(Space.self) private var space
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let inCall = session.state != .idle
+        // During a call, the lock screen shows what waits.
+        let follows = scenePhase != .background || inCall
         let isAlone = !inCall && store.status != .loading && !store.threads.contains(where: \.needsUser)
         Color.clear
+            .task(id: follows ? store.retries : nil) {
+                if follows { await store.follow() }
+            }
+            .onOpenURL { url in
+                guard let link = DecisionLink(url) else { return }
+                let stack = DecisionStack(store: store, first: link.threadId)
+                space.openDecisions(stack)
+                guard let ask = link.allows, let thread = stack.cards.first?.thread else { return }
+                Task { await Services.lockScreen.allow(ask, of: thread) }
+            }
             .onChange(of: isAlone) { withAnimation(Space.spring) { space.isAlone = isAlone } }
             .onChange(of: settings.keepsScreenOn && inCall) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
             .onChange(of: session.state) { _, state in

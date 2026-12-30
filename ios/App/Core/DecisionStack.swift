@@ -35,9 +35,14 @@ final class DecisionStack {
     private var gone = 0
     private let store: ThreadStore
 
-    init(store: ThreadStore) {
+    /// `first` is the card that comes in front.
+    init(store: ThreadStore, first: String? = nil) {
         self.store = store
         update()
+        if let index = cards.firstIndex(where: { $0.id == first }) {
+            cards.insert(cards.remove(at: index), at: 0)
+            pileUp()
+        }
     }
 
     /// Changes each time there is something to `update`.
