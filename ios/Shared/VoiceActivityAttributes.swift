@@ -6,6 +6,8 @@ struct VoiceActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         /// The user can talk: the Speaker button only works then, so it is only shown then.
         var live: Bool
+        /// The call looks for its connection, for the first time or again.
+        var connecting = false
         /// The voice goes to the iPhone speaker.
         var speaker: Bool
         /// `SessionState.label`: "Connexion…", "À l'écoute", "Micro fermé", "Reconnexion…", "En pause", "Fin…".

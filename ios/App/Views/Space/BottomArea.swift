@@ -165,13 +165,14 @@ struct BarButton: View {
     let symbol: String
     var color = Color.ink
     let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(title, systemImage: symbol, action: action)
             .labelStyle(.iconOnly)
             .font(.title3.weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(color)
+            .foregroundStyle(color.opacity(isEnabled ? 1 : 0.35))
             .contentTransition(.symbolEffect(.replace))
             .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
             .contentShape(.circle)
@@ -242,11 +243,12 @@ private struct CallStrip: View {
     }
 
     private var text: String {
-        session.captions.last?.text ?? session.state.label ?? ""
+        (session.state.isLive ? session.captions.last?.text : nil) ?? session.state.label ?? ""
     }
 
     private var color: Color {
-        switch session.captions.last?.speaker {
+        guard session.state.isLive else { return session.state.isPaused ? .yours : .inkSoft }
+        return switch session.captions.last?.speaker {
         case .user: .yours
         case .assistant: .ink
         case nil: .inkSoft

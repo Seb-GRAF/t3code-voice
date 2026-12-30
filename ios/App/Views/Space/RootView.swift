@@ -244,6 +244,7 @@ private struct CallOrb: View {
         case .live where session.captions.speaker == .assistant: "Couper la parole à T3"
         case .live(muted: true): "Ouvrir le micro"
         case .live(muted: false): "Fermer le micro"
+        case .paused: "Reprendre l'appel"
         default: "Parler à T3"
         }
     }

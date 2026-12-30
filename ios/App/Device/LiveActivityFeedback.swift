@@ -30,6 +30,7 @@ final class LiveActivityFeedback: SessionFeedback {
     func show(_ state: SessionState) {
         content.status = state.label ?? ""
         content.live = state.isLive
+        content.connecting = state == .connecting || state == .reconnecting
         content.muted = state != .live(muted: false)
         switch state {
         case .idle:

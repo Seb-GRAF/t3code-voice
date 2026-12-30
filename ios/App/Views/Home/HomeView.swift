@@ -81,13 +81,13 @@ private struct CallClock: View {
     }
 
     private func clock(from start: Date) -> some View {
-        let isOpen = session.state == .live(muted: false)
+        let isOpen = session.state == .live(muted: false), isPaused = session.state.isPaused
         return HStack(spacing: 9) {
-            Image(systemName: isOpen ? "mic.fill" : "mic.slash.fill")
+            Image(systemName: isPaused ? "pause.fill" : isOpen ? "mic.fill" : "mic.slash.fill")
                 .foregroundStyle(isOpen ? Color.yours : .inkSoft)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 18)
-                .accessibilityLabel(isOpen ? "Micro ouvert" : "Micro fermé")
+                .accessibilityLabel(isPaused ? "En pause" : isOpen ? "Micro ouvert" : "Micro fermé")
             Text(start, style: .timer)
                 .monospacedDigit()
                 .foregroundStyle(Color.ink)
@@ -200,7 +200,7 @@ private struct CallStatus: View {
     private var color: Color {
         if session.state.isLive, session.acting || session.answerDue { return .theirs }
         return switch session.state {
-        case .live(muted: false): .yours
+        case .live(muted: false), .paused: .yours
         case .idle where problem != nil: .ink
         default: .inkSoft
         }

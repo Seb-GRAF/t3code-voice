@@ -33,6 +33,11 @@ enum SessionState: Equatable {
         if case .live = self { return true }
         return false
     }
+
+    var isPaused: Bool {
+        if case .paused = self { return true }
+        return false
+    }
 }
 
 enum EndReason: Equatable {

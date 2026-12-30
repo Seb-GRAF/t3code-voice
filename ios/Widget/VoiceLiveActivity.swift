@@ -131,7 +131,7 @@ private struct Card: View {
 }
 
 /// Undyed with the microphone closed, in the user's colour when it is open, and unwinding while
-/// the call is not there.
+/// the call looks for its connection.
 private struct Orb: View {
     let state: VoiceActivityAttributes.ContentState
 
@@ -144,7 +144,7 @@ private struct Orb: View {
 
     private var look: String {
         if case .sent = state.need { return "works" }
-        return !state.live ? "searching" : state.muted ? "closed" : "open"
+        return state.connecting ? "searching" : state.muted ? "closed" : "open"
     }
 }
 
