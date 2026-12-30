@@ -138,9 +138,6 @@ private struct CallOrb: View {
             onHold: { pressed in Task { await session.hold(pressed) } },
             onOpen: { space.open(store.open($0)) }
         )
-        .frame(width: orb.width * OrbView.margin, height: orb.width * OrbView.margin)
-        .position(x: orb.midX, y: orb.midY)
-        .opacity(isHidden ? 0 : 1)
         .onChange(of: store.focusedThread) { old, new in
             // The assistant sent something to this thread.
             guard let new, new.id != old?.id || new.state == .running && old?.state != .running else { return }
@@ -149,6 +146,7 @@ private struct CallOrb: View {
         .onChange(of: store.news) { _, thread in
             if let thread { space.flight = OrbFlight(thread: thread.id, place: list, leaves: false, isUser: false) }
         }
+        .frame(width: orb.width * OrbView.margin, height: orb.width * OrbView.margin)
         .accessibilityElement()
         // The ball, without the place around it.
         .contentShape(.accessibility, .circle.scale(1 / OrbView.margin))
@@ -164,6 +162,8 @@ private struct CallOrb: View {
                 ForEach(around) { thread in Button("Ouvrir \(thread.title)") { space.open(store.open(thread.id)) } }
             }
         }
+        .position(x: orb.midX, y: orb.midY)
+        .opacity(isHidden ? 0 : 1)
     }
 
     /// Where a thread without a knot is, seen from the orb: in the list, that waits below or behind it.
