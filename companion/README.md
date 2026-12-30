@@ -110,6 +110,10 @@ Routes:
 - `PUT /devices/me/push` says where Apple reaches the iPhone. Body `{"token": "<device token
   from iOS, in hex>", "topic": "<bundle id of the app>"}`. It answers `204`, or `400`
   `invalid_push_address`.
+- `PUT /devices/me/push/pause` stops the notifications until a date. Body `{"until": "<ISO
+  date>"}`; a date that is over ends the pause. It answers `204`, or `400` `invalid_date`. When
+  the pause ends, the threads that still wait or that failed meanwhile are sent, unless a voice
+  session told them.
 - `DELETE /sessions/:id` ends the device's session: `204`, or `404` when the device has no
   session with this id.
 
@@ -527,10 +531,11 @@ t3-voice devices revoke ID
 
 ## Notifications
 
-With no voice session open, the companion sends each piece of news to the paired iPhones
-through Apple's push service (APNs), with no other service in between. A notification holds
-the task's id, its name, its project and its state, never code, prompts or transcripts. Without a
-key, the companion only logs that it would notify.
+With no voice session open, the companion tells the paired iPhones that a thread waits for the
+user or failed, through Apple's push service (APNs), with no other service in between. What
+completed is told at the start of the next conversation. A notification holds the task's id, its
+name, its project and its state, never code, prompts or transcripts. Without a key, the companion
+only logs that it would notify. The app can pause the notifications for a while.
 
 A key needs a paid Apple Developer account:
 

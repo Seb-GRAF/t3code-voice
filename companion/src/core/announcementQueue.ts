@@ -1,6 +1,7 @@
 // The announcement queue: each open voice session keeps the announcements it has not spoken
 // yet, in order, and speaks them at the next gap in the conversation. With no session open,
-// or when a session ends before it could speak them, they are pushed instead.
+// or when a session ends before it could speak them, what waits for the user or failed is pushed
+// instead. The next conversation opens with what completed.
 
 import type { FocusReason } from "../ports/apiServer.ts";
 import type { Clock } from "../ports/clock.ts";
@@ -40,7 +41,7 @@ interface QueuedSession extends SpeakingSession {
   pendingToolCalls: number;
   /** A confirmation question is open: an announcement would blur its answer. */
   questionOpen: boolean;
-  /** Off, completed tasks wait in `items` for the end of the session, which pushes them. */
+  /** Off, completed tasks stay in `items` until the end of the session. */
   announcesFinished: boolean;
   cancelFlush: () => void;
 }
@@ -64,12 +65,39 @@ export class AnnouncementQueue {
   private readonly pushing = new Set<string>();
   /** What was spoken or pushed in the last TOLD_AGAIN_MS, with its clock time. */
   private lastTold: Array<{ item: Announcement; at: number }> = [];
+  /** The user paused the alerts until this clock time. */
+  private pausedUntil = Number.NEGATIVE_INFINITY;
+  /** What to push once the pause is over, if it is still true. */
+  private paused: Announcement[] = [];
+  private cancelResume: () => void = () => {};
 
   constructor(options: AnnouncementQueueOptions) {
     this.options = options;
   }
 
+  /** Pushes nothing until `time` (clock time). A time that is over ends the pause. */
+  pauseAlerts(time: number): void {
+    this.pausedUntil = time;
+    this.cancelResume();
+    this.cancelResume = this.options.clock.schedule(time - this.options.clock.now(), () => {
+      const items = this.paused;
+      this.paused = [];
+      this.pausedUntil = Number.NEGATIVE_INFINITY;
+      for (const item of items) {
+        if (this.stillToTell(item)) this.pushNow(item);
+      }
+    });
+  }
+
+  /** The companion is stopping: what a pause holds is announced at its next start. */
+  stop(): void {
+    this.cancelResume();
+  }
+
   openSession(id: string, session: SpeakingSession): void {
+    // The first words of the session tell what waits.
+    for (const item of this.paused) this.recordTold(item);
+    this.paused = [];
     this.sessions.set(id, {
       ...session,
       items: [],
@@ -158,10 +186,12 @@ export class AnnouncementQueue {
     );
   }
 
-  /** Whether the announcement already waits in a session or is being pushed. */
+  /** Whether the announcement already waits in a session or for the end of a pause, or is being pushed. */
   isPending(threadId: string, eventKey: string): boolean {
     return (
-      this.pushing.has(`${threadId}|${eventKey}`) || this.heldBySession({ threadId, eventKey })
+      this.pushing.has(`${threadId}|${eventKey}`) ||
+      this.heldBySession({ threadId, eventKey }) ||
+      this.paused.some((item) => item.threadId === threadId && item.eventKey === eventKey)
     );
   }
 
@@ -217,6 +247,14 @@ export class AnnouncementQueue {
   }
 
   private pushNow(item: Announcement) {
+    if (item.state === "completed") {
+      this.recordTold(item);
+      return;
+    }
+    if (this.options.clock.now() < this.pausedUntil) {
+      this.paused.push(item);
+      return;
+    }
     const key = `${item.threadId}|${item.eventKey}`;
     this.pushing.add(key);
     this.options.push

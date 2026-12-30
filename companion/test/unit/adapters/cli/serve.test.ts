@@ -121,6 +121,7 @@ function serve(store: InMemoryConfigStore, t3 = new FakeT3Connector()) {
         accountVoices: _accountVoices,
         isRevoked: _isRevoked,
         savePushAddress: _save,
+        pauseAlerts: _pause,
         ...rest
       }) => rest,
     );
@@ -461,6 +462,26 @@ describe("push addresses", () => {
     );
     run.stop();
     await run.done;
+  });
+
+  test("a pause of the alerts goes on after a restart", async () => {
+    const store = setUpStore();
+    store.devices = [pairedDevice({ id: "phone" })];
+    const first = serve(store);
+    await settle();
+    const until = new Date(first.clock.now() + 60 * 60_000);
+    await first.started[0]?.pauseAlerts("phone", until);
+    first.stop();
+    await first.done;
+
+    const second = serve(store);
+    await settle();
+
+    assert.equal(store.devices[0]?.alertsPausedUntil, until.toISOString());
+    assert.equal(first.clock.pendingTimers(), 0);
+    assert.notEqual(second.clock.pendingTimers(), 0);
+    second.stop();
+    await second.done;
   });
 });
 

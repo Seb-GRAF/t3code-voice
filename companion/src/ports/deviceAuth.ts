@@ -45,6 +45,8 @@ export interface PairedDevice {
   revokedAt: string | null;
   /** Missing until the app sends it: the user can refuse notifications. */
   push?: PushAddress;
+  /** ISO date. The user wants no notification before it. */
+  alertsPausedUntil?: string;
 }
 
 /** Where Apple's push service (APNs) reaches an iPhone. */

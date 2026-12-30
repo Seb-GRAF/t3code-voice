@@ -118,6 +118,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
         return chooseVoice(request, response);
       case "PUT /devices/me/push":
         return savePushAddress(request, response, authentication.device.id);
+      case "PUT /devices/me/push/pause":
+        return pauseAlerts(request, response, authentication.device.id);
     }
     const eventsOf = /^\/sessions\/([A-Za-z0-9_-]{1,64})\/events$/.exec(path)?.[1];
     if (request.method === "POST" && eventsOf !== undefined) {
@@ -260,6 +262,14 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sendJson(response, 400, { error: "invalid_push_address" });
     }
     await options.savePushAddress(deviceId, { token, topic });
+    response.writeHead(204);
+    response.end();
+  }
+
+  async function pauseAlerts(request: IncomingMessage, response: ServerResponse, deviceId: string) {
+    const until = new Date((await readJson(request))?.until);
+    if (Number.isNaN(until.getTime())) return sendJson(response, 400, { error: "invalid_date" });
+    await options.pauseAlerts(deviceId, until);
     response.writeHead(204);
     response.end();
   }

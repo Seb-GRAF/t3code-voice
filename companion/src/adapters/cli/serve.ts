@@ -166,6 +166,9 @@ export async function runServe({
   });
   const focus = threads.focus.bind(threads);
   const queue = new AnnouncementQueue({ registry, shell, push, focus, clock, log: out });
+  for (const { alertsPausedUntil } of devices) {
+    if (alertsPausedUntil !== undefined) queue.pauseAlerts(Date.parse(alertsPausedUntil));
+  }
   const summaries = new TaskSummaries({
     backend,
     summarizer: apiKey === null ? codex.summarizer : summarizer({ apiKey, model: summaryModel }),
@@ -273,6 +276,14 @@ export async function runServe({
           }),
         );
       },
+      pauseAlerts: async (deviceId, until) => {
+        queue.pauseAlerts(until.getTime());
+        await store.updateDevices((paired) =>
+          paired.map((device) =>
+            device.id === deviceId ? { ...device, alertsPausedUntil: until.toISOString() } : device,
+          ),
+        );
+      },
     });
     const { version } = backend.serverInfo();
     const paired = devices.filter((device) => device.revokedAt === null).length;
@@ -282,6 +293,7 @@ export async function runServe({
     await Promise.race([waitForStop(), failed]);
   } finally {
     watcher.stop();
+    queue.stop();
     // An open session keeps costing at OpenAI until it is closed.
     await voiceSessions.closeAll();
     await server?.close();

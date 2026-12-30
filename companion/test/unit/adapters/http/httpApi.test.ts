@@ -37,6 +37,7 @@ const ROUTES: Array<[string, string]> = [
   ["POST", "/sessions/s1/events"],
   ["DELETE", "/sessions/s1"],
   ["PUT", "/devices/me/push"],
+  ["PUT", "/devices/me/push/pause"],
   ["POST", "/requests/r1/respond"],
   ["GET", "/activity"],
   ["POST", "/sessions/s1/text"],
@@ -117,6 +118,7 @@ async function startApi(options: Partial<HttpApiOptions> = {}): Promise<string> 
     accountVoices: new FakeAccountVoices(),
     isRevoked: async () => false,
     savePushAddress: async () => {},
+    pauseAlerts: async () => {},
     ...options,
   });
   stopServer = api.close;
@@ -243,6 +245,28 @@ describe("PUT /devices/me/push", () => {
         topic: "com.example.t3voice",
       },
     );
+  });
+});
+
+describe("PUT /devices/me/push/pause", () => {
+  test("pauses the alerts until a date, and refuses what is not one", async () => {
+    const auth = new FakeDeviceAuth();
+    auth.addDevice("phone-1");
+    const pauses: Date[] = [];
+    const url = await startApi({ auth, pauseAlerts: async (_, until) => void pauses.push(until) });
+    const put = async (body: unknown) => {
+      const response = await fetch(`${url}/devices/me/push/pause`, {
+        method: "PUT",
+        headers: { authorization: "Bearer phone-1", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    };
+
+    assert.equal(await put({ until: "2026-12-31T08:00:00.000Z" }), 204);
+    assert.equal(await put({ until: "demain" }), 400);
+    assert.equal(await put({}), 400);
+    assert.deepEqual(pauses, [new Date("2026-12-31T08:00:00.000Z")]);
   });
 });
 
