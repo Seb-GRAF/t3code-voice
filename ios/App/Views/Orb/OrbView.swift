@@ -15,6 +15,8 @@ struct OrbView: UIViewRepresentable {
     var others = 0
     /// It holds its threads wound, to leave the middle of the screen.
     var holdsThreads = false
+    /// Where the user writes, from the centre of the orb in radiuses, or nil.
+    var field: SIMD2<Float>?
     /// The last message that left the orb or came to it: a new one flies once.
     var flight: OrbFlight?
     var isHidden = false
@@ -40,6 +42,7 @@ struct OrbView: UIViewRepresentable {
             motion.acting = acting
             motion.threads = threads
             motion.holdsThreads = holdsThreads
+            motion.field = field
             motion.reduceMotion = reduceMotion
             motion.isCalm = isCalm
         }

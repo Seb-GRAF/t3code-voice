@@ -68,6 +68,7 @@ struct CharacterMotion {
     private var known: [String] = []
     private var newest: String?
     private var looksFor: Float = 0
+    private var writesFor: Float = 0
 
     private var glance = SIMD2<Float>(0, 0)
     private var glanceIn: Float = 1
@@ -87,6 +88,11 @@ struct CharacterMotion {
     private var lobes = Spring<SIMD2<Float>>()
     private var sad: Float = 0
 
+    /// Neither its eyes nor its head move.
+    var isStill: Bool {
+        blinkAge > 0.3 && length(eyes.velocity) < 0.03 && length(head.velocity) < 0.03 && length(spin.velocity) < 0.03
+    }
+
     mutating func advance(_ seconds: Float, with orb: OrbMotion) {
         let motion = orb.uniforms.motion, time = orb.uniforms.time
         let user = orb.uniforms.userVoice[0], assistant = orb.uniforms.assistantVoice[0]
@@ -96,6 +102,7 @@ struct CharacterMotion {
         since += seconds
         contentFor -= seconds
         looksFor -= seconds
+        writesFor = orb.field == nil ? 0 : writesFor + seconds
         glanceIn -= seconds
         if glanceIn < 0 { look() }
 
@@ -236,6 +243,8 @@ struct CharacterMotion {
         if abs(flight.z) < OrbMotion.flightTime { return SIMD2(flight.x, flight.y) }
         if feeling == .searching || feeling == .lost || feeling == .failed { return nil }
         if looksFor > 0, let knot = orb.knots.first(where: { $0.id == newest }) { return knot.place }
+        // It reads what the user writes, and looks up now and then.
+        if let field = orb.field, writesFor.truncatingRemainder(dividingBy: 8) < 6.5 { return field }
         return feeling == .waiting && looksAtWaiting ? orb.knots.first(where: \.waits)?.place : nil
     }
 
