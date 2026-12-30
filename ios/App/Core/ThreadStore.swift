@@ -18,6 +18,8 @@ final class ThreadStore {
     private(set) var status = FollowStatus.loading
     /// During a call, the thread the assistant just acted on or talks about.
     private(set) var focus: ThreadFocus?
+    /// During a call, the last thread the assistant sent something to.
+    private(set) var sentByVoice: String?
     /// How many requests reached a thread, said or written.
     var sentCount = 0
     /// The last thread whose agent finished, or stopped to ask something.
@@ -176,13 +178,15 @@ final class ThreadStore {
             threads.removeAll { $0.id == id }
         case let .focus(focus):
             self.focus = focus
-            if ["launched", "message_sent", "answered"].contains(focus.reason) { sentCount += 1 }
+            guard ["launched", "message_sent", "answered"].contains(focus.reason) else { return }
+            sentCount += 1
+            sentByVoice = focus.threadId
         }
     }
 
     /// The call is over: the assistant talks about nothing any more.
     func clearFocus() {
-        focus = nil
+        (focus, sentByVoice) = (nil, nil)
     }
 
     func loadOlder() async {

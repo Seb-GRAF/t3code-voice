@@ -734,7 +734,8 @@ final class ThreadStoreTests: XCTestCase {
         _ = waiting("c", .permission(permission("r3")), at: 1)
         let stack = DecisionStack(store: store)
 
-        store.apply(.focus(ThreadFocus(threadId: "a", reason: "asked")))
+        store.apply(.focus(ThreadFocus(threadId: "a", reason: "answered")))
+        store.apply(.focus(ThreadFocus(threadId: "c", reason: "asked")))
         store.apply(.thread(item("a", .running, at: 4)))
         store.apply(.thread(item("b", .running, at: 5)))
         stack.update()

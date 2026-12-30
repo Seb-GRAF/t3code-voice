@@ -81,7 +81,9 @@ final class DecisionStack {
         }
         cards.removeAll { answered[$0.id] != nil || aside.contains($0.id) || $0.id != front && !ids.contains($0.id) }
         if let card = cards.first, !ids.contains(card.id), !card.thread.isAnswering {
-            cards[0].settled = store.focus?.threadId == card.id ? "Réglé à la voix" : "Réglé ailleurs"
+            // Once an answer is sent, the assistant goes on with the next thread at once.
+            let isByVoice = card.id == store.sentByVoice || card.id == store.focus?.threadId
+            cards[0].settled = isByVoice ? "Réglé à la voix" : "Réglé ailleurs"
         }
         for item in waiting where answered[item.id] == nil && !aside.contains(item.id) && !cards.contains(where: { $0.id == item.id }) {
             let thread = store.open(item)
