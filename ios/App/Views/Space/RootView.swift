@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var session: VoiceSessionController
     @Environment(ThreadStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
     @State private var space = Space()
     @FocusState private var writing: Bool
@@ -24,7 +25,7 @@ struct RootView: View {
         }
         .background(Color.ground.ignoresSafeArea())
         .environment(space)
-        .task(id: scenePhase == .background) {
+        .task(id: scenePhase == .background ? nil : store.retries) {
             if scenePhase != .background { await store.follow() }
         }
         .task(id: scenePhase == .background) {
@@ -34,17 +35,23 @@ struct RootView: View {
             // The companion also says which thread another iPhone's call talks about.
             if state == .connecting || state == .idle { store.clearFocus() }
             guard state == .idle else { return }
+            if session.lastFailure == .companionUnreachable { store.retry() }
             if let text = session.takeWaitingText() { space.callText = text }
+        }
+        .onChange(of: store.focus) { _, focus in
+            if let focus { session.captions.name(thread: focus.threadId) }
         }
     }
 
     private func content(_ layout: SpaceLayout) -> some View {
         let inCall = session.state != .idle
         let inGallery = space.gallery != nil
-        let orb = layout.orb(dock: space.dock, inCall: inCall)
+        let isAlone = !inCall && (store.status != .loading || store.isSearching) && !store.threads.contains { $0.state.waitsForUser }
+        let orb = layout.orb(dock: space.dock, isAlone: isAlone)
         return ZStack {
-            HomeView(layout: layout, orb: layout.orb(dock: 0, inCall: inCall), writing: writing)
+            HomeView(layout: layout, orb: layout.orb(dock: 0, isAlone: isAlone), writing: writing)
                 .animation(Space.spring, value: layout.keyboard)
+                .animation(Space.spring, value: isAlone)
                 .opacity(1 - space.rise * 1.8)
                 .scaleEffect(1 - space.rise * 0.05)
                 .accessibilityHidden(space.rise > 0.5)
@@ -62,7 +69,8 @@ struct RootView: View {
             if space.gallery != nil {
                 GalleryView(layout: layout)
             }
-            CallOrb(orb: orb, isHidden: inGallery && !inCall)
+            CallOrb(orb: orb, isHidden: inGallery && !inCall, isHome: space.dock == 0 && !layout.keyboard)
+                .animation(Space.spring, value: isAlone)
             ProblemNote(layout: layout).zIndex(2)
         }
         .background { if writing { KeyboardPull(space: space) } }
@@ -73,12 +81,14 @@ struct RootView: View {
             writing = false
         })
         .onChange(of: space.rise) { if writing { writing = false } }
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: space.rise < 0.5) { _, _ in settings.vibrates }
         .sensoryFeedback(trigger: session.state) { old, new in
-            switch (old, new) {
+            guard settings.vibrates else { return nil }
+            return switch (old, new) {
             case (.live(muted: true), .live(muted: false)): .impact(weight: .medium)
             case (.live(muted: false), .live(muted: true)): .impact(flexibility: .rigid, intensity: 0.7)
             case (.connecting, .live): .success
+            case (.live, .ending): .impact(flexibility: .soft, intensity: 0.9)
             default: nil
             }
         }
@@ -90,22 +100,30 @@ struct RootView: View {
 private struct CallOrb: View {
     @EnvironmentObject private var session: VoiceSessionController
     @Environment(ThreadStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @Environment(Space.self) private var space
     let orb: CGRect
     let isHidden: Bool
+    /// It is in the middle, with room for the threads around it.
+    let isHome: Bool
 
     var body: some View {
         let docked = space.dock > 0.5
+        let around = settings.showsThreadsAround ? store.threads.filter(\.state.waitsForUser) + store.threads.filter { $0.state == .running } : []
         OrbView(
             mood: mood,
             acting: session.acting || session.answerDue,
-            waiting: store.threads.count { $0.state.waitsForUser },
-            running: store.threads.count { $0.state == .running },
+            threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.state.waitsForUser) },
+            others: max(0, around.count - OrbMotion.places.count),
+            holdsThreads: !isHome,
             flight: space.flight,
             isHidden: isHidden,
+            isCalm: settings.isCalm,
+            vibrates: settings.vibrates,
             levels: { session.levels() },
             onTap: { Task { await session.tap() } },
-            onHold: { pressed in Task { await session.hold(pressed) } }
+            onHold: { pressed in Task { await session.hold(pressed) } },
+            onOpen: { space.open(store.open($0)) }
         )
         .frame(width: orb.width * OrbView.margin, height: orb.width * OrbView.margin)
         .position(x: orb.midX, y: orb.midY)
@@ -113,10 +131,10 @@ private struct CallOrb: View {
         .onChange(of: store.focusedThread) { old, new in
             // The assistant sent something to this thread.
             guard let new, new.id != old?.id || new.state == .running && old?.state != .running else { return }
-            space.flight = OrbFlight(place: place(of: new), leaves: true, isUser: true)
+            space.flight = OrbFlight(thread: new.id, place: list, leaves: true, isUser: true)
         }
         .onChange(of: store.news) { _, thread in
-            if let thread { space.flight = OrbFlight(place: place(of: thread), leaves: false, isUser: false) }
+            if let thread { space.flight = OrbFlight(thread: thread.id, place: list, leaves: false, isUser: false) }
         }
         .accessibilityElement()
         .accessibilityLabel(label)
@@ -126,13 +144,15 @@ private struct CallOrb: View {
         .accessibilityAction(named: docked ? "Agrandir l'orbe" : "Voir les threads") {
             if docked { space.showOrb() } else { space.showThreads() }
         }
+        .accessibilityActions {
+            if isHome {
+                ForEach(around) { thread in Button("Ouvrir \(thread.title)") { space.open(store.open(thread.id)) } }
+            }
+        }
     }
 
-    /// Where a thread is, seen from the orb: its card under the orb, or the list, that waits below.
-    private func place(of thread: ThreadItem) -> SIMD2<Float> {
-        if space.dock > 0.5 { return SIMD2(-1.4, 1.6) }
-        return thread.id == store.focusedThread?.id ? SIMD2(-1.15, -1.75) : SIMD2(0, -2.2)
-    }
+    /// Where a thread without a knot is, seen from the orb: in the list, that waits below or behind it.
+    private var list: SIMD2<Float> { space.dock > 0.5 ? SIMD2(-1.4, 1.6) : SIMD2(0, -2.2) }
 
     private func press() {
         Task {
@@ -142,7 +162,8 @@ private struct CallOrb: View {
 
     private var mood: OrbMood {
         switch session.state {
-        case .idle: session.lastFailure == nil ? .rest : .failed
+        case .idle where store.isSearching: .searching(lost: false)
+        case .idle: store.isLost || session.lastFailure != nil ? .failed : .rest
         case .authenticating, .ending: .rest
         case .connecting: .searching(lost: false)
         case .reconnecting: .searching(lost: true)

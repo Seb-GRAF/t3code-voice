@@ -126,7 +126,7 @@ struct WritingField: View {
         case .assistant:
             space.callText = ""
             writing = false
-            space.flight = OrbFlight(place: SIMD2(0, -2.2), leaves: false, isUser: true)
+            space.flight = OrbFlight(thread: nil, place: SIMD2(0, -2.2), leaves: false, isUser: true)
             Task { if await !session.say(words) { space.callText = words } }
         case .newThread:
             guard let draft = space.newThread else { return }
@@ -140,7 +140,7 @@ struct WritingField: View {
         case .thread:
             guard let thread = space.thread else { return }
             writing = false
-            space.flight = OrbFlight(place: SIMD2(-0.7, 2), leaves: true, isUser: true)
+            space.flight = OrbFlight(thread: thread.id, place: SIMD2(-0.7, 2), leaves: true, isUser: true)
             Task { await send(words, to: thread) }
         }
     }

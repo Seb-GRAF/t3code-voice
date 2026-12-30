@@ -25,6 +25,8 @@ final class Captions {
         var text: String
         /// More words can come.
         var open: Bool
+        /// The threads the assistant acted on or talked about since this turn.
+        var threads: [String] = []
     }
 
     private(set) var turns: [Turn] = []
@@ -45,6 +47,12 @@ final class Captions {
             // A noise makes a turn with no word in it.
             if text.allSatisfy(\.isWhitespace) { turns.remove(at: index) }
         }
+    }
+
+    /// The assistant acts on a thread, or talks about it.
+    func name(thread id: String) {
+        guard !turns.isEmpty, turns.last(where: { !$0.threads.isEmpty })?.threads.last != id else { return }
+        turns[turns.count - 1].threads.append(id)
     }
 
     /// What the user typed to the assistant.

@@ -1,33 +1,29 @@
 import SwiftUI
 
-/// Around the orb: without a call, what waits for the user; during one, what is said.
+/// Around the orb: what waits for the user, and during a call what is said.
 struct HomeView: View {
     @EnvironmentObject private var session: VoiceSessionController
-    @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
     let layout: SpaceLayout
     /// Where the orb is, which this view leaves free.
     let orb: CGRect
     let writing: Bool
     @State private var showsSettings = false
+    /// The words of the call need the place of the threads that wait.
+    @State private var isFull = false
 
     var body: some View {
+        let speaks = !session.captions.turns.isEmpty
         VStack(spacing: 0) {
             Color.clear.frame(height: orb.maxY + orb.height * 0.13)
             CallStatus()
             Group {
-                if session.state == .idle {
-                    Spacer(minLength: 20)
-                    if !layout.keyboard { Waiting() }
+                if speaks {
+                    CaptionsView(captions: session.captions, isFull: $isFull).transition(.wound)
                 } else {
-                    if let thread = store.focusedThread {
-                        FocusCard(thread: thread)
-                            .padding(.top, 18)
-                            .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -50)))
-                    }
-                    CaptionsView(captions: session.captions)
-                        .padding(.top, 4)
+                    Spacer(minLength: 20)
                 }
+                if !layout.keyboard { Waiting(showsThreads: !isFull) }
             }
             // It would blur behind the glass of the settings.
             .opacity(showsSettings ? 0 : 1)
@@ -35,8 +31,9 @@ struct HomeView: View {
         .padding(.bottom, layout.barBottom + space.barHeight + 18)
         .frame(width: layout.size.width, height: layout.size.height, alignment: .top)
         .overlay(alignment: .top) { header }
-        .animation(Space.spring, value: session.state == .idle)
-        .animation(Space.spring, value: store.focusedThread?.id)
+        .animation(Space.spring, value: speaks)
+        .animation(Space.spring, value: isFull)
+        .onChange(of: speaks) { isFull = false }
         .animation(.smooth(duration: 0.3), value: showsSettings)
     }
 
@@ -45,13 +42,7 @@ struct HomeView: View {
 
     private var header: some View {
         HStack {
-            if let start = session.liveSince {
-                Text(start, style: .timer)
-                    .monospacedDigit()
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.inkSoft)
-                    .accessibilityLabel("Durée de l'appel")
-            }
+            if let start = session.liveSince { CallClock(start: start).transition(.blurReplace) }
             Spacer()
             Button { showsSettings.toggle() } label: {
                 Image(systemName: "gearshape")
@@ -65,6 +56,7 @@ struct HomeView: View {
         }
         .padding(.horizontal, SpaceLayout.edge)
         .padding(.top, layout.top + 4)
+        .animation(Space.spring, value: session.liveSince)
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
@@ -74,34 +66,115 @@ struct HomeView: View {
     }
 }
 
+/// How long the call lasts, whether the microphone is open, and where the voice comes out.
+private struct CallClock: View {
+    @EnvironmentObject private var session: VoiceSessionController
+    let start: Date
+
+    var body: some View {
+        let isOpen = session.state == .live(muted: false)
+        HStack(spacing: 9) {
+            Image(systemName: isOpen ? "mic.fill" : "mic.slash.fill")
+                .foregroundStyle(isOpen ? Color.yours : .inkSoft)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 18)
+                .accessibilityLabel(isOpen ? "Micro ouvert" : "Micro fermé")
+            Text(start, style: .timer)
+                .monospacedDigit()
+                .foregroundStyle(Color.ink)
+                .accessibilityLabel("Durée de l'appel")
+            Image(systemName: output.symbol)
+                .foregroundStyle(Color.inkSoft)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 20)
+                .accessibilityLabel(output.name)
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 15)
+        .frame(minHeight: 44)
+        .glassEffect(.regular, in: .capsule)
+        .animation(.snappy(duration: 0.3), value: isOpen)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var output: AudioOutput { session.speaker ? .speaker : session.output }
+}
+
+private extension AudioOutput {
+    var symbol: String {
+        switch self {
+        case .iPhone: "iphone"
+        case .speaker: "speaker.wave.2.fill"
+        case .airPods: "airpods.pro"
+        case .headset: "headphones"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .iPhone: "Son sur l'iPhone"
+        case .speaker: "Son sur le haut-parleur"
+        case .airPods: "Son sur les AirPods"
+        case .headset: "Son sur le casque"
+        }
+    }
+}
+
 /// One short line under the orb: what it does, or what a press on it will do.
 private struct CallStatus: View {
     @EnvironmentObject private var session: VoiceSessionController
+    @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(text)
-                .font(.body.weight(.medium))
-                .foregroundStyle(color)
-                .contentTransition(.opacity)
-                .animation(.smooth(duration: 0.3), value: text)
-            if session.state == .idle, let failure = session.lastFailure {
-                Text(failure.message)
+            ZStack {
+                Text(text)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(color)
+                    .id(text)
+                    .transition(.blurReplace)
+            }
+            .animation(.smooth(duration: 0.3), value: text)
+            if let problem {
+                Text(problem)
                     .font(.subheadline)
                     .foregroundStyle(Color.inkSoft)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 40)
+                    .transition(.opacity)
+            }
+            if isLost {
+                Button("Réessayer", action: store.retry)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.ink)
+                    .padding(.horizontal, 22)
+                    .frame(minHeight: 48)
+                    .contentShape(.capsule)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(.top, 12)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity)
+        .animation(Space.spring, value: isLost)
         // The orb says it already.
-        .accessibilityHidden(session.lastFailure == nil)
+        .accessibilityHidden(problem == nil)
+    }
+
+    private var isLost: Bool { session.state == .idle && store.isLost }
+
+    private var problem: String? {
+        guard session.state == .idle else { return nil }
+        if store.isLost { return "Regarde s'il est allumé et si ton iPhone a du réseau. Je réessaie aussi tout seul." }
+        return session.lastFailure?.message
     }
 
     private var text: String {
         if session.state.isLive, session.acting || session.answerDue { return "Je m'en occupe" }
         return switch session.state {
+        case .idle where store.isSearching: "Je cherche ton Mac…"
+        case .idle where store.isLost: "Ton Mac ne répond pas"
         case .idle where session.lastFailure != nil: "Appel interrompu"
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
@@ -115,7 +188,7 @@ private struct CallStatus: View {
         if session.state.isLive, session.acting || session.answerDue { return .theirs }
         return switch session.state {
         case .live(muted: false): session.captions.last?.speaker == .assistant ? .inkSoft : .yours
-        case .idle where session.lastFailure != nil: .ink
+        case .idle where problem != nil: .ink
         default: .inkSoft
         }
     }
@@ -125,79 +198,57 @@ private struct CallStatus: View {
 private struct Waiting: View {
     @Environment(ThreadStore.self) private var store
     @Environment(Space.self) private var space
+    let showsThreads: Bool
 
     var body: some View {
         let waiting = store.threads.filter(\.state.waitsForUser)
         let running = store.threads.count { $0.state == .running }
         VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .vertical) {
-                ForEach([2, 1, 0], id: \.self) { count in
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(waiting.prefix(count)) { thread in
-                            Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
-                                .buttonStyle(.row)
+            if showsThreads {
+                ViewThatFits(in: .vertical) {
+                    ForEach([3, 2, 1, 0], id: \.self) { count in
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(waiting.prefix(count)) { thread in
+                                Button { space.open(store.open(thread.id)) } label: { ThreadRow(thread: thread) }
+                                    .buttonStyle(.row)
+                            }
                         }
                     }
                 }
+                .transition(.opacity.combined(with: .offset(y: 30)))
             }
-            Button(action: space.showThreads) {
-                HStack(spacing: 14) {
-                    summary(waiting: waiting.count, running: running)
-                    Spacer()
-                    Image(systemName: "chevron.up").foregroundStyle(Color.inkSoft)
+            if !store.isLost || !store.threads.isEmpty {
+                Button(action: space.showThreads) {
+                    HStack(spacing: 14) {
+                        if store.threads.isEmpty, store.status == .loading {
+                            Text("Je regarde tes threads…").foregroundStyle(Color.inkSoft)
+                        } else if waiting.isEmpty, running == 0 {
+                            Text("Rien ne t'attend").foregroundStyle(Color.inkSoft)
+                        }
+                        if !waiting.isEmpty { Text("\(waiting.count) pour toi").foregroundStyle(Color.yours) }
+                        if running > 0 { Text("\(running) en cours").foregroundStyle(Color.theirs) }
+                        Spacer()
+                        Image(systemName: "chevron.up").foregroundStyle(Color.inkSoft)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 24)
+                    .frame(minHeight: 48)
+                    .contentShape(.rect)
                 }
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 24)
-                .frame(minHeight: 48)
-                .contentShape(.rect)
+                .buttonStyle(.row)
+                .accessibilityHint("Ouvre la liste des threads")
             }
-            .buttonStyle(.row)
-            .accessibilityHint("Ouvre la liste des threads")
         }
         .transition(.opacity.combined(with: .offset(y: 30)))
     }
-
-    @ViewBuilder
-    private func summary(waiting: Int, running: Int) -> some View {
-        switch store.status {
-        case .loading:
-            Text("Je regarde tes threads…").foregroundStyle(Color.inkSoft)
-        case let .lost(message) where store.threads.isEmpty:
-            Text(message).foregroundStyle(Color.broken)
-        default:
-            if waiting > 0 { Text("\(waiting) pour toi").foregroundStyle(Color.yours) }
-            if running > 0 { Text("\(running) en cours").foregroundStyle(Color.theirs) }
-            if waiting + running == 0 { Text("Tous les threads").foregroundStyle(Color.ink) }
-        }
-    }
 }
 
-/// The thread the assistant talks about.
-private struct FocusCard: View {
-    @Environment(ThreadStore.self) private var store
-    @Environment(Space.self) private var space
-    let thread: ThreadItem
-
-    var body: some View {
-        Button { space.open(store.open(thread.id)) } label: {
-            HStack(spacing: 14) {
-                Knot(id: thread.id, state: thread.state).frame(width: 30, height: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(thread.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink).lineLimit(2)
-                    Text(thread.state.label)
-                        .font(.footnote)
-                        .foregroundStyle(thread.state.waitsForUser ? Color.yours : Color.inkSoft)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.inkSoft)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28, style: .continuous))
-        .padding(.horizontal, SpaceLayout.edge)
-        .id(thread.id)
+private extension AnyTransition {
+    /// The ball winds the words in when the call is over.
+    static var wound: AnyTransition {
+        .asymmetric(
+            insertion: .opacity,
+            removal: .scale(scale: 0.12, anchor: UnitPoint(x: 0.5, y: -0.45)).combined(with: .opacity)
+        )
     }
 }
