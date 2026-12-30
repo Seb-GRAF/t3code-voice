@@ -8,6 +8,7 @@
 // (`item/tool/call`), and the voice model is told to say its final answer.
 
 import { quoted } from "../../core/voiceConversation.ts";
+import type { ImageFile } from "../../ports/t3Backend.ts";
 import {
   type VoiceEngine,
   VoiceEngineError,
@@ -204,14 +205,17 @@ class CodexLiveSession implements VoiceSession {
       .catch(() => {});
   }
 
-  resolveToolCall(callId: string, result: unknown): void {
+  resolveToolCall(callId: string, result: unknown, photo?: ImageFile): void {
     const reply = this.pendingCalls.get(callId);
     if (reply === undefined) return;
     this.pendingCalls.delete(callId);
-    reply({
-      success: true,
-      contentItems: [{ type: "inputText", text: quoted(JSON.stringify(result)) }],
-    });
+    const contentItems: WireJson[] = [{ type: "inputText", text: quoted(JSON.stringify(result)) }];
+    if (photo !== undefined) {
+      const base64 = Buffer.from(photo.bytes).toString("base64");
+      const imageUrl = `data:${photo.contentType};base64,${base64}`;
+      contentItems.push({ type: "inputImage", imageUrl });
+    }
+    reply({ success: true, contentItems });
   }
 
   async close(): Promise<void> {

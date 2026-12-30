@@ -69,7 +69,8 @@ export type AgentRequest =
 export type RequestAnswers = Record<string, string | string[]>;
 
 export type RequestResponse =
-  | { answers: RequestAnswers }
+  /** `attachments`: pictures by question id. One is an answer without any words. */
+  | { answers: RequestAnswers; attachments: Record<string, Attachment[]> }
   /** "accept" allows this one request, never the next ones. */
   | { decision: "accept" | "decline" };
 
@@ -149,6 +150,15 @@ export interface ThreadMessage {
 export interface AttachedImage {
   id: string;
   name: string;
+}
+
+/** A picture T3 holds for a message that is not sent yet. */
+export interface Attachment {
+  type: "image";
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
 }
 
 /** Something an agent does besides writing: a command, a search, a subagent... */
@@ -240,7 +250,10 @@ export type LaunchWorkspace =
   | { type: "new_worktree"; baseBranch: string };
 
 export interface LaunchThreadRequest {
-  /** Sending the same id again returns the same thread instead of starting another one. */
+  /**
+   * Also the id of the new thread and of its first message. Sending the same id again returns
+   * the same thread instead of starting another one.
+   */
   commandId: string;
   projectId: string;
   /** A first title; T3 replaces it with one it writes from the prompt. */
@@ -251,6 +264,7 @@ export interface LaunchThreadRequest {
   runtimeMode: string;
   /** The user's request: the first message of the thread. */
   prompt: string;
+  attachments: Attachment[];
   workspace: LaunchWorkspace;
 }
 
@@ -261,6 +275,7 @@ export interface SendMessageRequest {
   /** Chosen by the companion, to find the message again (to cancel it while it waits). */
   messageId: string;
   text: string;
+  attachments: Attachment[];
   /** "queue": after the agent's current turn, or now when it has none. "steer": now, into the current turn. */
   mode: "queue" | "steer";
   /** The thread runs on this model from this message on; null keeps its own. */
@@ -321,6 +336,10 @@ export interface T3Backend {
   followThread(threadId: string, subscriber: ThreadSubscriber): Promise<() => void>;
   /** A picture attached to a message, or null when T3 does not have it. */
   readAttachedImage(id: string): Promise<ImageFile | null>;
+  /** Gives T3 a picture for a message to come. T3 drops it after a while when none takes it. */
+  uploadImage(name: string, image: ImageFile): Promise<Attachment>;
+  /** Drops a picture no message took. */
+  deleteUpload(id: string): Promise<void>;
   /** What the thread's pending request asks, or null when T3 no longer has it. */
   readRequest(threadId: string, requestId: string): Promise<AgentRequest | null>;
   /** Throws when the request no longer waits. */
@@ -343,6 +362,14 @@ export interface T3Backend {
   /** Marks the thread's result as dismissed by the user. */
   settleThread(commandId: string, threadId: string): Promise<void>;
   close(): void;
+}
+
+/** T3 no longer has a picture of the message, or it is not the one that was uploaded. */
+export class InvalidAttachmentError extends Error {
+  constructor() {
+    super("T3 refused a picture of the message.");
+    this.name = "InvalidAttachmentError";
+  }
 }
 
 /** What a pairing gave the companion: a token (a secret), its server and its scopes. */

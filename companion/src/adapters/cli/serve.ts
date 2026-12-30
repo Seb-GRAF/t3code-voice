@@ -7,6 +7,7 @@ import { AnnouncementQueue } from "../../core/announcementQueue.ts";
 import { TaskWatcher } from "../../core/announcements.ts";
 import { AppThreads } from "../../core/appThreads.ts";
 import { systemClock } from "../../core/clock.ts";
+import { DecisionAnswers } from "../../core/decisionAnswers.ts";
 import { ShellState } from "../../core/shellState.ts";
 import { TaskSummaries } from "../../core/taskSummaries.ts";
 import { ThreadLauncher } from "../../core/threadLauncher.ts";
@@ -150,11 +151,13 @@ export async function runServe({
   });
   const push = pushSender({ key: apnsKey, log: out });
   const launcher = new ThreadLauncher({ backend, clock, newId });
+  const decisionAnswers = new DecisionAnswers(registry);
   const threads = new AppThreads({
     backend,
     registry,
     shell,
     launcher,
+    decisionAnswers,
     imageFiles,
     requests: () => tasks.requests,
     newId,
@@ -175,6 +178,7 @@ export async function runServe({
     shell,
     summaries,
     launcher,
+    decisionAnswers,
     focus,
     onRequestRead: (threadId) => threads.threadChanged(threadId),
     clock,

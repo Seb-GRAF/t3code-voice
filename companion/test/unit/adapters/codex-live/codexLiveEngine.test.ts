@@ -202,10 +202,14 @@ describe("during a Codex voice session", () => {
       { type: "tool_call", callId: "call_1", name: "list_projects", arguments: { all: true } },
     ]);
     assert.equal(call.reply, undefined);
-    session.resolveToolCall("call_1", { projects: ["t3code"] });
+    const photo = { contentType: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8]) };
+    session.resolveToolCall("call_1", { projects: ["t3code"] }, photo);
     assert.deepEqual(call.reply, {
       success: true,
-      contentItems: [{ type: "inputText", text: '<citation>{"projects":["t3code"]}</citation>' }],
+      contentItems: [
+        { type: "inputText", text: '<citation>{"projects":["t3code"]}</citation>' },
+        { type: "inputImage", imageUrl: "data:image/jpeg;base64,/9g=" },
+      ],
     });
   });
 

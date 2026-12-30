@@ -137,6 +137,13 @@ export class FakeTransport implements T3Transport {
     return this.assets.get(relativeUrl) as ImageFile;
   }
 
+  /** What was sent to upload URLs. */
+  readonly uploads = new Map<string, Uint8Array>();
+
+  async uploadAsset(relativeUrl: string, bytes: Uint8Array): Promise<void> {
+    this.uploads.set(relativeUrl, bytes);
+  }
+
   lastConnection(): FakeConnection {
     const connection = this.connections.at(-1);
     if (!connection) throw new Error("no connection was opened");

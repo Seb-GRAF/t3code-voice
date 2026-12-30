@@ -2,6 +2,8 @@
 // Realtime API later). The companion opens the session with the phone's SDP offer and keeps
 // a control channel of its own, which carries the tool calls and the announcements.
 
+import type { ImageFile } from "./t3Backend.ts";
+
 /** A tool the voice model may call. `parameters` is a JSON Schema object. */
 export interface VoiceTool {
   name: string;
@@ -44,8 +46,11 @@ export interface VoiceSession {
   userTyped(text: string): void;
   /** Replaces what the voice model knows of the tasks, without a word to the user. */
   updateTasks(tasks: string): void;
-  /** Sends the result of a tool call back to the model. `result` must be JSON-serializable. */
-  resolveToolCall(callId: string, result: unknown): void;
+  /**
+   * Sends the result of a tool call back to the model, with a picture to look at when there is
+   * one. `result` must be JSON-serializable.
+   */
+  resolveToolCall(callId: string, result: unknown, photo?: ImageFile): void;
   /** Ends the session at the engine, which stops billing it. */
   close(): Promise<void>;
 }

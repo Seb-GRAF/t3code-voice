@@ -6,6 +6,7 @@
 //   T3_BIN=/path/to/t3 npm run test:integration
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
 import { awarenessOf, eventKeyOf } from "../../src/core/awareness.ts";
 import { isRunning, ShellState } from "../../src/core/shellState.ts";
 import {
+  InvalidAttachmentError,
   type ShellEvent,
   T3IncompatibleError,
   type Thread,
@@ -175,6 +177,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         effort: null,
         runtimeMode: "full-access",
         prompt: "Say hello.",
+        attachments: [],
         workspace: { type: "project_folder" },
       });
       await waitFor(() => state.threads.has(threadId), "thread.updated for the new thread");
@@ -290,6 +293,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         effort: null,
         runtimeMode: "full-access",
         prompt: "Say hello.",
+        attachments: [],
         workspace: { type: "new_worktree" as const, baseBranch: "main" },
       };
 
@@ -308,6 +312,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         threadId,
         messageId,
         text: "Say goodbye.",
+        attachments: [],
         mode: "queue",
         model: null,
       });
@@ -345,6 +350,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         effort: null,
         runtimeMode: "full-access",
         prompt: "Say hello.",
+        attachments: [],
         workspace: { type: "project_folder" },
       });
       await waitFor(() => state.threads.get(threadId)?.status === "failed", "the run to fail");
@@ -365,6 +371,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         threadId,
         messageId,
         text: "Say goodbye.",
+        attachments: [],
         mode: "queue",
         model: {
           providerInstanceId: "claudeAgent",
@@ -384,6 +391,83 @@ describe("T3Backend WebSocket adapter against a real T3", {
       await backend.settleThread(`${messageId}-settle`, threadId);
       await waitFor(() => state.threads.get(threadId)?.settled, "the thread to be settled");
       assert.equal(await backend.readAttachedImage("missing"), null);
+    } finally {
+      subscription.close();
+      backend.close();
+    }
+  });
+
+  test("a photo starts a thread, then goes with a message, and a retry sends nothing more", async () => {
+    const backend = await connect();
+    const state = new ShellState();
+    const subscription = backend.subscribeShell({
+      onEvent: (event) => state.apply(event),
+      onFatalError: (error) => assert.fail(error),
+    });
+    try {
+      await waitFor(() => findProject(state, "gamma"), "gamma");
+      const image = { contentType: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) };
+      const [first, second, dropped] = await Promise.all(
+        ["un.jpg", "deux.jpg", "trois.jpg"].map((name) => backend.uploadImage(name, image)),
+      );
+      assert.ok(first && second && dropped);
+      const id = randomUUID();
+      const launch = {
+        commandId: id,
+        projectId: findProject(state, "gamma")?.id as string,
+        title: "Photo probe",
+        model: { providerInstanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+        effort: null,
+        runtimeMode: "full-access",
+        prompt: "",
+        attachments: [first],
+      };
+      const folder = { type: "project_folder" as const };
+      const worktree = { type: "new_worktree" as const, baseBranch: "main" };
+
+      assert.deepEqual(await backend.launchThread({ ...launch, workspace: folder }), {
+        threadId: id,
+      });
+      // The first try may hold the folder: the retry then asks for a worktree.
+      assert.deepEqual(await backend.launchThread({ ...launch, workspace: worktree }), {
+        threadId: id,
+      });
+      const messageId = randomUUID();
+      const message = {
+        commandId: messageId,
+        threadId: id,
+        messageId,
+        text: "",
+        mode: "queue" as const,
+        model: null,
+      };
+      await backend.sendMessage({ ...message, attachments: [second] });
+      await backend.sendMessage({ ...message, attachments: [second] });
+
+      const { messages } = await backend.readThread(id);
+      const sent = messages.filter(({ role }) => role === "user");
+      assert.deepEqual(
+        sent.map(({ id, images }) => [id, images.map(({ name }) => name)]),
+        [
+          [id, ["un.jpg"]],
+          [messageId, ["deux.jpg"]],
+        ],
+      );
+      const [kept] = sent[1]?.images ?? [];
+      const served = await backend.readAttachedImage(kept?.id as string);
+      assert.deepEqual(new Uint8Array(served?.bytes ?? []), image.bytes);
+
+      await backend.deleteUpload(dropped.id);
+      const late = randomUUID();
+      await assert.rejects(
+        backend.sendMessage({
+          ...message,
+          commandId: late,
+          messageId: late,
+          attachments: [dropped],
+        }),
+        InvalidAttachmentError,
+      );
     } finally {
       subscription.close();
       backend.close();
@@ -410,6 +494,7 @@ describe("T3Backend WebSocket adapter against a real T3", {
         effort: null,
         runtimeMode: "full-access",
         prompt: "Say hello.",
+        attachments: [],
         workspace: { type: "new_worktree", baseBranch: "main" },
       });
       await backend.stopThread(`t3voice-it-stop-${Date.now()}`, threadId);

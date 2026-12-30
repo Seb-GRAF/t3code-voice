@@ -12,9 +12,13 @@
 import type { WireJson } from "./wire.ts";
 
 export class RpcError extends Error {
-  constructor(message: string) {
+  /** The name of the error behind it in T3 ("AttachmentClaimError"), or null. */
+  readonly causeName: string | null;
+
+  constructor(message: string, causeName: string | null = null) {
     super(message);
     this.name = "RpcError";
+    this.causeName = causeName;
   }
 }
 
@@ -152,12 +156,12 @@ class SocketRpcConnection implements RpcConnection {
       const entry = this.pending.get(message.requestId);
       if (!entry) return;
       this.pending.delete(message.requestId);
-      const failure = message.exit?._tag === "Success" ? null : describeFailure(message.exit);
+      const failure = message.exit?._tag === "Success" ? null : toRpcError(message.exit);
       if (entry.kind === "request") {
-        if (failure) entry.reject(new RpcError(failure));
+        if (failure) entry.reject(failure);
         else entry.resolve(message.exit.value);
       } else {
-        entry.handlers.onEnd(failure ? new RpcError(failure) : undefined);
+        entry.handlers.onEnd(failure ?? undefined);
       }
     } else if (message._tag === "Defect") {
       // A defect without a request id breaks the whole connection.
@@ -179,16 +183,19 @@ class SocketRpcConnection implements RpcConnection {
   }
 }
 
-/** Turns an Effect `Failure` exit into a short message. */
-function describeFailure(exit: WireJson): string {
+/** Turns an Effect `Failure` exit into an error with a short message. */
+function toRpcError(exit: WireJson): RpcError {
   const causes: WireJson[] = Array.isArray(exit?.cause) ? exit.cause : [];
   for (const cause of causes) {
     if (cause?._tag === "Fail") {
       const error = cause.error;
-      return String(error?.message ?? error?._tag ?? "request failed");
+      const message = String(error?.message ?? error?._tag ?? "request failed");
+      return new RpcError(message, error?.cause?.name ?? null);
     }
-    if (cause?._tag === "Die") return String(cause.defect ?? "server defect");
+    if (cause?._tag === "Die") return new RpcError(String(cause.defect ?? "server defect"));
   }
-  if (causes.some((cause) => cause?._tag === "Interrupt")) return "request interrupted";
-  return "request failed";
+  if (causes.some((cause) => cause?._tag === "Interrupt")) {
+    return new RpcError("request interrupted");
+  }
+  return new RpcError("request failed");
 }
