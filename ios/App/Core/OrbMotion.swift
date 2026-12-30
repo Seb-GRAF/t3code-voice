@@ -15,29 +15,41 @@ enum OrbMood: Equatable {
     var isLive: Bool { self == .microphoneClosed || self == .microphoneOpen }
 }
 
-/// A message that leaves the orb for something on screen, or news that comes back from it.
+/// A message that leaves the orb for a thread, or news that comes back from it.
 struct OrbFlight: Equatable {
     let id = UUID()
-    /// From the centre of the orb, in radiuses, up being positive.
+    /// Nil for a message to the assistant.
+    let thread: String?
+    /// Where the thread is when it has no knot around the ball: from the centre of the orb, in
+    /// radiuses, up being positive.
     let place: SIMD2<Float>
     let leaves: Bool
     let isUser: Bool
 }
 
+/// A thread of T3 around the ball.
+struct OrbThread: Equatable {
+    let id: String
+    /// Its agent stopped until the user answers. Otherwise it runs.
+    let waits: Bool
+}
+
 /// What the shaders draw: `OrbUniforms` in Orb.metal has the same fields in the same order.
 struct OrbUniforms: Equatable {
+    /// From the screen to the ball, as the finger and the lean of the phone turned it.
+    var turned = matrix_identity_float3x3
     var size = SIMD2<Float>(1, 1)
     var touch = SIMD2<Float>(0, 0)
     /// How far the finger pulled the ball from its place.
     var pull = SIMD2<Float>(0, 0)
+    /// Where the threads that wait for the user pull the ball.
+    var tug = SIMD2<Float>(0, 0)
     /// How far the phone leans.
     var tilt = SIMD2<Float>(0, 0)
     var time: Float = 0
-    /// How far the skeins turned, how far the light ran along the threads, and how far a finger
-    /// rolled the whole ball.
+    /// How far the skeins turned, and how far the light ran along the threads.
     var spin: Float = 0
     var flow: Float = 0
-    var roll: Float = 0
     /// Each of these goes from 0 to 1. The colours are how much of the ball is wound with them.
     var live: Float = 0
     var user: Float = 0
@@ -57,10 +69,7 @@ struct OrbUniforms: Equatable {
     var dark: Float = 1
     /// 0 with Reduce Motion: the light still follows the voices, the threads stay in place.
     var motion: Float = 1
-    /// How many threads of T3 wait for the user, and how many run.
-    var waiting: Float = 0
-    var running: Float = 0
-    private var unused: Float = 0
+    private var unused = SIMD2<Float>(0, 0)
     /// The loud syllables that make threads whip: which ones, since when, how strong.
     var whips = (SIMD4<Float>(0, 10, 0, 0), SIMD4<Float>(0, 10, 0, 0), SIMD4<Float>(0, 10, 0, 0), SIMD4<Float>(0, 10, 0, 0))
     /// Place, age, and 1 when it leaves; the colour is the sign of the age.
@@ -112,8 +121,14 @@ struct OrbMotion {
     }
     var levels = VoiceLevels()
     var reduceMotion = false
-    var waiting = 0
-    var running = 0
+    var isCalm = false
+    /// The threads around the ball, `places.count` at most.
+    var threads: [OrbThread] = [] {
+        didSet { if threads != oldValue { arrange() } }
+    }
+    /// The ball holds all its threads, to leave the middle of the screen.
+    var holdsThreads = false
+    private(set) var knots: [Knot] = []
     /// Where the finger pulls the ball, or nil when it is free.
     var finger: SIMD2<Float>?
     var tilt = SIMD2<Float>(0, 0)
@@ -125,11 +140,18 @@ struct OrbMotion {
     /// Below 0, the ball only draws itself tight before it lets go.
     private var unwinding = Self.tight
     private static let tight: Float = -0.16
-    private var rollSpeed: Float = 0
+    private var press = Spring<SIMD2<Float>>()
+    /// How the ball lies, how fast it turns around the axes of the screen, and how far the finger
+    /// went since the last frame.
+    private var lies = simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
+    private(set) var turning = SIMD2<Float>(0, 0)
+    private var dragged = SIMD2<Float>(0, 0)
+    /// How far a finger turned the ball since the start, in radians.
+    private(set) var turns: Float = 0
     private var level = SIMD2<Float>(0, 0)
     /// The slow part of each voice: a syllable is loud when it stands out of it.
     private var average = SIMD2<Float>(0, 0)
-    private var sinceWhip: Float = 0
+    private var sinceWhip: Float = 10
     private var whipCount: Float = 0
     /// How long a message takes from the screen to the ball.
     static let flightTime: Float = 0.5
@@ -145,11 +167,18 @@ struct OrbMotion {
 
     var pace: Pace {
         let isWinding = [uniforms.user, uniforms.assistant].contains { $0 > 0 && $0 < 1 }
-        let isPulled = finger != nil || length(pull.velocity) > 0.02
+        let isPulled = finger != nil || length(pull.velocity) > 0.02 || length(turning) > 0.05
+            || knots.contains { length($0.orbit.velocity) > 0.02 }
         let isStill = max(level.x, level.y) < 0.04 && uniforms.flash < 0.02 && uniforms.unwind < 0.02
             && uniforms.acting < 0.02 && newestFlightAge > 1.5
         if isWinding || isPulled || !isStill { return .lively }
         return mood.isLive ? .awake : .calm
+    }
+
+    /// Some threads are away from the ball. The GPU has nothing to do for them otherwise.
+    var hasFreeThreads: Bool {
+        uniforms.unwind > 0 || uniforms.acting > 0 || uniforms.slack > 0.01 || sinceWhip < 0.7 || newestFlightAge < 1.5
+            || max(uniforms.userVoice.max(), uniforms.assistantVoice.max()) > 0.15
     }
 
     // MARK: Events
@@ -160,10 +189,10 @@ struct OrbMotion {
     }
 
     /// The finger moved by `distance` since it pressed the ball, and by `step` just now.
-    mutating func drag(to point: SIMD2<Float>, distance: SIMD2<Float>, step: Float) {
+    mutating func drag(to point: SIMD2<Float>, distance: SIMD2<Float>, step: SIMD2<Float>) {
         uniforms.touch = point
         finger = distance
-        rollSpeed += step * 9
+        dragged += step
     }
 
     mutating func letGo() {
@@ -171,13 +200,15 @@ struct OrbMotion {
     }
 
     mutating func fly(_ flight: OrbFlight) {
-        if flight.leaves { hit(from: flight.place, strength: 1.1) }
+        let knot = holdsThreads ? nil : knots.first { $0.id == flight.thread }
+        // A knot brings its news itself.
+        guard flight.leaves || knot == nil else { return }
+        let place = knot?.place ?? flight.place
+        if flight.leaves { hit(from: place, strength: 1.1) }
         withUnsafeMutableBytes(of: &uniforms.flights) { bytes in
             let flights = bytes.bindMemory(to: SIMD4<Float>.self)
             let oldest = flights.indices.max { abs(flights[$0].z) < abs(flights[$1].z) }!
-            flights[oldest] = SIMD4(
-                flight.place.x, flight.place.y, flight.isUser ? 0.001 : -0.001, flight.leaves ? 1 : 0
-            )
+            flights[oldest] = SIMD4(place.x, place.y, flight.isUser ? 0.001 : -0.001, flight.leaves ? 1 : 0)
         }
     }
 
@@ -202,6 +233,108 @@ struct OrbMotion {
         uniforms.flash = strength
         uniforms.shockAge = 0
         shape.velocity += 2.5 * strength
+    }
+
+    // MARK: The threads of T3
+
+    /// The knot of a thread, on its orbit around the ball.
+    struct Knot {
+        let id: String
+        fileprivate(set) var waits: Bool
+        /// Which of the places it has.
+        fileprivate var slot: Int
+        /// Its thread is over: the ball winds it in.
+        fileprivate var isOver = false
+        /// The angle, and how far it is from the ball: 0 in it, 1 on the orbit.
+        fileprivate var orbit: Spring<SIMD2<Float>>
+        /// From 0 while it runs to 1 while it waits.
+        fileprivate(set) var warmth: Float
+        fileprivate(set) var place = SIMD2<Float>(0, 0)
+        fileprivate(set) var size: Float = 0
+        fileprivate(set) var isPressed = false
+
+        var angle: Float { orbit.value.x }
+        var reach: Float { orbit.value.y }
+    }
+
+    /// The angles of the orbit, without the bottom, where the words are. The threads that wait take
+    /// the first free one, near the thumb, and those that run the last one.
+    static let places: [Float] = [-0.66, 3.80, 3.20, -0.02, 2.58, 0.62]
+    /// Where the number of the threads that have no place goes.
+    static let restPlace = SIMD2<Float>(0, 1.42)
+
+    private mutating func arrange() {
+        for index in knots.indices where !threads.contains(where: { $0.id == knots[index].id }) {
+            knots[index].isOver = true
+        }
+        for (order, thread) in threads.enumerated() {
+            let index = knots.firstIndex { $0.id == thread.id }
+            if let index, knots[index].waits == thread.waits, !knots[index].isOver { continue }
+            let taken = knots.indices.filter { $0 != index && !knots[$0].isOver }.map { knots[$0].slot }
+            let free = Self.places.indices.filter { !taken.contains($0) }
+            guard let slot = thread.waits ? free.first : free.last else { continue }
+            if let index {
+                (knots[index].waits, knots[index].slot, knots[index].isOver) = (thread.waits, slot, false)
+                if thread.waits { beat(0.3) }
+            } else {
+                // They leave the ball one after the other, already on their way to their place.
+                let start = SIMD2(Self.places[slot] - 0.5, -0.25 * Float(order))
+                knots.append(Knot(
+                    id: thread.id, waits: thread.waits, slot: slot, orbit: Spring(value: start), warmth: thread.waits ? 1 : 0
+                ))
+                hit(from: Self.onOrbit(start.x), strength: 0.7)
+            }
+        }
+    }
+
+    private static func onOrbit(_ angle: Float) -> SIMD2<Float> {
+        SIMD2(cos(angle) * 1.34, sin(angle) * 1.42)
+    }
+
+    /// While the ball is unwound, there is nothing to tie them to.
+    private var windsThreads: Bool { holdsThreads || uniforms.unwind > 0 }
+
+    private mutating func moveKnots(_ seconds: Float) {
+        var pulls = SIMD2<Float>(0, 0)
+        for index in knots.indices {
+            let slot = Float(knots[index].slot)
+            // They all sway together, and each a little on its own.
+            let sway = 0.085 * sin(uniforms.time * 0.31) + 0.045 * sin(uniforms.time * 0.53 + slot * 2.1)
+            let target = SIMD2(
+                Self.places[knots[index].slot] + sway * uniforms.motion,
+                knots[index].isOver || windsThreads ? 0 : 1
+            )
+            knots[index].orbit.advance(seconds, to: target, stiffness: 46, damping: 9.5)
+            knots[index].warmth += ((knots[index].waits ? 1 : 0) - knots[index].warmth) * (1 - exp(-5 * seconds))
+            let reach = max(0, knots[index].reach), away = Self.onOrbit(knots[index].angle)
+            let float = 0.022 * sin(uniforms.time * 0.9 + slot * 1.7) * uniforms.motion
+            // A voice moves the orbit too, a little after the ball.
+            let voice = max(uniforms.userVoice[14], uniforms.assistantVoice[14]) * 0.05 * uniforms.motion
+            let grown = 0.72 + (0.28 + float + voice) * reach
+            knots[index].place = away * grown + uniforms.pull * 0.55
+            let near = 1 - 0.13 * away.y
+            let wanted = 0.118 * near * min(1, reach) * (knots[index].isPressed ? 1.3 : 1)
+            knots[index].size += (wanted - knots[index].size) * (1 - exp(-16 * seconds))
+            pulls += away * knots[index].warmth * min(1, reach)
+        }
+        let strength = 0.13 + 0.05 * sin(uniforms.time * 2.6)
+        uniforms.tug = pulls / max(length(pulls), 1) * strength
+        if let index = knots.firstIndex(where: { $0.isOver && $0.reach < 0.04 }) {
+            let knot = knots.remove(at: index)
+            guard !holdsThreads else { return }
+            hit(from: knot.place, strength: 1.4)
+            beat(0.4)
+        }
+    }
+
+    /// The knot under a finger.
+    func knot(at point: SIMD2<Float>, within distance: Float) -> Knot? {
+        knots.filter { !$0.isOver && !windsThreads && simd_distance($0.place, point) < distance }
+            .min { simd_distance($0.place, point) < simd_distance($1.place, point) }
+    }
+
+    mutating func pressKnot(_ id: String?) {
+        for index in knots.indices { knots[index].isPressed = knots[index].id == id }
     }
 
     // MARK: Time
@@ -232,16 +365,14 @@ struct OrbMotion {
         // The last thread is back in its place.
         if mood.isLive, wasUnwound && uniforms.unwind == 0 || wasActing && uniforms.acting == 0 { beat(1) }
         go(&uniforms.slack, to: mood == .failed ? 1 : isLost ? 0.45 : 0, speed: 2.5)
-        go(&uniforms.press, to: finger == nil ? 0 : 1, speed: finger == nil ? 10 : 22)
-        go(&uniforms.motion, to: reduceMotion ? 0 : 1, speed: 6)
-        go(&uniforms.waiting, to: Float(min(waiting, 5)), speed: 2)
-        go(&uniforms.running, to: Float(min(running, 5)), speed: 2)
+        go(&uniforms.motion, to: reduceMotion ? 0 : isCalm ? 0.45 : 1, speed: 6)
         go(&uniforms.flash, to: 0, speed: 3.6)
         go(&uniforms.tilt.x, to: tilt.x * uniforms.motion, speed: 7)
         go(&uniforms.tilt.y, to: tilt.y * uniforms.motion, speed: 7)
 
         hear(seconds)
         spring(seconds)
+        moveKnots(seconds)
 
         let busy = uniforms.acting + 1.6 * uniforms.unwind
         let turning = 0.10 + 0.06 * uniforms.live + 1.25 * busy + 0.22 * uniforms.assistant + 0.16 * uniforms.user
@@ -304,16 +435,24 @@ struct OrbMotion {
 
     private mutating func spring(_ seconds: Float) {
         let loudness = max(level.x * 0.045, level.y * 0.085) * uniforms.motion
-        let size = (mood.isLive ? 0 : -0.02) + loudness - 0.05 * uniforms.press
+        let size = (mood.isLive ? 0 : -0.02) + loudness - 0.05 * uniforms.press - 0.05 * uniforms.acting
         shape.advance(seconds, to: SIMD2(size, size), stiffness: 150, damping: 13)
         uniforms.swell = shape.value.x
 
-        let reach = finger.map { $0 * 0.5 / (1 + length($0)) } ?? SIMD2(0, 0)
+        press.advance(seconds, to: finger == nil ? SIMD2(0, 0) : SIMD2(1, 1), stiffness: 380, damping: 20)
+        uniforms.press = press.value.x
+        let reach = finger.map { $0 * 0.34 / (1 + length($0)) } ?? SIMD2(0, 0)
         pull.advance(seconds, to: reach, stiffness: finger == nil ? 210 : 420, damping: finger == nil ? 9 : 30)
         uniforms.pull = pull.value * uniforms.motion
 
-        rollSpeed *= exp(-1.8 * seconds)
-        uniforms.roll += rollSpeed * seconds * uniforms.motion
+        // The finger holds the silk. Then the ball goes on by itself, and slows down.
+        if finger == nil { turning *= exp(-1.5 * seconds) } else { turning += (dragged / seconds - turning) * (1 - exp(-28 * seconds)) }
+        dragged = SIMD2(0, 0)
+        let turn = turning * seconds * uniforms.motion, angle = length(turn)
+        turns += angle
+        if angle > 1e-5 { lies = (simd_quatf(angle: angle, axis: SIMD3(-turn.y, turn.x, 0) / angle) * lies).normalized }
+        let leaning = simd_quatf(angle: uniforms.tilt.x, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: uniforms.tilt.y, axis: SIMD3(1, 0, 0))
+        uniforms.turned = simd_float3x3((leaning * lies).inverse)
     }
 
     /// The bands of the ball, the outer one first. The same for each pixel, so the GPU gets them.
@@ -331,10 +470,15 @@ struct OrbMotion {
                 axis: normalize(SIMD3(0.3, 1, 0.2))
             )
             let sway = simd_quatf(angle: 0.5 * sin(uniforms.spin * 0.31 + n * 1.9), axis: SIMD3(1, 0, 0))
-            let axis = normalize(sway.act(turn.act(SIMD3(cos(around) * ring, y, sin(around) * ring))))
+            // The belt stays across the ball.
+            let axis = index == 0
+                ? normalize(SIMD3(0.42 + 0.10 * sin(uniforms.time * 0.23), 1, 0.34 + 0.08 * sin(uniforms.time * 0.31)))
+                : normalize(sway.act(turn.act(SIMD3(cos(around) * ring, y, sin(around) * ring))))
             let side = normalize(cross(axis, abs(axis.y) < 0.9 ? SIMD3(0, 1, 0) : SIMD3(1, 0, 0)))
             let radius = 1 - 0.002 * n + uniforms.slack * 0.10 * (h3 - 0.3) - 0.22 * uniforms.unwind
-            return OrbSkein(axis: SIMD4(axis, radius), start: SIMD4(side, 0.13 + 0.13 * h1))
+            // It is tight while the microphone is closed.
+            let width = index == 0 ? 0.095 + 0.055 * uniforms.user : 0.13 + 0.13 * h1
+            return OrbSkein(axis: SIMD4(axis, radius), start: SIMD4(side, width))
         }
     }
 }

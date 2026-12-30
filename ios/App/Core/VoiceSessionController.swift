@@ -139,10 +139,8 @@ protocol VoiceCall: AnyObject {
     /// Sends the voice to the iPhone speaker, or back to the earpiece or the headset. It
     /// changes only the output: the audio session stays active.
     func setSpeaker(_ on: Bool) throws
-    /// Whether the voice goes to the iPhone speaker now.
-    var outputIsSpeaker: Bool { get }
-    /// Whether the voice goes to the earpiece now: no headset is there.
-    var outputIsEarpiece: Bool { get }
+    /// Where the voice goes now.
+    var output: AudioOutput { get }
     /// Closes the connection and the microphone. Safe to call twice.
     func hangUp()
     /// Sends silence instead of the microphone, or the microphone again.
@@ -184,6 +182,8 @@ final class VoiceSessionController: ObservableObject {
     /// set it otherwise: an answer about the code must not play aloud in a room by surprise
     /// (decided by Thomas in #19).
     @Published private(set) var speaker = false
+    /// Where the voice goes while the speaker is off.
+    @Published private(set) var output = AudioOutput.iPhone
     /// A finger on the orb keeps the microphone open.
     @Published private(set) var isHeld = false
     /// The assistant acts, and did not tell the result yet.
@@ -376,13 +376,14 @@ final class VoiceSessionController: ObservableObject {
         switch event {
         case .sessionStarted:
             guard state == .connecting || state == .reconnecting else { return }
+            output = call.output
             // Again, so that the next press on the AirPods does the opposite, also after a press
             // while connecting.
             call.setMuted(!microphoneOpen)
             show(.live(muted: !microphoneOpen))
             if liveSince == nil {
                 liveSince = now()
-                if settings.startsOnSpeaker, call.outputIsEarpiece { toggleSpeaker() }
+                if settings.startsOnSpeaker, call.output == .iPhone { toggleSpeaker() }
             }
             feedback.play(.start)
             let lostAt = self.lostAt
@@ -415,7 +416,8 @@ final class VoiceSessionController: ObservableObject {
         case .routeChanged:
             // The event can arrive after a tap turned the speaker on again, so read the route
             // now. A route change only ever turns the speaker off (spec #15, "Audio").
-            if !call.outputIsSpeaker { showSpeaker(false) }
+            output = call.output
+            if output != .speaker { showSpeaker(false) }
         case .lost:
             if state.isLive {
                 await reconnect(call)

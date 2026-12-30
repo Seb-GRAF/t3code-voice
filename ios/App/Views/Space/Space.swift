@@ -44,6 +44,8 @@ final class Space {
     /// How far a finger pulls the panel to put it back in the chip.
     @ObservationIgnored var modelPull: CGFloat = 1
     @ObservationIgnored var listIsAtTop = true
+    /// The user went back in what was said during the call.
+    @ObservationIgnored var readsBack = false
     @ObservationIgnored var listScrolls = false
 
     /// What the text field writes to.
@@ -177,6 +179,7 @@ final class Space {
         guard gallery == nil, newThread == nil else { return nil }
         if vertical, sheet.isMoving { return .rise }
         if rise < 0.5 {
+            guard !readsBack else { return nil }
             // The ball follows a finger that pulls it, unless it is thrown.
             return vertical && velocity.y < (orb.contains(start) ? -900 : 0) ? .rise : nil
         }
@@ -269,12 +272,13 @@ struct SpaceLayout: Equatable {
 
     func barTop(_ height: CGFloat) -> CGFloat { size.height - barBottom - height }
 
-    func orb(dock: CGFloat, inCall: Bool) -> CGRect {
+    /// Alone on the screen, it is in the middle. It is higher when there is something to read under it.
+    func orb(dock: CGFloat, isAlone: Bool) -> CGRect {
         let full = min(size.width * 0.64, size.height * 0.29)
         // How far the keyboard is up, also while a finger pulls it down.
         let typing = min(1, max(0, (bottom - 40) / 240))
         let home = full * (1 - 0.44 * typing)
-        let restY = size.height * (inCall ? 0.29 : 0.31)
+        let restY = size.height * (isAlone ? 0.40 : 0.31)
         let homeY = restY + (top + 44 + home / 2 - restY) * typing
         let diameter = home + (50 - home) * dock
         let x = size.width / 2 + (size.width / 2 - Self.edge - Self.bar / 2) * dock

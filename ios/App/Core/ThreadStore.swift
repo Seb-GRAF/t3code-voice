@@ -22,6 +22,8 @@ final class ThreadStore {
     private(set) var news: ThreadItem?
     /// What the search finds in all the threads. Nil when nothing is searched.
     private(set) var found: [ThreadItem]?
+    /// How many times the user asked to reach the Mac again.
+    private(set) var retries = 0
     /// What the last action could not do, to say once.
     var problem: String?
     /// The threads the user can see in a list, and may open next.
@@ -77,6 +79,13 @@ final class ThreadStore {
         threads.first { $0.id == focus?.threadId }
     }
 
+    var isLost: Bool {
+        if case .lost = status { true } else { false }
+    }
+
+    /// The user asked to reach the Mac again, and it did not answer yet.
+    var isSearching: Bool { status == .loading && retries > 0 }
+
     func thread(_ id: String) -> ThreadItem? {
         threads.first { $0.id == id }
     }
@@ -101,6 +110,12 @@ final class ThreadStore {
             await sleep(delay)
             delay = min(delay * 2, 15)
         }
+    }
+
+    /// Does not wait for the next try.
+    func retry() {
+        status = .loading
+        retries += 1
     }
 
     /// Another companion can be paired next: nothing of this one stays.

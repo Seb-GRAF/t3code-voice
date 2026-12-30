@@ -1,5 +1,6 @@
 // How the orb goes from one state to the next, frame after frame.
 
+import simd
 import XCTest
 @testable import T3Voice
 
@@ -83,12 +84,57 @@ final class OrbMotionTests: XCTestCase {
     }
 
     func testTheBallBeatsWhenNewsArrivesAndNotWhenAMessageLeaves() {
-        motion.fly(OrbFlight(place: SIMD2(0, -2), leaves: true, isUser: true))
+        motion.fly(OrbFlight(thread: nil, place: SIMD2(0, -2), leaves: true, isUser: true))
         XCTAssertTrue(run(1).allSatisfy { $0.flash == 0 })
 
-        motion.fly(OrbFlight(place: SIMD2(0, -2), leaves: false, isUser: false))
+        motion.fly(OrbFlight(thread: nil, place: SIMD2(0, -2), leaves: false, isUser: false))
         XCTAssertEqual(run(0.4).last!.flash, 0)
         XCTAssertGreaterThan(run(0.2).map(\.flash).max()!, 0.3)
+    }
+
+    func testAThreadThatStartsToWaitGoesToTheFirstFreePlaceAndTheOthersStay() {
+        motion.threads = [OrbThread(id: "a", waits: true), OrbThread(id: "b", waits: false), OrbThread(id: "c", waits: false)]
+        run(3)
+        let before = motion.knots.map(\.place)
+
+        motion.threads = [OrbThread(id: "a", waits: true), OrbThread(id: "c", waits: true), OrbThread(id: "b", waits: false)]
+        run(3)
+
+        let after = motion.knots.map(\.place)
+        XCTAssertLessThan(simd_distance(before[0], after[0]), 0.3)
+        XCTAssertLessThan(simd_distance(before[1], after[1]), 0.3)
+        XCTAssertGreaterThan(simd_distance(before[2], after[2]), 1)
+        XCTAssertEqual(motion.knots[2].warmth, 1, accuracy: 0.01)
+    }
+
+    func testTheBallWindsInAThreadThatIsOverAndBeatsOnceItIsThere() {
+        motion.threads = [OrbThread(id: "a", waits: false)]
+        run(2)
+
+        motion.threads = []
+        motion.fly(OrbFlight(thread: "a", place: SIMD2(0, -2), leaves: false, isUser: false))
+        XCTAssertNil(motion.knot(at: motion.knots[0].place, within: 0.1))
+        let frames = run(1)
+
+        XCTAssertTrue(motion.knots.isEmpty)
+        XCTAssertEqual(frames[5].flash, 0)
+        // Once: the news came with the knot.
+        XCTAssertEqual(zip(frames, frames.dropFirst()).filter { $1.flash > $0.flash }.count, 1)
+    }
+
+    func testABallThatTheFingerLeavesGoesOnTurningThenStops() {
+        motion.press(at: SIMD2(0, 0))
+        for step in 1...20 {
+            motion.drag(to: SIMD2(0, 0), distance: SIMD2(0.05 * Float(step), 0), step: SIMD2(0.05, 0))
+            run(1 / 120)
+        }
+        motion.letGo()
+
+        let turned = motion.turns
+        run(1)
+        XCTAssertGreaterThan(motion.turns, turned + 0.5)
+        run(5)
+        XCTAssertEqual(motion.pace, .calm)
     }
 
     func testReduceMotionKeepsTheBallWound() {

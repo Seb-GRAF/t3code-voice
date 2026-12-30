@@ -315,7 +315,10 @@ describe("T3's threads", () => {
     const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
     assert.ok(reader);
     let received = "";
-    const next = async () => {
+    const next = async (): Promise<{
+      event: string;
+      data: ReturnType<typeof JSON.parse>;
+    } | null> => {
       while (!received.includes("\n\n")) {
         const { done, value } = await reader.read();
         if (done) return null;
@@ -323,6 +326,7 @@ describe("T3's threads", () => {
       }
       const [block = ""] = received.split("\n\n", 1);
       received = received.slice(block.length + 2);
+      if (block === ":") return next();
       const [name = "", data = ""] = block.split("\n");
       return { event: name.replace("event: ", ""), data: JSON.parse(data.replace("data: ", "")) };
     };

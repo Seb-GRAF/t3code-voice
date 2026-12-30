@@ -16,6 +16,8 @@ struct SettingsView: View {
                     MicrophoneModes()
                     SettingsTitle("Appel")
                     call
+                    SettingsTitle("Orbe")
+                    orb
                     if let catalog = store.catalog {
                         SettingsTitle("Nouveaux threads")
                         NewThreadModelRow(catalog: catalog)
@@ -69,6 +71,27 @@ struct SettingsView: View {
                 title: "Garder l'écran allumé",
                 detail: "Pendant l'appel, dans l'app.",
                 isOn: $settings.keepsScreenOn
+            )
+        }
+    }
+
+    private var orb: some View {
+        @Bindable var settings = settings
+        return VStack(spacing: 0) {
+            SettingsToggle(
+                title: "Threads autour de l'orbe",
+                detail: "Ceux qui t'attendent et ceux qui tournent. Touche un nœud pour l'ouvrir.",
+                isOn: $settings.showsThreadsAround
+            )
+            SettingsToggle(
+                title: "Animations calmes",
+                detail: "L'orbe bouge moins et use moins la batterie.",
+                isOn: $settings.isCalm
+            )
+            SettingsToggle(
+                title: "Vibrations",
+                detail: "Quand tu touches l'orbe et quand le micro s'ouvre ou se ferme.",
+                isOn: $settings.vibrates
             )
         }
     }
