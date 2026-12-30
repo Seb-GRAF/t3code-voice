@@ -9,6 +9,7 @@ struct OrbView: UIViewRepresentable {
 
     var mood: OrbMood
     var matter = OrbMatter.silk
+    var characterColour = CharacterColour.violet
     var acting = false
     /// The threads that turn around it, and how many more have no place there.
     var threads: [OrbThread] = []
@@ -45,6 +46,7 @@ struct OrbView: UIViewRepresentable {
             motion.field = field
             motion.reduceMotion = reduceMotion
             motion.isCalm = isCalm
+            motion.character.colour = characterColour
         }
         view.drawing.show(matter, isDark: colorScheme == .dark)
         view.flight = flight

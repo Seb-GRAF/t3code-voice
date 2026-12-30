@@ -26,7 +26,7 @@ struct CharacterUniforms {
 }
 
 /// The wool of the character, as light.
-struct CharacterColour {
+struct CharacterWool {
     let base, shade: SIMD3<Float>
 
     init(_ base: UInt32, shade: UInt32) {
@@ -35,6 +35,21 @@ struct CharacterColour {
             return SIMD3(pow(parts.x, 2.2), pow(parts.y, 2.2), pow(parts.z, 2.2))
         }
         (self.base, self.shade) = (light(base), light(shade))
+    }
+
+    init(base: SIMD3<Float>, shade: SIMD3<Float>) {
+        (self.base, self.shade) = (base, shade)
+    }
+}
+
+extension CharacterColour {
+    var wool: CharacterWool {
+        switch self {
+        case .violet: CharacterWool(0xCDB8FF, shade: 0x6440B8)
+        case .pink: CharacterWool(0xFFB3D2, shade: 0xB23C7C)
+        case .ecru: CharacterWool(0xFFF0DA, shade: 0xB89878)
+        case .grey: CharacterWool(0xD0D4DE, shade: 0x585D6C)
+        }
     }
 }
 
@@ -57,7 +72,9 @@ struct CharacterMotion {
         var look = SIMD2<Float>(0, 0)
     }
 
-    var colour = CharacterColour(0xCDB8FF, shade: 0x6440B8)
+    var colour = CharacterColour.violet
+    /// Its wool now: a new colour soaks in.
+    private var wool: CharacterWool?
     private(set) var uniforms = CharacterUniforms()
     private(set) var feeling = Feeling.resting
     /// Since when it feels so.
@@ -132,7 +149,9 @@ struct CharacterMotion {
             blinkAge = 0
         }
         blinkAge += seconds
-        show(voice: max(user, assistant))
+        let dye = colour.wool, soaked = 1 - exp(-6 * seconds)
+        wool = wool.map { CharacterWool(base: mix($0.base, dye.base, t: soaked), shade: mix($0.shade, dye.shade, t: soaked)) } ?? dye
+        show(voice: max(user, assistant), wool: wool!)
     }
 
     private mutating func chance() -> Float {
@@ -265,7 +284,7 @@ struct CharacterMotion {
 
     // MARK: What is drawn
 
-    private mutating func show(voice: Float) {
+    private mutating func show(voice: Float, wool: CharacterWool) {
         let turned = simd_quatf(angle: head.value.x + spin.value.x, axis: SIMD3(0, 1, 0))
             * simd_quatf(angle: -head.value.y - spin.value.y, axis: SIMD3(1, 0, 0))
             * simd_quatf(angle: -head.value.z, axis: SIMD3(0, 0, 1))
@@ -277,9 +296,9 @@ struct CharacterMotion {
         uniforms.voice = voice
         uniforms.eyes = (eye(-1), eye(1))
         uniforms.lobes = (lobe(lobes.value.x), lobe(lobes.value.y))
-        let grey = dot(colour.base, SIMD3(0.3, 0.55, 0.15)), pale = 0.62 * sad
-        uniforms.base = SIMD4(mix(colour.base, SIMD3(repeating: grey * 0.8), t: pale), 1)
-        uniforms.shade = SIMD4(colour.shade, 1)
+        let grey = dot(wool.base, SIMD3(0.3, 0.55, 0.15)), pale = 0.62 * sad
+        uniforms.base = SIMD4(mix(wool.base, SIMD3(repeating: grey * 0.8), t: pale), 1)
+        uniforms.shade = SIMD4(wool.shade, 1)
         uniforms.tip = SIMD4(mix(SIMD3(1, 1, 1), SIMD3(repeating: grey), t: pale), 1)
     }
 

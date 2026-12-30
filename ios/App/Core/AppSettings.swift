@@ -19,6 +19,14 @@ enum OrbMatter: String, CaseIterable {
     case character
 }
 
+/// The wool of the character.
+enum CharacterColour: String, CaseIterable {
+    case violet
+    case pink
+    case ecru
+    case grey
+}
+
 /// What the user chose, kept on this iPhone.
 @MainActor
 @Observable
@@ -53,6 +61,9 @@ final class AppSettings {
     var orbMatter: OrbMatter {
         didSet { defaults.set(orbMatter.rawValue, forKey: "orbMatter") }
     }
+    var characterColour: CharacterColour {
+        didSet { defaults.set(characterColour.rawValue, forKey: "characterColour") }
+    }
     /// The threads that run and those that wait turn around the orb.
     var showsThreadsAround: Bool {
         didSet { defaults.set(showsThreadsAround, forKey: "showsThreadsAround") }
@@ -86,6 +97,7 @@ final class AppSettings {
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")
         orbMatter = defaults.string(forKey: "orbMatter").flatMap(OrbMatter.init) ?? .silk
+        characterColour = defaults.string(forKey: "characterColour").flatMap(CharacterColour.init) ?? .violet
         showsThreadsAround = defaults.bool(forKey: "showsThreadsAround")
         isCalm = defaults.bool(forKey: "isCalm")
         vibrates = defaults.bool(forKey: "vibrates")
