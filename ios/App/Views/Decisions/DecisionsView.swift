@@ -70,6 +70,10 @@ struct DecisionsView: View {
         .onAppear { withAnimation(space.rise > 0.5 ? nil : Space.spring) { hasArrived = true } }
         .onChange(of: stack.news) { withAnimation(Space.spring) { stack.update() } }
         .task(id: stack.cards.count) { await stack.readAhead() }
+        .task(id: stack.answeredIds) {
+            guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            await stack.readAnswered()
+        }
         .onChange(of: stack.cards.first?.id) { AccessibilityNotification.ScreenChanged().post() }
         .sensoryFeedback(trigger: stack.cards.map(\.id)) { old, new in
             guard old.count >= new.count, old.first != new.first else { return nil }
@@ -149,6 +153,7 @@ private struct DecisionCard: View {
                     }
                     .defaultScrollAnchor(.bottom)
                     .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicatorsFlash(trigger: isFront)
                     // A question longer than the card starts with its first words, not with its answers.
                     .onChange(of: [asked, words, isFront ? 1 : 0]) {
                         if asked + 36 > place.size.height { scroll.scrollTo(Self.question, anchor: .top) }
@@ -181,8 +186,7 @@ private struct DecisionCard: View {
             if space.rise < 0.5 { await thread.follow() }
         }
         .task(id: card.settled) {
-            guard card.settled != nil else { return }
-            try? await Task.sleep(for: .seconds(1.3))
+            guard card.settled != nil, (try? await Task.sleep(for: .seconds(1.3))) != nil else { return }
             withAnimation(Space.spring) { stack.dropSettled() }
         }
         .onChange(of: thread.answerProblem) { store.problem = nil }

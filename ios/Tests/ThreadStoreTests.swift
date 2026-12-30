@@ -433,6 +433,21 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(stack.cards.map(\.id), ["second", "first"])
     }
 
+    func testAnAgentThatAsksAgainAtOnceComesBack() async {
+        let thread = waiting("a", .permission(permission("r1")), at: 1)
+        let stack = DecisionStack(store: store)
+        transport.responses = [response(204)]
+        await thread.decide(permission("r1"), allow: false)
+        stack.update()
+        XCTAssertTrue(stack.cards.isEmpty)
+
+        thread.apply(.request(.permission(permission("r2"))))
+        stack.update()
+
+        XCTAssertEqual(stack.cards.map(\.id), ["a"])
+        XCTAssertEqual(stack.left, 1)
+    }
+
     func testACardPutOffComesBackOnceAndSendsNothing() {
         _ = waiting("a", .permission(permission("r1")), at: 2)
         _ = waiting("b", .permission(permission("r2")), at: 1)
@@ -466,6 +481,9 @@ final class ThreadStoreTests: XCTestCase {
 
         XCTAssertEqual(stack.cards.map(\.id), ["a", "c"])
         XCTAssertEqual(stack.cards[0].settled, "Réglé à la voix")
+        stack.putOff()
+        XCTAssertEqual(stack.cards.map(\.id), ["a", "c"])
+        stack.dropSettled()
         stack.dropSettled()
         XCTAssertEqual(stack.cards.map(\.id), ["c"])
     }

@@ -23,6 +23,8 @@ final class Space {
     private(set) var cardPull: CGFloat = 0
     /// Where the user was when the decisions came.
     @ObservationIgnored private var cameFromList = false
+    /// The thread that opened from a card, and goes back to it.
+    private var threadOfCard: OpenThread?
     /// 0 with the models in their chip, 1 with their panel open.
     var modelRise: CGFloat = 0 { didSet { choosesModel = modelRise > 0 } }
     private(set) var choosesModel = false
@@ -100,6 +102,7 @@ final class Space {
     func open(_ thread: OpenThread) {
         if decisions != nil, rise < 0.5 {
             // Over the card, without the list under it.
+            threadOfCard = thread
             pages?.showsList = false
             sheet.put(at: 1)
             pages?.show(thread, over: nil, at: 0)
@@ -157,7 +160,7 @@ final class Space {
 
     /// The thread that is under this one. Nil is the list, or the card it opened from.
     func origin(of thread: OpenThread) -> OpenThread? {
-        decisions?.cards.first?.thread === thread ? nil : thread.parent
+        decisions != nil && threadOfCard === thread ? nil : thread.parent
     }
 
     /// Nil is the list, or the card on screen.
