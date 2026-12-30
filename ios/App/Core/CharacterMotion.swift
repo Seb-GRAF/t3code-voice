@@ -172,6 +172,14 @@ struct CharacterMotion {
         return product - floor(product)
     }
 
+    /// The user cuts it: it stops at once, blinks and looks at them.
+    mutating func startle() {
+        silence = 10
+        blinkAge = 0
+        (glance, glanceIn) = (SIMD2(0, 0), 1.2)
+        body.velocity.x += 1.8
+    }
+
     // MARK: What it feels
 
     private mutating func notice(_ orb: OrbMotion) {

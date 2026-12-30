@@ -34,6 +34,18 @@ final class CallTranscriptTests: XCTestCase {
         )
     }
 
+    func testAWordSaysWhenItIsSaidAndANoiseIsNone() {
+        XCTAssertEqual(
+            read(#"{"type":"output_transcript.added","start_ms":1200,"end_ms":1400,"item":{"id":"i1","type":"output_transcript","text":" Le panier"}}"#),
+            [.word(.assistant, " Le panier", start: 1200, end: 1400)]
+        )
+        XCTAssertEqual(
+            read(#"{"type":"input_transcript.added","start_ms":5600,"end_ms":5800,"item":{"id":"i2","type":"input_transcript","text":"Comb"}}"#),
+            [.word(.user, "Comb", start: 5600, end: 5800)]
+        )
+        XCTAssertEqual(read(#"{"type":"input_transcript.added","start_ms":1,"end_ms":2,"item":{"id":"i3","text":" "}}"#), [])
+    }
+
     func testOtherMessagesSayWhatTheAssistantDoesOrNothing() {
         XCTAssertEqual(read(#"{"type":"delegation.created"}"#), [.assistantActs])
         XCTAssertEqual(read(#"{"type":"session.context.appended"}"#), [.assistantLearns])
@@ -52,6 +64,16 @@ final class CallTranscriptTests: XCTestCase {
         captions.read(.done(turn: "u1", .user, "Où en est le menu ?"))
         XCTAssertEqual(captions.last, .init(id: "u1", speaker: .user, text: "Où en est le menu ?", open: false))
         XCTAssertNil(captions.speaker)
+    }
+
+    func testTwoAnswersInOneTurnHaveASpaceBetweenThem() {
+        let captions = Captions()
+        captions.read(.started(turn: "a1", .assistant, "D’accord."))
+        captions.read(.words(turn: "a1", "Quatre"))
+        XCTAssertEqual(captions.last?.text, "D’accord. Quatre")
+
+        captions.read(.done(turn: "a1", .assistant, "D’accord.Quatre."))
+        XCTAssertEqual(captions.last?.text, "D’accord. Quatre.")
     }
 
     func testAThreadIsNamedOnceUnderTheWordsThatAreAboutIt() {

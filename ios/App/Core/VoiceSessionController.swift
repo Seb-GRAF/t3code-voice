@@ -124,6 +124,9 @@ enum VoiceCallEvent: Equatable {
     case headsetMuteChanged(muted: Bool)
     /// What one side says, for the captions.
     case transcript(Transcript)
+    /// A word, and when it is said on the call's clock, in milliseconds. It comes just before its
+    /// sound, while a turn can come 2 s after its first words.
+    case word(Speaker, String, start: Int, end: Int)
 }
 
 /// One WebRTC call to the voice engine, with the audio session. A new one for each session.
@@ -145,6 +148,8 @@ protocol VoiceCall: AnyObject {
     func hangUp()
     /// Sends silence instead of the microphone, or the microphone again.
     func setMuted(_ muted: Bool)
+    /// Plays nothing of the assistant, or plays it again. A new connection plays it.
+    func setSilenced(_ silenced: Bool)
     /// The orb asks at each frame it draws, so nothing is measured while it is hidden.
     func levels() -> VoiceLevels
 }
@@ -192,6 +197,8 @@ final class VoiceSessionController {
     /// The user typed to the assistant, which did not start to answer yet. The voice engine
     /// says nothing about this wait, and it makes no sound.
     private(set) var answerDue = false
+    /// How many times the user cut the assistant.
+    private(set) var cuts = 0
     /// When the current call was first live.
     private(set) var liveSince: Date?
     let captions = Captions()
@@ -214,6 +221,11 @@ final class VoiceSessionController {
     /// What the user typed before the call could take it.
     private var waitingText: String?
     private var resultArrived = false
+    /// The user cut the assistant, and its next answer did not start.
+    private var cut: Cut?
+    /// When the assistant was last heard, and where its last word ends on the call's clock.
+    private var heardAt = Date.distantPast
+    private var lastWordEnd = 0
     /// When the connection dropped, until a new one works.
     private var lostAt: Date?
 
@@ -291,10 +303,18 @@ final class VoiceSessionController {
     }
 
     func levels() -> VoiceLevels {
-        call?.levels() ?? VoiceLevels()
+        var levels = call?.levels() ?? VoiceLevels()
+        if cut != nil {
+            // The call still gives the level of the last moment before the cut.
+            levels.assistant = 0
+        } else if levels.assistant > 0 {
+            heardAt = now()
+        }
+        return levels
     }
 
-    /// A tap on the orb: it starts the call, then opens and closes the microphone.
+    /// A tap on the orb: it starts the call, then cuts the assistant, or opens and closes the
+    /// microphone.
     func tap() async {
         if !state.isLive { await start() } else if settings.microphone != .hold { await toggleMute() }
     }
@@ -307,10 +327,15 @@ final class VoiceSessionController {
         await setMuted(!pressed)
     }
 
-    /// The Mute/Unmute button of the Live Activity, or VoiceOver on the orb.
+    /// The Mute/Unmute button of the Live Activity, or VoiceOver on the orb. An open microphone
+    /// stays open when the user cuts the assistant: they go on with their own words.
     func toggleMute() async {
         guard case let .live(muted) = state else { return }
-        await setMuted(!muted)
+        if !muted, cutAssistant() {
+            await tellCut()
+        } else {
+            await setMuted(!muted)
+        }
     }
 
     // MARK: Settings a running call follows
@@ -374,6 +399,7 @@ final class VoiceSessionController {
 
     private func handle(_ event: VoiceCallEvent, from call: VoiceCall) async {
         guard call === self.call else { return }
+        if cut?.ends(with: event, at: now()) == true { endCut() }
         switch event {
         case .sessionStarted:
             guard state == .connecting || state == .reconnecting else { return }
@@ -411,6 +437,7 @@ final class VoiceSessionController {
         case .assistantLearns:
             resultArrived = true
         case .assistantSpeaks:
+            guard cut == nil else { return }
             answerDue = false
             // Words before the result ("je m'en occupe") only put the sound off.
             if resultArrived { stopActing() } else if acting { playActingSound() }
@@ -432,10 +459,18 @@ final class VoiceSessionController {
             await setMuted(muted, byHeadset: true)
         case let .transcript(transcript):
             captions.read(transcript)
+        case let .word(.assistant, text, _, end):
+            lastWordEnd = end
+            guard cut == nil else { return }
+            heardAt = now()
+            captions.hear(text)
+        case .word(.user, _, _, _):
+            break
         }
     }
 
     private func deliver(_ text: String) async -> Bool {
+        if cutAssistant() { await tellCut() }
         guard let session, (try? await client.say(text, in: session)) == true else { return false }
         captions.typed(text)
         answerDue = true
@@ -449,6 +484,7 @@ final class VoiceSessionController {
         self.lostAt = lostAt
         stopActing()
         answerDue = false
+        endCut()
         call.setMuted(true)
         show(.reconnecting)
         feedback.play(.lost)
@@ -488,13 +524,38 @@ final class VoiceSessionController {
     private func setMuted(_ muted: Bool, byHeadset: Bool = false) async {
         guard case let .live(current) = state, current != muted, let call else { return }
         microphoneOpen = !muted
+        let cuts = !muted && cutAssistant()
         if !muted { stopActing() }
         call.setMuted(muted)
         show(.live(muted: muted))
         // iOS plays its own sound for a press on the AirPods.
         if !byHeadset { feedback.play(muted ? .microphoneClosed : .microphoneOpen) }
+        if cuts { await tellCut() }
         guard let session else { return }
         try? await client.send(muted ? .mute : .unmute, in: session)
+    }
+
+    /// Silences the assistant at once when it speaks. What is left of its answer is never heard.
+    private func cutAssistant() -> Bool {
+        // It stops for 0.6 s at most between two sentences.
+        guard state.isLive, cut == nil, now().timeIntervalSince(heardAt) < 0.8 else { return false }
+        cut = Cut(time: now(), lastWordEnd: lastWordEnd, isTurnComing: captions.isTurnComing)
+        cuts += 1
+        call?.setSilenced(true)
+        captions.cut()
+        stopActing()
+        return true
+    }
+
+    private func tellCut() async {
+        guard let session else { return }
+        try? await client.send(.cut, in: session)
+    }
+
+    private func endCut() {
+        cut = nil
+        call?.setSilenced(false)
+        captions.goOn()
     }
 
     /// Closes the microphone at once, then the session on the companion if it has one.
@@ -506,6 +567,7 @@ final class VoiceSessionController {
         call?.hangUp()
         call = nil
         lostAt = nil
+        cut = nil
         stopActing()
         showSpeaker(false)
         captions.clear()

@@ -135,6 +135,10 @@ struct OrbMotion {
         // The work is done: the ball pulls its threads back in, and beats once they are there.
         didSet { if oldValue, !acting { shape.velocity -= 1.5 } }
     }
+    /// How many times the user cut the assistant.
+    var cuts = 0 {
+        didSet { if cuts != oldValue { cut() } }
+    }
     var levels = VoiceLevels()
     var reduceMotion = false
     var isCalm = false
@@ -177,6 +181,8 @@ struct OrbMotion {
     static let flightTime: Float = 0.5
     /// The assistant is silent between two words, and still has the floor.
     private var silence: Float = 10
+    /// The user took the floor from the assistant.
+    private var isCut = false
 
     enum Pace: Float {
         /// Only the breath of the orb and the light on its threads.
@@ -247,6 +253,13 @@ struct OrbMotion {
         // The ball draws itself tight before it unwinds, and when the call is over.
         if case .searching = mood { shape.velocity -= 2.2 }
         if old.isLive, mood == .rest { shape.velocity -= 1.9 }
+    }
+
+    /// The thread of the voice breaks: its colour goes at once, and the ball draws itself tight.
+    private mutating func cut() {
+        (levels.assistant, level.y, silence, isCut) = (0, 0, 10, true)
+        shape.velocity -= 3
+        character.startle()
     }
 
     /// A flash, and a wave from the centre.
@@ -410,6 +423,7 @@ struct OrbMotion {
         let works = acting && mood.isLive
         silence = levels.assistant > 0.08 ? 0 : silence + seconds
         let hasFloor = mood.isLive && (silence < 0.7 || works)
+        if hasFloor { isCut = false }
 
         func go(_ value: inout Float, to target: Float, speed: Float) {
             value += (target - value) * (1 - exp(-speed * seconds))
@@ -420,7 +434,7 @@ struct OrbMotion {
         }
         go(&uniforms.live, to: isSearching ? 0.5 : live, speed: 4)
         wind(&uniforms.user, mood == .microphoneOpen, in: 0.7)
-        wind(&uniforms.assistant, hasFloor, in: hasFloor ? 0.7 : 0.9)
+        wind(&uniforms.assistant, hasFloor, in: hasFloor ? 0.7 : isCut ? 0.28 : 0.9)
         let (wasUnwound, wasActing) = (uniforms.unwind > 0, uniforms.acting > 0)
         wind(&uniforms.acting, works, in: works ? 0.8 : 0.26)
         let unwinds = isSearching && !reduceMotion

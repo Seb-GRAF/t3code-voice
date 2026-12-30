@@ -110,6 +110,10 @@ final class WebRTCCall: VoiceCall {
         try? AVAudioApplication.shared.setInputMuted(muted)
     }
 
+    func setSilenced(_ silenced: Bool) {
+        (peer?.receivers.first?.track as? RTCAudioTrack)?.isEnabled = !silenced
+    }
+
     /// WebRTC gives apps no sound samples, only a running total of the sound energy on each
     /// side, which it computes again every 50 ms at most.
     func levels() -> VoiceLevels {
