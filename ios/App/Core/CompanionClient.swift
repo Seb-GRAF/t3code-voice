@@ -1,14 +1,20 @@
 import Foundation
 
-/// An HTTP answer, with header names in lower case.
-struct HTTPResponse {
+/// What every HTTP answer starts with, with header names in lower case.
+protocol HTTPHead {
+    var status: Int { get }
+    var headers: [String: String] { get }
+}
+
+/// An HTTP answer.
+struct HTTPResponse: HTTPHead {
     let status: Int
     let headers: [String: String]
     let body: Data
 }
 
 /// An HTTP answer whose lines come one by one, for as long as the connection is open.
-struct HTTPStream {
+struct HTTPStream: HTTPHead {
     let status: Int
     let headers: [String: String]
     let lines: AsyncThrowingStream<String, Error>
@@ -296,7 +302,6 @@ struct CompanionClient {
         return connection
     }
 
-    /// Sends a request with the device token, and stores the new token the companion may give.
     func sendWithToken(
         method: String,
         path: String,
@@ -304,28 +309,62 @@ struct CompanionClient {
         body: Data? = nil,
         connection: CompanionConnection
     ) async throws -> HTTPResponse {
-        var request = request(path, query: query, on: connection)
-        request.httpMethod = method
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
+        try await withToken(of: connection) { connection in
+            var request = request(path, query: query, on: connection)
+            request.httpMethod = method
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = body
+            }
+            return try await transport.send(request)
         }
-        let response = try await transport.send(request)
-        try storeNewToken(response.headers, of: connection)
-        return response
+    }
+
+    /// Sends a request with the device token, and stores the new token the companion may give. The
+    /// device is refused only when no token it has works.
+    func withToken<Answer: HTTPHead>(
+        of connection: CompanionConnection,
+        send: (CompanionConnection) async throws -> Answer
+    ) async throws -> Answer {
+        var connection = connection, refused: Set<String> = []
+        while true {
+            let answer = try await send(connection)
+            try storeNewToken(answer.headers, of: connection)
+            guard answer.status == 401 else { return answer }
+            refused.insert(connection.token)
+            guard let other = try otherConnection(without: refused) else { return answer }
+            connection = other
+        }
+    }
+
+    /// Another request can have changed the token while this one was out. Else the companion dropped
+    /// the new token, which nobody had used, for a newer one: the old token still works.
+    private func otherConnection(without refused: Set<String>) throws -> CompanionConnection? {
+        try Self.change.withLock {
+            guard let stored = try store.load() else { return nil }
+            if !refused.contains(stored.token) { return stored }
+            guard let replaced = stored.replacedToken, !refused.contains(replaced) else { return nil }
+            let old = CompanionConnection(companionURL: stored.companionURL, token: replaced)
+            try store.save(old)
+            return old
+        }
     }
 
     /// A token 30 days old is replaced on use: the old one works until the new one is used.
     /// A connection forgotten or replaced while the request was out is left as it is.
     func storeNewToken(_ headers: [String: String], of connection: CompanionConnection) throws {
-        guard let replacement = headers["t3voice-token"], !replacement.isEmpty,
-              try store.load() == connection
-        else { return }
-        var rotated = connection
-        rotated.token = replacement
-        rotated.replacedToken = connection.token
-        try store.save(rotated)
+        guard let replacement = headers["t3voice-token"], !replacement.isEmpty else { return }
+        try Self.change.withLock {
+            guard try store.load() == connection else { return }
+            var rotated = connection
+            rotated.token = replacement
+            rotated.replacedToken = connection.token
+            try store.save(rotated)
+        }
     }
+
+    /// Requests end at the same time, and each can bring a new token.
+    private static let change = NSLock()
 
     /// The path is already percent-encoded.
     func request(_ path: String, query: [URLQueryItem] = [], on connection: CompanionConnection) -> URLRequest {

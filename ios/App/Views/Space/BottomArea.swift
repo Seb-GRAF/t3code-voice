@@ -187,17 +187,18 @@ private struct NewThreadButton: View {
     @FocusState.Binding var writing: Bool
 
     var body: some View {
-        let isOpen = space.newThread != nil
+        let isOpen = space.newThread != nil, hasDraft = !isOpen && store.newThread != nil
         Button {
             if isOpen {
                 writing = false
                 space.closeWriting()
             } else if let project = store.catalog?.projects.first {
-                space.write(NewThread(project: project))
+                space.writeThread(in: project)
                 writing = true
             }
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: hasDraft ? "pencil" : "plus")
+                .contentTransition(.symbolEffect(.replace))
                 .font(.title3.weight(.medium))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(Color.ink)
@@ -206,7 +207,7 @@ private struct NewThreadButton: View {
                 .contentShape(.circle)
         }
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(isOpen ? "Fermer" : "Nouveau thread")
+        .accessibilityLabel(isOpen ? "Fermer" : hasDraft ? "Reprendre le nouveau thread" : "Nouveau thread")
         .disabled(store.catalog == nil)
     }
 }

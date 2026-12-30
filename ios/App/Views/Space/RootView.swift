@@ -7,8 +7,12 @@ struct RootView: View {
     @Environment(ThreadStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var space = Space()
+    @State private var space: Space
     @FocusState private var writing: Bool
+
+    init(store: ThreadStore) {
+        _space = State(initialValue: Space(store: store))
+    }
 
     var body: some View {
         GeometryReader { geometry in

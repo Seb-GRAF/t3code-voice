@@ -217,6 +217,7 @@ private struct Waiting: View {
     var body: some View {
         let waiting = store.threads.filter(\.needsUser)
         let running = store.threads.count { !$0.needsUser && $0.isAtWork }
+        let unsent = store.waitingMessages
         VStack(alignment: .leading, spacing: 0) {
             // The words of the call already lead to the threads they name.
             let named = session.captions.named, rows = showsThreads ? waiting.filter { !named.contains($0.id) } : []
@@ -232,15 +233,18 @@ private struct Waiting: View {
             }
             // A row that fades out would still take a touch meant for the words.
             .allowsHitTesting(showsThreads)
-            if !store.isLost || !store.threads.isEmpty {
+            if !store.isLost || !store.threads.isEmpty || unsent > 0 {
                 HStack(spacing: 0) {
                     if !waiting.isEmpty { DecisionsButton().padding(.leading, SpaceLayout.edge) }
                     Button(action: space.showThreads) {
                         HStack(spacing: 14) {
                             if store.threads.isEmpty, store.status == .loading {
                                 Text("Je regarde tes threads…").foregroundStyle(Color.inkSoft)
-                            } else if waiting.isEmpty, running == 0 {
+                            } else if waiting.isEmpty, running == 0, unsent == 0 {
                                 Text("Rien ne t'attend").foregroundStyle(Color.inkSoft)
+                            }
+                            if unsent > 0 {
+                                Text(unsent == 1 ? "1 pas parti" : "\(unsent) pas partis").foregroundStyle(Color.broken)
                             }
                             if running > 0 { Text("\(running) en cours").foregroundStyle(Color.theirs) }
                             Spacer()

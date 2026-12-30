@@ -75,12 +75,12 @@ extension CompanionClient {
     }
 
     func upload(_ jpeg: Data, name: String, onProgress: @escaping (Double) -> Void) async throws -> PhotoAttachment {
-        let connection = try storedConnection()
-        var request = request("attachments", query: [URLQueryItem(name: "name", value: name)], on: connection)
-        request.httpMethod = "POST"
-        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-        let response = try await transport.upload(jpeg, with: request, onProgress: onProgress)
-        try storeNewToken(response.headers, of: connection)
+        let response = try await withToken(of: storedConnection()) { connection in
+            var request = request("attachments", query: [URLQueryItem(name: "name", value: name)], on: connection)
+            request.httpMethod = "POST"
+            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+            return try await transport.upload(jpeg, with: request, onProgress: onProgress)
+        }
         guard response.status == 201 else { throw commonError(response) }
         return try JSONDecoder().decode(PhotoAttachment.self, from: response.body)
     }
@@ -160,9 +160,7 @@ extension CompanionClient {
         _ path: String,
         read: @escaping (ServerEvent) throws -> Event?
     ) async throws -> AsyncThrowingStream<Event, Error> {
-        let connection = try storedConnection()
-        let stream = try await transport.stream(request(path, on: connection))
-        try storeNewToken(stream.headers, of: connection)
+        let stream = try await withToken(of: storedConnection()) { try await transport.stream(request(path, on: $0)) }
         guard stream.status == 200 else {
             var body = Data()
             for try await line in stream.lines { body.append(Data(line.utf8)) }
@@ -240,8 +238,8 @@ struct NewMessage: Encodable {
     }
 }
 
-struct ThreadStart: Encodable, Equatable {
-    var id: String
+struct ThreadStart: Encodable {
+    let id: String
     let projectId: String
     let text: String
     let attachments: [PhotoAttachment]

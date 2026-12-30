@@ -40,12 +40,14 @@ final class ThreadStore {
     @ObservationIgnored var onScreen: Set<String> = []
     /// The one that fills the screen, as a page or as a card.
     @ObservationIgnored var shown: String?
+    /// The thread that the user writes. It stays when its page closes.
+    var newThread: NewThread?
 
     private var older: String?
     private var loadedCatalog: ModelCatalog?
     private var loadsOlder = false
-    /// The thread that the last try could not start.
-    private var lastStart: ThreadStart?
+    /// The last thread that the user took back, with its first message.
+    private var takenBack: (id: String, first: NewThread)?
     /// Kept for as long as the app runs: a thread opens at once the second time, with the text
     /// the user was writing.
     private var opened: [String: OpenThread] = [:]
@@ -55,6 +57,7 @@ final class ThreadStore {
     private let client: CompanionClient
     private let authenticator: Authenticator
     private let settings: AppSettings
+    private let files: KeptFiles
     /// The companion refused this iPhone: only pairing again helps.
     private let onUnauthorized: @MainActor () async -> Void
     let sleep: (TimeInterval) async -> Void
@@ -64,6 +67,7 @@ final class ThreadStore {
         client: CompanionClient,
         authenticator: Authenticator,
         settings: AppSettings,
+        files: KeptFiles = KeptFiles(),
         onUnauthorized: @escaping @MainActor () async -> Void,
         sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) },
         now: @escaping () -> Date = Date.init
@@ -71,6 +75,7 @@ final class ThreadStore {
         self.client = client
         self.authenticator = authenticator
         self.settings = settings
+        self.files = files
         self.onUnauthorized = onUnauthorized
         self.sleep = sleep
         self.now = now
@@ -115,6 +120,8 @@ final class ThreadStore {
 
     /// Follows the threads until the task is cancelled, when the app leaves the screen.
     func follow() async {
+        // Those that waited when the app closed.
+        for thread in opened.values { Task { await thread.sendOutgoing() } }
         var delay = 1.0
         while !Task.isCancelled {
             do {
@@ -159,7 +166,7 @@ final class ThreadStore {
     /// Another companion can be paired next: nothing of this one stays.
     func forget() {
         (threads, older, status, loadedCatalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
-        (opened, readAhead) = ([:], [:])
+        (opened, readAhead, newThread, takenBack) = ([:], [:], nil, nil)
         settings.alertsPausedUntil = nil
     }
 
@@ -215,30 +222,45 @@ final class ThreadStore {
         opened.values.contains { $0.outgoing.contains(where: \.leavesAlone) }
     }
 
-    /// A message of the user waits in this thread, and is lost when the app closes.
+    /// A message of the user waits in this thread.
     func hasWaitingMessage(_ id: String) -> Bool {
         opened[id]?.outgoing.contains { $0.delay != nil } == true
     }
 
-    func open(_ id: String) -> OpenThread {
-        if let thread = opened[id] { return thread }
-        let thread = OpenThread(id: id, item: thread(id), client: client, authenticator: authenticator, store: self)
+    /// How many messages of the user wait, in all the threads.
+    var waitingMessages: Int {
+        opened.values.reduce(0) { $0 + $1.outgoing.count { $0.delay != nil } }
+    }
+
+    /// The threads with a message that waits, or that starts them, and that the list does not have.
+    /// The last one written comes first.
+    var unlisted: [OpenThread] {
+        opened.values
+            .filter { opened in
+                thread(opened.id) == nil && opened.outgoing.contains { $0.delay != nil || $0.id == opened.id }
+            }
+            .sorted { $0.outgoing[0].writtenAt > $1.outgoing[0].writtenAt }
+    }
+
+    func open(_ id: String) -> OpenThread { open(id, item: thread(id)) }
+
+    private func open(_ id: String, item: ThreadItem?, startsIn: ModelCatalog.Project? = nil) -> OpenThread {
+        if let thread = opened[id] {
+            // It came back with what the user wrote, before the list.
+            if thread.item == nil, let item { thread.apply(.thread(item)) }
+            return thread
+        }
+        let thread = OpenThread(id: id, item: item, startsIn: startsIn, client: client, authenticator: authenticator, store: self)
         opened[id] = thread
         return thread
     }
 
     func open(_ agent: Subagent, of item: ThreadItem) -> OpenThread {
-        if let thread = opened[agent.id] { return thread }
-        let thread = OpenThread(
-            id: agent.id,
-            item: item.item(of: agent),
-            parent: item.agents.first { $0.id == agent.parentId }.map { open($0, of: item) } ?? open(item.id),
-            startedAt: agent.startedAt,
-            client: client,
-            authenticator: authenticator,
-            store: self
-        )
-        opened[agent.id] = thread
+        let thread = open(agent.id, item: item.item(of: agent))
+        if thread.parent == nil {
+            let parent = item.agents.first { $0.id == agent.parentId }.map { open($0, of: item) } ?? open(item.id)
+            thread.works(for: parent, since: agent.startedAt)
+        }
         return thread
     }
 
@@ -275,30 +297,71 @@ final class ThreadStore {
         return read.updatedAt < thread.updatedAt && (thread.state != .running || read.time + 30 < now)
     }
 
-    /// The id of the new thread, or nil when it could not start.
-    func start(in project: ModelCatalog.Project, text: String, photos: [Photo], model: ModelChoice?) async -> String? {
-        var id: String?
-        await attempt {
-            var start = ThreadStart(
-                id: lastStart?.id ?? "",
-                projectId: project.id,
-                text: text,
-                attachments: try await photos.attachments,
-                model: model ?? newThreadModel
-            )
-            // The last try can have started this thread without its answer: only another one has another id.
-            if start != lastStart { start.id = UUID().uuidString }
-            lastStart = start
-            try await client.startThread(start)
-            (id, lastStart) = (start.id, nil)
-            sentCount += 1
-        }
-        return id
+    /// The thread opens at once. What starts it waits for the Mac like any other message.
+    func start(_ draft: NewThread) -> OpenThread {
+        var draft = draft
+        draft.model = draft.model ?? newThreadModel
+        // The last try can have started this thread without its answer: only another one has another id.
+        let id = draft == takenBack?.first ? takenBack!.id : UUID().uuidString
+        (newThread, takenBack) = (nil, nil)
+        let thread = open(id, item: nil, startsIn: draft.project)
+        thread.start(with: draft)
+        Task { await thread.sendOutgoing() }
+        return thread
+    }
+
+    /// The thread did not start: the user writes it again, before what they wrote since.
+    func takeBack(_ thread: OpenThread, first: NewThread) {
+        opened[thread.id] = nil
+        takenBack = (thread.id, first)
+        newThread = NewThread(
+            project: first.project,
+            model: first.model,
+            text: [thread.draft, newThread?.text ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n"),
+            photos: thread.photos + (newThread?.photos ?? [])
+        )
     }
 
     /// A photo that the user took, chose or pasted. It leaves already.
     func photo(read: @escaping () async -> Data?) -> Photo {
-        Photo(read: read, client: client, sleep: sleep)
+        let id = UUID()
+        return Photo(id: id, read: { [files] in
+            guard let data = await read(), let jpeg = await photoJPEG(from: data) else { return nil }
+            files.save(jpeg, of: id)
+            return jpeg
+        }, client: client, sleep: sleep)
+    }
+
+    // MARK: What stays when iOS closes the app
+
+    private var kept: Kept {
+        Kept(
+            newThread: newThread.map { Kept.Draft(project: $0.project, model: $0.model, text: $0.text, photos: $0.photos.map(\.id)) },
+            threads: opened.compactMapValues(\.kept)
+        )
+    }
+
+    /// Writes each change of what the user has not sent yet, until the task is cancelled.
+    func keep() async {
+        var (last, photos) = (files.load(), files.photos())
+        for await kept in Observations({ self.kept }) where kept != last || kept.photos != photos {
+            await files.save(kept, without: photos.subtracting(kept.photos))
+            (last, photos) = (kept, kept.photos)
+        }
+    }
+
+    /// Brings back what the user wrote the last time the app ran.
+    func takeKept() {
+        let kept = files.load()
+        func photo(_ id: UUID) -> Photo {
+            Photo(id: id, read: { [files] in files.jpeg(of: id) }, client: client, sleep: sleep)
+        }
+        newThread = kept.newThread.map {
+            NewThread(project: $0.project, model: $0.model, text: $0.text, photos: $0.photos.map(photo))
+        }
+        for (id, thread) in kept.threads {
+            open(id, item: nil, startsIn: thread.startsIn).take(thread, photos: photo)
+        }
     }
 
     func settle(_ id: String) async {
@@ -349,4 +412,15 @@ extension ThreadItem {
         (state.waitsForUser ? [.init(thread: self, agent: nil)] : [])
             + agentRows.map(\.agent).filter(\.state.waitsForUser).map { .init(thread: self, agent: $0) }
     }
+}
+
+/// A thread before it starts.
+struct NewThread: Equatable {
+    var project: ModelCatalog.Project
+    /// Nil is the project's own model, else T3's.
+    var model: ModelChoice?
+    var text = ""
+    var photos: [Photo] = []
+
+    var isEmpty: Bool { text.isEmpty && photos.isEmpty }
 }

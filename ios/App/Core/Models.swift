@@ -34,7 +34,7 @@ struct ModelCatalog: Decodable, Equatable {
         var id: String { value }
     }
 
-    struct Project: Decodable, Hashable, Identifiable {
+    struct Project: Codable, Hashable, Identifiable {
         let id: String
         let title: String
         let defaultModel: ModelChoice?

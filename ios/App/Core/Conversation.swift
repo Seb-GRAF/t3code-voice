@@ -101,7 +101,7 @@ enum ListEvent: Equatable {
 }
 
 /// When the agent gets a message written during its turn.
-enum SendMode: String, Encodable {
+enum SendMode: String, Codable {
     /// After the turn.
     case queue
     /// Into the turn.
@@ -126,6 +126,22 @@ struct QuestionAnswers: Equatable {
     mutating func answer(_ question: AgentRequest.Question, with values: [String], photos: [Photo]) {
         self.values[question.id] = values
         self.photos[question.id] = photos
+    }
+
+    func given(in request: String) -> [GivenAnswer] {
+        questions.compactMap { question in
+            values[question.id].map {
+                GivenAnswer(question: GivenAnswer.key(of: question, in: request), values: $0, photos: photos[question.id]!)
+            }
+        }
+    }
+
+    /// Takes the answers of the last time the app ran.
+    mutating func take(_ given: [GivenAnswer], in request: String) {
+        for question in questions {
+            guard let answer = given.first(where: { $0.question == GivenAnswer.key(of: question, in: request) }) else { continue }
+            self.answer(question, with: answer.values, photos: answer.photos)
+        }
     }
 
     /// Goes back to the question before the one on screen. Gives back the photos of its answer.
@@ -166,6 +182,19 @@ struct DecisionAnswers: Equatable {
     mutating func undo() -> [Photo] {
         answers.removeLast()
         return photos.removeLast()
+    }
+
+    var given: [GivenAnswer] {
+        zip(decisions, zip(answers, photos)).map { GivenAnswer(question: GivenAnswer.key(of: $0), values: [$1.0], photos: $1.1) }
+    }
+
+    /// Takes the answers of the last time the app ran.
+    mutating func take(_ given: [GivenAnswer]) {
+        let taken = decisions.map { decision in given.first { $0.question == GivenAnswer.key(of: decision) } }
+        guard let last = taken.lastIndex(where: { $0 != nil }) else { return }
+        // One before it that has no answer was put off.
+        decisions = decisions.indices.filter { $0 > last || taken[$0] != nil }.map { decisions[$0] }
+        for case let answer? in taken { self.answer(answer.values[0], photos: answer.photos) }
     }
 
     /// Leaves the decision on screen for later: the agent hears nothing about it.

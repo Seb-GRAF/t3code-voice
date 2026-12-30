@@ -105,6 +105,35 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertNil(store.connection)
     }
 
+    func testARequestThatLeftWithTheOldTokenGoesAgainWithTheNewOne() async throws {
+        // The app and the share sheet send at the same time: the companion refuses the old token once
+        // the new one was used.
+        let transport = FakeTransport()
+        let store = InMemoryConnectionStore(paired)
+        transport.responses = [response(401), response(200, json: #"{"threads":[],"older":null}"#)]
+        let rotated = CompanionConnection(companionURL: paired.companionURL, token: "device-token-2", replacedToken: "device-token-1")
+        transport.whileWaiting = { store.connection = rotated }
+
+        _ = try await CompanionClient(transport: transport, store: store).threads()
+
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-2")
+        XCTAssertEqual(store.connection, rotated)
+    }
+
+    func testTheOldTokenComesBackWhenTheCompanionDroppedTheNewOne() async throws {
+        // Nobody had used the new one when another request with the old one got a newer one.
+        let transport = FakeTransport()
+        let store = InMemoryConnectionStore(
+            CompanionConnection(companionURL: paired.companionURL, token: "device-token-2", replacedToken: "device-token-1")
+        )
+        transport.responses = [response(401), response(200, json: #"{"threads":[],"older":null}"#)]
+
+        _ = try await CompanionClient(transport: transport, store: store).threads()
+
+        XCTAssertEqual(transport.requests.last?.value(forHTTPHeaderField: "Authorization"), "Bearer device-token-1")
+        XCTAssertEqual(store.connection, paired)
+    }
+
     func testARevokedDeviceIsToldItIsNoLongerPaired() async {
         let transport = FakeTransport()
         transport.responses = [response(401)]

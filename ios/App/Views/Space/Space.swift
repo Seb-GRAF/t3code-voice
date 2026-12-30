@@ -15,8 +15,12 @@ final class Space {
     private(set) var showsThread = false
     /// A thread rises over the orb, which has not moved yet.
     private(set) var coversOrb = false
-    /// The thread being written, when there is one.
-    var newThread: NewThread?
+    /// The thread being written, while its page is open.
+    var newThread: NewThread? {
+        get { writesThread ? store.newThread : nil }
+        set { store.newThread = newValue }
+    }
+    private var writesThread = false
     /// All that waits for the user, one card after the other, in the place of the orb.
     private(set) var decisions: DecisionStack?
     /// How far a finger pulls the card on screen to the side.
@@ -57,6 +61,12 @@ final class Space {
     /// The user went back in what was said during the call.
     @ObservationIgnored var readsBack = false
     @ObservationIgnored var listScrolls = false
+
+    private let store: ThreadStore
+
+    init(store: ThreadStore) {
+        self.store = store
+    }
 
     /// What the text field writes to.
     enum Field { case assistant, search, thread, newThread, decision }
@@ -224,12 +234,18 @@ final class Space {
         }
     }
 
-    func write(_ draft: NewThread) {
-        withAnimation(Self.spring) { newThread = draft }
+    /// Opens the new thread, with what the user already wrote.
+    func writeThread(in project: ModelCatalog.Project, adding photos: [Photo] = []) {
+        withAnimation(Self.spring) {
+            var draft = store.newThread ?? NewThread(project: project)
+            draft.photos += photos
+            (store.newThread, writesThread) = (draft, true)
+        }
     }
 
     func closeWriting() {
-        withAnimation(Self.spring) { (newThread, modelRise) = (nil, 0) }
+        withAnimation(Self.spring) { (writesThread, modelRise) = (false, 0) }
+        if store.newThread?.isEmpty == true { store.newThread = nil }
     }
 
     func showModels(_ shown: Bool) {
@@ -316,15 +332,6 @@ final class Space {
 
     /// The finger has gone far enough to put the card off.
     func putsOff(_ pull: CGFloat) -> Bool { abs(pull) > layout.size.width * 0.3 }
-}
-
-/// A thread before it starts.
-struct NewThread {
-    var project: ModelCatalog.Project
-    /// Nil is the project's own model, else T3's.
-    var model: ModelChoice?
-    var text = ""
-    var photos: [Photo] = []
 }
 
 /// The pictures of a thread on the whole screen.
