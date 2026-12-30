@@ -188,8 +188,10 @@ private struct CallStatus: View {
         case .idle where session.lastFailure != nil: "Appel interrompu"
         case .idle: settings.microphone == .hold ? "Touche pour appeler" : "Touche pour parler"
         case .authenticating: "Face ID"
-        case .live(muted: true): settings.microphone == .hold ? "Maintiens pour parler" : "Micro fermé, touche pour parler"
-        case .live(muted: false): session.captions.speaker == .assistant ? "Touche pour couper" : "Je t'écoute"
+        case .live(muted: true) where settings.microphone == .hold: "Maintiens pour parler"
+        case .live where session.captions.speaker == .assistant: "Touche pour couper"
+        case .live(muted: true): "Micro fermé, touche pour parler"
+        case .live(muted: false): "Je t'écoute"
         case .connecting, .reconnecting, .ending: session.state.label ?? ""
         }
     }
