@@ -76,8 +76,8 @@ private extension VoiceActivityAttributes.ContentState {
     /// Where a touch beside the buttons leads.
     var link: URL? {
         switch need {
-        case let .asks(ask): DecisionLink(threadId: ask.threadId).url
-        case .hidden: DecisionLink().url
+        case let .asks(ask): ThreadLink(id: ask.threadId).url
+        case .hidden: ThreadLink().url
         case .sent, nil: nil
         }
     }
@@ -229,11 +229,11 @@ private struct Question: View {
             Button(intent: RefuseIntent(ask: ask.id)) {
                 AnswerLabel(text: "Refuser", color: .ink, fill: .ink.opacity(0.12))
             }
-            Link(destination: DecisionLink(threadId: ask.threadId, allows: ask.id).url) {
+            Link(destination: ThreadLink(id: ask.threadId, allows: ask.id).url) {
                 AnswerLabel(text: "Autoriser", symbol: "faceid", color: .ground, fill: .yours)
             }
         case .inApp:
-            Link(destination: DecisionLink(threadId: ask.threadId).url) {
+            Link(destination: ThreadLink(id: ask.threadId).url) {
                 AnswerLabel(text: "Répondre dans T3 Voice", symbol: "arrow.up.forward.app")
             }
         }

@@ -54,6 +54,12 @@ extension Date {
         }
         return formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Locale(identifier: "fr")))
     }
+
+    /// "19:00".
+    var clock: String { formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "fr"))) }
+
+    /// "19:00" or "demain 08:00": no pause goes further.
+    var timeOfPause: String { Calendar.current.isDateInToday(self) ? clock : "demain \(clock)" }
 }
 
 extension View {

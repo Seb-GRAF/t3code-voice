@@ -45,7 +45,7 @@ struct HomeView: View {
     private var header: some View {
         HStack {
             CallClock()
-            Spacer()
+            AlertPauseButton().frame(maxWidth: .infinity, alignment: .leading)
             Button { showsSettings.toggle() } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 19))

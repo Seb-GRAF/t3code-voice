@@ -269,11 +269,11 @@ final class CompanionClientTests: XCTestCase {
     }
 
     func testTheQuotaMessageNamesTheDayWhenItIsNotToday() throws {
-        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 17, minute: 40, second: 0, of: Date()))
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 17, minute: 5, second: 0, of: Date()))
         let thursday = try XCTUnwrap(DateComponents(calendar: .current, year: 2026, month: 10, day: 29, hour: 8).date)
         let message = { CallProblem(reason: .quota, backAt: $0).message }
 
-        XCTAssertEqual(message(today), "Plus assez de quota pour parler avant 17:40. D'ici là, écris à tes threads.")
+        XCTAssertEqual(message(today), "Plus assez de quota pour parler avant 17:05. D'ici là, écris à tes threads.")
         XCTAssertEqual(message(thursday), "Plus assez de quota pour parler avant jeudi 08:00. D'ici là, écris à tes threads.")
     }
 

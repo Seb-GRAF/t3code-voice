@@ -10,6 +10,10 @@ final class PushNotifications: NSObject, UIApplicationDelegate, UNUserNotificati
         UIApplication.shared.registerForRemoteNotifications()
     }
 
+    static var areRefused: Bool {
+        get async { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied }
+    }
+
     static func stop() {
         UIApplication.shared.unregisterForRemoteNotifications()
     }
@@ -22,6 +26,16 @@ final class PushNotifications: NSObject, UIApplicationDelegate, UNUserNotificati
         return true
     }
 
+    /// A link that starts the app comes here before the app is active, and to SwiftUI after.
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if let link = options.urlContexts.first.flatMap({ ThreadLink($0.url) }) { Services.threads.open(link) }
+        return UISceneConfiguration(name: nil, sessionRole: session.role)
+    }
+
     func application(
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
@@ -30,11 +44,22 @@ final class PushNotifications: NSObject, UIApplicationDelegate, UNUserNotificati
         Task { try? await Services.client.savePushAddress(token: token, topic: Bundle.main.bundleIdentifier!) }
     }
 
-    /// Also while the app is on screen: iOS shows nothing then by default.
+    /// Also while the app is on screen: iOS shows nothing then by default. The thread that the user
+    /// already looks at says it itself.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        if let shown = Services.threads.shown, shown == notification.threadId { return [] }
+        return [.banner, .sound]
     }
+
+    /// The user touched it.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        Services.threads.open(ThreadLink(id: response.notification.threadId))
+    }
+}
+
+private extension UNNotification {
+    var threadId: String? { request.content.userInfo["threadId"] as? String }
 }

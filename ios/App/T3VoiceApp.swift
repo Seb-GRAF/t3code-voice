@@ -66,15 +66,18 @@ struct T3VoiceApp: App {
             .environment(settings)
             .environment(Services.voices)
             .environment(\.pictures, Services.pictures)
+            .onOpenURL { if let link = ThreadLink($0) { threads.open(link) } }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
                 case .background:
                     isOpen = false
+                    threads.leave()
                     finishSending()
                 // Face ID and the Control Center make the app inactive, then active again.
                 case .active where !isOpen:
                     isOpen = true
-                    if settings.callsOnOpening { Task { await Services.session.start() } }
+                    // iOS gives the link, or the notification that was touched, before this.
+                    if settings.callsOnOpening, !threads.cameByLink { Task { await Services.session.start() } }
                 default: break
                 }
             }

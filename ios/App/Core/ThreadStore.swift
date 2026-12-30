@@ -27,8 +27,15 @@ final class ThreadStore {
     private(set) var retries = 0
     /// What the last action could not do, to say once.
     var problem: String?
+    /// Where a notification or a link leads, once the list says how that thread is now.
+    var destination: ThreadLink?
+    private var link: ThreadLink?
+    /// The app opened on a thread and not for a call, until it leaves the screen.
+    private(set) var cameByLink = false
     /// The threads the user can see in a list, and may open next.
     @ObservationIgnored var onScreen: Set<String> = []
+    /// The one that fills the screen, as a page or as a card.
+    @ObservationIgnored var shown: String?
 
     private var older: String?
     private var loadedCatalog: ModelCatalog?
@@ -117,6 +124,7 @@ final class ThreadStore {
                 let page = try await client.threads()
                 (threads, older) = (page.threads, page.older)
                 (status, isSearching, delay) = (.live, false, 1)
+                if let link { (destination, self.link) = (link, nil) }
                 loadedCatalog = try await client.models()
                 for try await event in events { apply(event) }
             } catch {
@@ -137,10 +145,23 @@ final class ThreadStore {
         retries += 1
     }
 
+    /// A notification or a link opens the app on a thread. The list can be hours old: it is read
+    /// again first.
+    func open(_ link: ThreadLink) {
+        (self.link, cameByLink) = (link, true)
+        retries += 1
+    }
+
+    /// The app is no longer on screen: its icon can open it next.
+    func leave() {
+        (link, cameByLink) = (nil, false)
+    }
+
     /// Another companion can be paired next: nothing of this one stays.
     func forget() {
         (threads, older, status, loadedCatalog, focus, news, found) = ([], nil, .loading, nil, nil, nil, nil)
         (opened, readAhead) = ([:], [:])
+        settings.alertsPausedUntil = nil
     }
 
     func apply(_ event: ListEvent) {
@@ -283,6 +304,18 @@ final class ThreadStore {
 
     func stop(_ id: String) async {
         await attempt { try await client.stop(id) }
+    }
+
+    /// No alert comes before `end`. Nil ends the pause. False when the Mac did not hear it: nothing changed.
+    func pauseAlerts(until end: Date?) async -> Bool {
+        do {
+            try await client.pauseAlerts(until: end ?? now())
+            settings.alertsPausedUntil = end
+            return true
+        } catch {
+            _ = await isRefused(error)
+            return false
+        }
     }
 
     /// True when it worked. Otherwise `problem` says why.

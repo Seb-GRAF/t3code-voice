@@ -183,7 +183,8 @@ plain.
 
 On Codex, the voice model gets the state of the tasks when the session opens, and again each
 time it changes, so it answers "qu'est-ce qui tourne ?" or "fais-moi le point" without a tool
-call. The summary of each run holds a result of a few words for that.
+call. A change that comes while the user waits for an answer is told just before that answer.
+The summary of each run holds a result of a few words for that.
 
 On Codex, what agents wrote reaches the voice model and the Codex thread between `<citation>`
 tags: the texts to say, the tasks of that state and the answers of the tools. The instructions
@@ -214,9 +215,10 @@ During a session the companion answers the voice model's tools from T3's state:
   ("Claude"), with or without its agent named, answers `ambiguous_model` with each agent and
   model;
 - `send_message` sends a follow-up to any task, in its thread. A task is named by its spoken
-  name, by its spoken name and project ("tests Reviews de joombo"), or by its title: `queue` (default)
-  after the agent's current turn, `steer` into it. An answer to decisions the app already
-  answered is not sent (`no_longer_waits`);
+  name, by its spoken name and project ("tests Reviews de joombo"), or by its title. A name no
+  task has sends nothing and lists the 30 latest titles (`unknown_task`): the user may have
+  meant one of them. `queue` (default) sends after the agent's current turn, `steer` into it.
+  An answer to decisions the app already answered is not sent (`no_longer_waits`);
 - `cancel_last_action` undoes the last start or message, within 60 s, or 60 s after a call
   that dropped is back ("non, arrête"): a started thread is stopped (its run interrupted, its
   queued runs cancelled) and archived,

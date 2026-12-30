@@ -89,12 +89,17 @@ private struct CallEffects: View {
             .task(id: follows ? store.retries : nil) {
                 if follows { await store.follow() }
             }
-            .onOpenURL { url in
-                guard let link = DecisionLink(url) else { return }
-                let stack = DecisionStack(store: store, first: link.threadId)
-                space.openDecisions(stack)
-                guard let ask = link.allows, let thread = stack.cards.first?.thread else { return }
-                Task { await Services.lockScreen.allow(ask, of: thread) }
+            .onChange(of: store.destination) { _, link in
+                guard let link else { return }
+                store.destination = nil
+                Task { await go(to: link) }
+            }
+            .onChange(of: space.recipient?.id) { _, id in store.shown = id }
+            .task(id: settings.alertsPausedUntil) {
+                guard let end = settings.alertsPausedUntil,
+                      (try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))) != nil
+                else { return }
+                settings.alertsPausedUntil = nil
             }
             .onChange(of: isAlone) { withAnimation(Space.spring) { space.isAlone = isAlone } }
             .onChange(of: settings.keepsScreenOn && inCall) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
@@ -121,6 +126,26 @@ private struct CallEffects: View {
                 }
             }
     }
+
+    private func go(to link: ThreadLink) async {
+        if let id = link.id, !store.waiting.contains(where: { $0.id == id }) {
+            let thread = store.open(id)
+            do {
+                // The list has only the last ones.
+                if thread.item == nil { try await thread.read() }
+                space.open(thread)
+            } catch CompanionError.unexpected(status: 404) {
+                store.problem = "Ce thread n'existe plus."
+            } catch {
+                space.open(thread)
+            }
+            return
+        }
+        let stack = DecisionStack(store: store, first: link.id)
+        space.openDecisions(stack)
+        guard let ask = link.allows, let thread = stack.cards.first?.thread else { return }
+        await Services.lockScreen.allow(ask, of: thread)
+    }
 }
 
 /// The orb where it is now, and what a press on it does: it starts the call, then opens and
@@ -146,7 +171,8 @@ private struct CallOrb: View {
             acting: session.acting || session.answerDue,
             cuts: session.cuts,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
-            others: max(0, around.count - OrbMotion.places.count),
+            // The end of a pause of the alerts is written at its place.
+            others: settings.alertsPausedUntil == nil ? max(0, around.count - OrbMotion.places.count) : 0,
             holdsThreads: !isHome,
             field: layout.keyboard ? field : nil,
             flight: space.flight,

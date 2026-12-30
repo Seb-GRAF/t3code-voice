@@ -169,6 +169,83 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.status, .live)
     }
 
+    func testALinkLeadsToItsThreadOnceTheListIsReadAgain() async {
+        transport.streams = [[]]
+        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        store.open(ThreadLink(id: "t1"))
+        XCTAssertEqual(store.retries, 1)
+        XCTAssertTrue(store.cameByLink)
+        XCTAssertNil(store.destination)
+
+        let following = Task { await store.follow() }
+        while store.destination == nil { await Task.yield() }
+        following.cancel()
+        XCTAssertEqual(store.destination, ThreadLink(id: "t1"))
+    }
+
+    func testAnAppThatLeftTheScreenForgetsItsLink() async {
+        store.open(ThreadLink(id: "t1"))
+        store.leave()
+        XCTAssertFalse(store.cameByLink)
+
+        transport.streams = [[]]
+        transport.responses = [
+            response(200, json: #"{"threads":[],"older":null}"#),
+            response(200, json: #"{"agents":[],"projects":[],"defaultModel":null}"#),
+        ]
+        let following = Task { await store.follow() }
+        while store.status != .live { await Task.yield() }
+        following.cancel()
+        XCTAssertNil(store.destination)
+    }
+
+    func testALinkLeadsToAThreadAndToWhatItsAgentAsks() {
+        let link = ThreadLink(id: "t1", allows: "r1&r2")
+        XCTAssertEqual(ThreadLink(link.url), link)
+        XCTAssertEqual(ThreadLink(URL(string: "t3voice://thread?id=t1")!), ThreadLink(id: "t1"))
+        XCTAssertNil(ThreadLink(URL(string: "t3voice://pair?code=1")!))
+    }
+
+    func testTheAlertsAreInPauseOnlyOnceTheMacHeardIt() async {
+        clock = Date(timeIntervalSince1970: 0)
+        let end = clock + 3600
+        var worked = await store.pauseAlerts(until: end)
+        XCTAssertFalse(worked)
+        XCTAssertNil(settings.alertsPausedUntil)
+
+        transport.responses = [response(204)]
+        worked = await store.pauseAlerts(until: end)
+        XCTAssertTrue(worked)
+        XCTAssertEqual(settings.alertsPausedUntil, end)
+        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["until": "1970-01-01T01:00:00Z"])
+
+        worked = await store.pauseAlerts(until: nil)
+        XCTAssertFalse(worked)
+        XCTAssertEqual(settings.alertsPausedUntil, end)
+
+        transport.responses = [response(204)]
+        worked = await store.pauseAlerts(until: nil)
+        XCTAssertTrue(worked)
+        XCTAssertNil(settings.alertsPausedUntil)
+        XCTAssertEqual(transport.jsonBody(of: transport.requests.last!), ["until": "1970-01-01T00:00:00Z"])
+    }
+
+    func testAPauseOfTheAlertsEndsTomorrowMorningAtTheLatest() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Zurich")!
+        func choices(at hour: Int, _ minute: Int) -> [String] {
+            let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: hour, minute: minute))!
+            return AlertPause.choices(at: now, calendar: calendar).map { pause in
+                let end = calendar.dateComponents([.day, .hour, .minute], from: pause.end)
+                return "\(pause.title) \(end.day!) \(end.hour!):\(end.minute!)"
+            }
+        }
+
+        XCTAssertEqual(choices(at: 0, 30), ["1 heure 30 1:30", "Ce matin 30 8:0", "Ce soir 30 19:0"])
+        XCTAssertEqual(choices(at: 7, 30), ["1 heure 30 8:30", "Ce soir 30 19:0", "Demain matin 31 8:0"])
+        XCTAssertEqual(choices(at: 18, 30), ["1 heure 30 19:30", "Demain matin 31 8:0"])
+    }
+
     func testTryingAgainShowsThatItLooksForTheMacUntilItAnswers() async {
         let following = Task { await store.follow() }
         while !store.isLost { await Task.yield() }
@@ -179,7 +256,10 @@ final class ThreadStoreTests: XCTestCase {
         XCTAssertEqual(store.retries, 1)
 
         transport.streams = [[]]
-        transport.responses = [response(200, json: #"{"threads":[],"older":null}"#)]
+        transport.responses = [
+            response(200, json: #"{"threads":[],"older":null}"#),
+            response(200, json: #"{"agents":[],"projects":[],"defaultModel":null}"#),
+        ]
         let again = Task { await store.follow() }
         while store.status != .live { await Task.yield() }
         again.cancel()

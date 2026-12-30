@@ -67,7 +67,7 @@ struct CallProblem: Decodable, Equatable {
 
     /// "17:40", or "jeudi 17:40" on another day.
     private static func time(_ date: Date) -> String {
-        let time = Date.FormatStyle(locale: Locale(identifier: "fr")).hour(.twoDigits(amPM: .omitted)).minute()
+        let time = Date.FormatStyle(locale: Locale(identifier: "fr")).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
         return date.formatted(Calendar.current.isDateInToday(date) ? time : time.weekday(.wide))
     }
 }
@@ -262,6 +262,17 @@ struct CompanionClient {
             method: "PUT",
             path: "devices/me/push",
             body: body,
+            connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
+    }
+
+    /// No alert comes before `date`. One that is over ends the pause.
+    func pauseAlerts(until date: Date) async throws {
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "devices/me/push/pause",
+            body: JSONEncoder().encode(["until": date.ISO8601Format()]),
             connection: storedConnection()
         )
         guard response.status == 204 else { throw commonError(response) }
