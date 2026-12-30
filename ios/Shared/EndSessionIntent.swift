@@ -2,7 +2,7 @@ import AppIntents
 
 /// The End button of the Live Activity. It runs in the app, which stays alive through
 /// background audio, so only the app target ends the session.
-struct EndSessionIntent: LiveActivityIntent {
+struct EndSessionIntent: LiveActivityIntent, AudioPlaybackIntent {
     static let title: LocalizedStringResource = "Terminer la conversation"
 
     init() {}
