@@ -1,6 +1,6 @@
 import Foundation
 
-/// The companion's routes about threads, models, pictures and the plan.
+/// The companion's routes about threads, models, pictures, the plan and its voices.
 extension CompanionClient {
     func threads(search: String = "", before: String? = nil) async throws -> ThreadPage {
         var query: [URLQueryItem] = []
@@ -16,6 +16,22 @@ extension CompanionClient {
     /// It takes about a second: the companion asks Codex.
     func planLeft() async throws -> PlanLeft {
         try await get("quota")
+    }
+
+    /// It takes about a second too.
+    func voices() async throws -> VoiceList {
+        try await get("voices")
+    }
+
+    /// Changes the voice of the ChatGPT account.
+    func choose(_ voiceId: String) async throws {
+        let response = try await sendWithToken(
+            method: "PUT",
+            path: "voices/selected",
+            body: JSONEncoder().encode(["id": voiceId]),
+            connection: storedConnection()
+        )
+        guard response.status == 204 else { throw commonError(response) }
     }
 
     func messages(of threadId: String, before: String) async throws -> MessagePage {

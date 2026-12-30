@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(VoiceSessionController.self) private var session
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
+    @Environment(Voices.self) private var voices
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -36,12 +37,14 @@ struct SettingsView: View {
                 }
             }
         }
+        .task { await voices.load() }
         .onChange(of: settings.callPreferences) { Task { await session.sendPreferences() } }
     }
 
     private var call: some View {
         @Bindable var settings = settings
         return VStack(spacing: 0) {
+            VoiceRow()
             SettingsToggle(
                 title: "Appeler dès l'ouverture",
                 detail: "Sinon, touche l'orbe pour appeler.",

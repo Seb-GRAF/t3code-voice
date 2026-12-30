@@ -130,6 +130,7 @@ private struct CallOrb: View {
     @Environment(ThreadStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(Space.self) private var space
+    @Environment(Voices.self) private var voices
     let layout: SpaceLayout
 
     var body: some View {
@@ -152,7 +153,7 @@ private struct CallOrb: View {
             isHidden: isHidden,
             isCalm: settings.isCalm,
             vibrates: settings.vibrates,
-            levels: { session.levels() },
+            levels: { voices.playing == nil ? session.levels() : voices.levels() },
             onTap: { Task { await session.tap() } },
             onHold: { pressed in Task { await session.hold(pressed) } },
             onOpen: { space.open(store.open($0)) }
@@ -199,6 +200,8 @@ private struct CallOrb: View {
 
     private var mood: OrbMood {
         switch session.state {
+        // It speaks with the voice the user listens to in the settings.
+        case .idle where voices.playing != nil: .microphoneClosed
         case .idle where store.isSearching: .searching(lost: false)
         case .idle: store.isLost || session.lastFailure != nil ? .failed : .rest
         case .authenticating, .ending: .rest

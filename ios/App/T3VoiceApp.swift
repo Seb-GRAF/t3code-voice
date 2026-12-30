@@ -21,6 +21,7 @@ enum Services {
         feedback: feedback,
         timeZone: TimeZone.current.identifier
     )
+    static let voices = Voices(client: client, player: SpeakerSample(isInCall: { session.state != .idle }))
     static let model = AppModel(
         store: store,
         transport: transport,
@@ -63,6 +64,7 @@ struct T3VoiceApp: App {
             .environment(Services.session)
             .environment(threads)
             .environment(settings)
+            .environment(Services.voices)
             .environment(\.pictures, Services.pictures)
             .onChange(of: scenePhase, initial: true) { _, phase in
                 switch phase {
