@@ -12,40 +12,45 @@ enum Services {
     static let authenticator = FaceIDAuthenticator()
     static let settings = AppSettings()
     static let pictures = PictureLoader(client: client)
+    static let feedback = LiveActivityFeedback()
     static let session = VoiceSessionController(
         client: client,
         authenticator: authenticator,
         settings: settings,
         makeCall: { WebRTCCall() },
-        feedback: LiveActivityFeedback(),
+        feedback: feedback,
         timeZone: TimeZone.current.identifier
+    )
+    static let model = AppModel(
+        store: store,
+        transport: transport,
+        modelName: UIDevice.current.model,
+        endSession: { await session.end() }
+    )
+    static let threads = ThreadStore(
+        client: client,
+        authenticator: authenticator,
+        settings: settings,
+        onUnauthorized: { await model.forget() }
+    )
+    static let phoneLock = PhoneLock()
+    static let lockScreen = LockScreen(
+        store: threads,
+        session: session,
+        settings: settings,
+        isUnlocked: { phoneLock.isUnlocked },
+        show: { feedback.show($0, isNew: $1) }
     )
 }
 
 @main
 struct T3VoiceApp: App {
     @UIApplicationDelegateAdaptor private var notifications: PushNotifications
-    @StateObject private var model: AppModel
-    @State private var threads: ThreadStore
+    @StateObject private var model = Services.model
     @State private var isOpen = false
     @Environment(\.scenePhase) private var scenePhase
     private let settings = Services.settings
-
-    init() {
-        let model = AppModel(
-            store: Services.store,
-            transport: Services.transport,
-            modelName: UIDevice.current.model,
-            endSession: { await Services.session.end() }
-        )
-        _model = StateObject(wrappedValue: model)
-        threads = ThreadStore(
-            client: Services.client,
-            authenticator: Services.authenticator,
-            settings: Services.settings,
-            onUnauthorized: { await model.forget() }
-        )
-    }
+    private let threads = Services.threads
 
     var body: some Scene {
         WindowGroup {
@@ -69,6 +74,7 @@ struct T3VoiceApp: App {
                 default: break
                 }
             }
+            .task { await Services.lockScreen.follow() }
             .task(id: model.isPaired) {
                 if model.isPaired {
                     await PushNotifications.start()
