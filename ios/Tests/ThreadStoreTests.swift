@@ -447,10 +447,19 @@ final class ThreadStoreTests: XCTestCase {
 
         XCTAssertEqual(thread.outgoing.map(\.delay), [.old])
         XCTAssertEqual(clock.timeIntervalSince(start), 300, accuracy: 5)
+        XCTAssertEqual(store.sentCount, 0)
 
         transport.responses = [response(202)]
         await thread.sendAgain(thread.outgoing[0])
         XCTAssertEqual(thread.outgoing.map(\.isTaken), [true])
+        XCTAssertEqual(store.sentCount, 1)
+    }
+
+    func testTheVoiceSendsTwoRequestsToTheSameThread() {
+        for reason in ["asked", "message_sent", "message_sent", "announced"] {
+            store.apply(.focus(ThreadFocus(threadId: "a", reason: reason)))
+        }
+        XCTAssertEqual(store.sentCount, 2)
     }
 
     func testALateMessageDoesNotLeaveAfterTheOneOfSomebodyElse() async {
@@ -725,7 +734,7 @@ final class ThreadStoreTests: XCTestCase {
         _ = waiting("c", .permission(permission("r3")), at: 1)
         let stack = DecisionStack(store: store)
 
-        store.apply(.focus(ThreadFocus(threadId: "a")))
+        store.apply(.focus(ThreadFocus(threadId: "a", reason: "asked")))
         store.apply(.thread(item("a", .running, at: 4)))
         store.apply(.thread(item("b", .running, at: 5)))
         stack.update()

@@ -18,6 +18,8 @@ final class ThreadStore {
     private(set) var status = FollowStatus.loading
     /// During a call, the thread the assistant just acted on or talks about.
     private(set) var focus: ThreadFocus?
+    /// How many requests reached a thread, said or written.
+    var sentCount = 0
     /// The last thread whose agent finished, or stopped to ask something.
     private(set) var news: ThreadItem?
     /// What the search finds in all the threads. Nil when nothing is searched.
@@ -174,6 +176,7 @@ final class ThreadStore {
             threads.removeAll { $0.id == id }
         case let .focus(focus):
             self.focus = focus
+            if focus.reason == "launched" || focus.reason == "message_sent" { sentCount += 1 }
         }
     }
 
@@ -289,6 +292,7 @@ final class ThreadStore {
             lastStart = start
             try await client.startThread(start)
             (id, lastStart) = (start.id, nil)
+            sentCount += 1
         }
         return id
     }

@@ -101,7 +101,7 @@ final class AppSettings {
     var isCalm: Bool {
         didSet { defaults.set(isCalm, forKey: "isCalm") }
     }
-    /// The orb and the call answer the finger with a vibration.
+    /// The orb and the call answer the finger with a vibration, and a request that reached its thread too.
     var vibrates: Bool {
         didSet { defaults.set(vibrates, forKey: "vibrates") }
     }

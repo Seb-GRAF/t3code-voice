@@ -322,7 +322,9 @@ final class OpenThread: Identifiable {
                     if let doubt = doubt(about: message) { return change(message) { $0.delay = doubt } }
                     change(message) { $0.waitsForTurn = isRunning && $0.mode == .queue }
                 }
-                return try await post(message)
+                try await post(message)
+                store.sentCount += 1
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 guard canWorkLater(error) else {

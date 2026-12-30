@@ -234,6 +234,8 @@ final class WebRTCCall: VoiceCall {
                 } catch {
                     return continuation.resume(throwing: error)
                 }
+                // Otherwise iOS mutes the vibrations while the call records.
+                try? audio.session.setAllowHapticsAndSystemSoundsDuringRecording(true)
                 // Each session starts on the earpiece or the headset, even if the last one used the speaker.
                 try? audio.overrideOutputAudioPort(.none)
                 audio.isAudioEnabled = true
