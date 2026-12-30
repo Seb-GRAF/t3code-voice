@@ -30,7 +30,7 @@ import {
 const RUNNING = thread("t1", { title: "Checkout", status: "running", latestRunId: "run-1" });
 
 /** The core as `serve` wires it, on Codex only, like a Mac without an OpenAI key. */
-function setup(threads: Thread[] = []) {
+function setup(threads: Thread[] = [], t3AccessEndsAt: string | null = null) {
   const clock = new FakeClock();
   const registry = new InMemoryTaskRegistry();
   const backend = new FakeT3Backend();
@@ -82,6 +82,7 @@ function setup(threads: Thread[] = []) {
     registry,
     limits: DEFAULT_SESSION_LIMITS,
     isRevoked: async () => false,
+    t3AccessEndsAt: async () => t3AccessEndsAt,
     clock,
     log,
   });
@@ -108,9 +109,10 @@ function setup(threads: Thread[] = []) {
     open,
     /** A new call, up to its first words. */
     connect: async () => {
-      const session = await open();
-      sessions.handleEvent("d1", (session as { sessionId: string }).sessionId, "connected");
+      const { sessionId } = (await open()) as { sessionId: string };
+      sessions.handleEvent("d1", sessionId, "connected");
       await settle();
+      return sessionId;
     },
     call: async (name: string, args: unknown) => {
       engine.last.emit({ type: "tool_call", callId: name, name, arguments: args });
@@ -329,4 +331,28 @@ test("a companion that stops says so before it closes the call", { todo: true },
   await sessions.closeAll();
 
   assert.equal(engine.last.spoken.length, 1);
+});
+
+test("the first call of each day says that the access to T3 ends, from 7 days before", async () => {
+  // The fake clock starts on 26 October.
+  const { clock, engine, sessions, connect } = setup([], "2026-11-03T08:00:00Z");
+  const heard: string[] = [];
+  for (let day = 0; day < 9; day++) {
+    await connect();
+    heard.push(engine.last.spoken[0] ?? "");
+    const again = await connect();
+    assert.equal(engine.last.spoken[0], "Salut ! Calme plat : rien ne tourne.");
+    await sessions.close("d1", again);
+    clock.advance(24 * 3_600_000);
+  }
+
+  const warning = (when: string) =>
+    `Salut ! Je perds l'accès à T3 ${when}. D'ici là, relance t3-voice setup sur ton Mac. Calme plat : rien ne tourne.`;
+  assert.deepEqual(heard, [
+    "Salut ! Calme plat : rien ne tourne.",
+    ...[7, 6, 5, 4, 3].map((days) => warning(`dans ${days} jours`)),
+    warning("après-demain"),
+    warning("demain"),
+    warning("aujourd’hui"),
+  ]);
 });

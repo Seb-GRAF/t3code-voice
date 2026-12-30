@@ -64,12 +64,14 @@ export function tasksState(
 /**
  * The first words of a conversation. `since` is when the last one ended (ISO date), or null.
  * `request` is what the first waiting task asks. It comes last, so the user can answer it.
+ * `warning` is what the user must do on their Mac, or null.
  */
 export function briefing(
   shell: ShellState,
   registry: Pick<TaskRegistry, "decisionsSince" | "summaryOf">,
   since: string | null,
   request: AgentRequest | null,
+  warning: string | null,
 ): string {
   const { running, finished } = allActivity(shell, registry);
   const waiting = running.filter((item) => item.state !== "running");
@@ -78,7 +80,7 @@ export function briefing(
     .topLevelThreads()
     .filter((thread) => awarenessOf(thread) === "running").length;
   const news = since === null ? [] : finished.filter((item) => item.updatedAt >= since);
-  const sentences = ["Salut !"];
+  const sentences = warning === null ? ["Salut !"] : ["Salut !", warning];
   if (news.length > 0) {
     sentences.push(`Bon, depuis ton dernier appel, ${newsOf(shell, registry, news)}.`);
   }

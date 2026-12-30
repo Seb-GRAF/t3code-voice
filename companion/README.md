@@ -75,7 +75,8 @@ Routes:
   be reached), `503` `voice_unavailable` (no OpenAI key, and Codex cannot be used).
 - `POST /sessions/:id/events` tells the companion what happens in the app. Body
   `{"type": "connected"}` once the voice engine started the session (the assistant then says
-  its first words: what finished since the last call, how much runs, and what waits. When
+  its first words: what finished since the last call, how much runs, and what waits; and once a
+  day, from 7 days before, that the token of T3 expires. When
   one task waits, it reads its question with the options, or what its permission request
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
   connection dropped (the assistant then says that it is back, and tells again the news

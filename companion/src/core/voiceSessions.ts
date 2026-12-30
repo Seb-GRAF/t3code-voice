@@ -66,6 +66,8 @@ export interface VoiceSessionManagerOptions {
    * A device that is not paired counts as revoked. A failure counts as revoked too.
    */
   isRevoked(deviceId: string): Promise<boolean>;
+  /** When T3 stops accepting the companion's token (ISO date), or null when it did not say. */
+  t3AccessEndsAt?(): Promise<string | null>;
   clock: Clock;
   /** Operational lines only: never audio, transcripts, prompts or tool results. */
   log(line: string): void;
@@ -127,6 +129,7 @@ const GOODBYE_MS = 5_000;
 const CANCEL_WINDOW_MS = 60_000;
 
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** How often open sessions are checked for a silence and for the budget. */
 const LIMIT_CHECK_MS = 5_000;
@@ -142,6 +145,9 @@ const BUDGET_WARNING_SHARE = 0.8;
 
 /** T3 gives a question in a few milliseconds. A slower T3 must not hold the first words. */
 const READ_REQUEST_MS = 500;
+
+/** From this many days before the end of the access to T3, the first call of each day says it. */
+const ACCESS_WARNING_DAYS = 7;
 
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
@@ -168,6 +174,8 @@ export class VoiceSessionManager implements VoiceSessions {
   private taskRanWhenLastSeen = false;
   /** When the last conversation ended (ISO date), or null before the first one. */
   private lastEndedAt: string | null = null;
+  /** The last day the user was told that the access to T3 ends soon. */
+  private accessWarnedOn: string | null = null;
 
   constructor(options: VoiceSessionManagerOptions) {
     this.options = options;
@@ -251,11 +259,23 @@ export class VoiceSessionManager implements VoiceSessions {
   private async sayFirstWords(session: ActiveSession) {
     const { tasks, registry, clock } = this.options;
     const request = await withTimeout(clock, READ_REQUEST_MS, tasks.firstRequest());
+    const warning = await this.accessWarning(session.timeZone);
     const shell = this.options.shell();
     this.say(
       session,
-      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request),
+      shell === null ? T3_AWAY : briefing(shell, registry, this.lastEndedAt, request, warning),
     );
+  }
+
+  private async accessWarning(timeZone: string): Promise<string | null> {
+    const endsAt = await this.options.t3AccessEndsAt?.();
+    const today = dayIn(timeZone, new Date(this.options.clock.now()));
+    if (endsAt == null || this.accessWarnedOn === today) return null;
+    const days = (Date.parse(dayIn(timeZone, new Date(endsAt))) - Date.parse(today)) / DAY_MS;
+    if (days > ACCESS_WARNING_DAYS) return null;
+    this.accessWarnedOn = today;
+    const when = new Intl.RelativeTimeFormat("fr", { numeric: "auto" }).format(days, "day");
+    return `Je perds l'accès à T3 ${when}. D'ici là, relance t3-voice setup sur ton Mac.`;
   }
 
   /** Gives the open sessions the state of the tasks when it changed. Call it after each change of T3's state. */
