@@ -346,12 +346,13 @@ struct ModelPicker<Bar: View>: View {
                     .accessibilityAddTraits(.isButton)
             }
             if let catalog = store.catalog {
-                ModelPanel(catalog: catalog, choice: space.model(in: catalog), onChoose: space.choose)
+                let choice = space.model(in: catalog)
+                ModelPanel(catalog: catalog, choice: choice, onChoose: space.choose)
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { space.showModels(false) }
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .modifier(GrowFromChip())
+                    .modifier(GrowFromChip(chip: choice.map { ModelChipLabel(choice: $0, catalog: catalog) }))
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { space.modelPull = space.modelChip.minY - $0 }
                     .padding(.horizontal, SpaceLayout.edge)
                     .padding(.top, layout.top + 6)
@@ -369,10 +370,11 @@ private struct ModelScrim: View {
     }
 }
 
-/// Grows the panel out of its chip as one drop of glass, and back into it. Only this reads how far
-/// it is: a tap or a finger moves the panel without building it again.
+/// The chip swells into the panel as one drop of glass, and the panel shrinks back into it. Only this
+/// reads how far it is: a tap or a finger moves the panel without building it again.
 private struct GrowFromChip: ViewModifier {
     @Environment(Space.self) private var space
+    let chip: ModelChipLabel?
     /// The first panel takes several frames to build: it is built ahead, before any press.
     @State private var isReady = false
 
@@ -381,7 +383,8 @@ private struct GrowFromChip: ViewModifier {
             .onAppear { isReady = true }
             .modifier(Drop(
                 animatableData: space.modelRise,
-                chip: space.modelChip,
+                chip: chip,
+                place: space.modelChip,
                 // From the moment the finger is on the chip, so that the tap only has to move it.
                 isBuilt: space.choosesModel || space.pressesModelChip || !isReady
             ) { space.shownModelRise = $0 })
@@ -392,36 +395,60 @@ private struct Drop: ViewModifier, Animatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 0 in the chip, 1 in place. The finger can hold it anywhere on the way.
     var animatableData: CGFloat
-    let chip: CGRect
+    let chip: ModelChipLabel?
+    /// Where the chip is on the screen.
+    let place: CGRect
     let isBuilt: Bool
     let onMove: (CGFloat) -> Void
 
     func body(content: Content) -> some View {
         onMove(animatableData)
-        let rise = reduceMotion ? 1 : animatableData, opacity = reduceMotion ? animatableData : 1
+        let rise = reduceMotion ? 1 : max(0, animatableData), opacity = reduceMotion ? animatableData : 1
         return ZStack {
             if animatableData > 0 || isBuilt {
                 content
-                    .visualEffect { [chip] content, geometry in
-                        let panel = geometry.frame(in: .global), drop = panel.drop(from: chip, rise: rise)
+                    .visualEffect { [place] content, geometry in
+                        let panel = geometry.frame(in: .global), drop = panel.drop(from: place, rise: rise)
                         return content
-                            .scaleEffect(min(drop.width / panel.width, drop.height / panel.height))
-                            .offset(x: drop.midX - panel.midX, y: drop.midY - panel.midY)
-                            .blur(radius: 16 * max(0, 0.6 - rise))
-                            .opacity((rise - 0.2) * 2)
+                            .scaleEffect(0.8 + 0.2 * rise, anchor: .bottom)
+                            .offset(x: drop.midX - panel.midX, y: drop.maxY - panel.maxY)
+                            .blur(radius: 14 * max(0, 0.75 - rise))
+                            .opacity((rise - 0.15) * 2)
                     }
-                    .background {
+                    .overlay {
                         GeometryReader { geometry in
-                            let panel = geometry.frame(in: .global), drop = panel.drop(from: chip, rise: rise)
-                            Color.clear
-                                .glassEffect(
-                                    .regular.tint(Color.ground.opacity(0.6)),
-                                    in: .rect(cornerRadius: min(drop.height / 2, 20 + 14 * rise), style: .continuous)
-                                )
+                            let panel = geometry.frame(in: .global), drop = panel.drop(from: place, rise: rise)
+                            chip
+                                .frame(width: place.width)
+                                .frame(width: drop.width, height: place.height, alignment: .trailing)
+                                .scaleEffect(1 + 0.5 * rise, anchor: .trailing)
+                                .blur(radius: 14 * rise)
+                                .foregroundStyle(Color.inkSoft)
+                                .opacity(animatableData > 0 ? 1 - rise * 3 : 0)
+                                .offset(x: drop.minX - panel.minX, y: drop.maxY - place.height - panel.minY)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                    .mask {
+                        GeometryReader { geometry in
+                            let panel = geometry.frame(in: .global), drop = panel.drop(from: place, rise: rise)
+                            // The rows it still hides melt into its upper edge.
+                            drop.shape(rise: rise)
+                                .fill(LinearGradient(colors: [.black.opacity(pow(rise, 4)), .black], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: min(1, 72 / drop.height))))
                                 .frame(width: drop.width, height: drop.height)
                                 .offset(x: drop.minX - panel.minX, y: drop.minY - panel.minY)
                         }
-                        .opacity(rise * 8)
+                    }
+                    .background {
+                        GeometryReader { geometry in
+                            let panel = geometry.frame(in: .global), drop = panel.drop(from: place, rise: rise)
+                            Color.clear
+                                .glassEffect(.regular.tint(Color.ground.opacity(0.6 * min(1, rise * 2))), in: drop.shape(rise: rise))
+                                .frame(width: drop.width, height: drop.height)
+                                .offset(x: drop.minX - panel.minX, y: drop.minY - panel.minY)
+                        }
+                        .opacity(rise * 12)
                     }
                     .opacity(opacity)
                     // On its way it passes over the chip, and a second tap there is for the chip.
@@ -432,13 +459,16 @@ private struct Drop: ViewModifier, Animatable {
 }
 
 private extension CGRect {
-    /// Where the glass is on its way from the chip to this place.
+    /// Where the glass is on its way from the chip to this place: it swells to the sides first, and
+    /// lets go of the bar last.
     nonisolated func drop(from chip: CGRect, rise: CGFloat) -> CGRect {
-        CGRect(
-            x: chip.minX + (minX - chip.minX) * rise,
-            y: chip.minY + (minY - chip.minY) * rise,
-            width: chip.width + (width - chip.width) * rise,
-            height: chip.height + (height - chip.height) * rise
-        )
+        let wide = 1 - pow(max(0, 1 - rise), 1.6), off = pow(rise, 1.6)
+        let left = chip.minX + (minX - chip.minX) * wide, right = chip.maxX + (maxX - chip.maxX) * wide
+        let top = chip.minY + (minY - chip.minY) * rise, bottom = chip.maxY + (maxY - chip.maxY) * off
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    func shape(rise: CGFloat) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: min(height / 2, 20 + 14 * rise), style: .continuous)
     }
 }

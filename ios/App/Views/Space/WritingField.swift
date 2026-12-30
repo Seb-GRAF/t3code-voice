@@ -87,7 +87,7 @@ struct WritingField: View {
     private var chips: some View {
         HStack(spacing: 6) {
             if space.field == .thread, space.thread?.isRunning == true, !text.wrappedValue.isEmpty {
-                Button(steers ? "Tout de suite" : "Après ce tour") { steers.toggle() }
+                Button { steers.toggle() } label: { Text(steers ? "Tout de suite" : "Après ce tour").modifier(ChipText()) }
                     .buttonStyle(ChipStyle())
                     .accessibilityHint("Change quand l'agent reçoit le message")
             }
@@ -180,6 +180,7 @@ private struct FieldButton: View {
 
 /// The model that will answer, and how hard it will think.
 private struct ModelChip: View {
+    @Environment(Space.self) private var space
     let choice: ModelChoice
     let catalog: ModelCatalog?
     let isOpen: Bool
@@ -189,27 +190,59 @@ private struct ModelChip: View {
     let action: () -> Void
 
     var body: some View {
-        let model = catalog?.model(of: choice), effort = catalog?.effort(of: choice)
-        let name = model?.name ?? choice.model
-        let efforts = model?.efforts ?? [], level = efforts.count > 1 ? efforts.firstIndex { $0 == effort } : nil
+        let name = catalog?.model(of: choice)?.name ?? choice.model
         Button(action: action) {
-            HStack(spacing: 8) {
-                if !isShort || isOpen { Text(name) }
-                // The bead of the effort dial, as small as it gets, or its bare thread.
-                Capsule()
-                    .frame(width: 22, height: 2)
-                    .opacity(0.4)
-                    .overlay(alignment: .leading) {
-                        if let level {
-                            Circle()
-                                .frame(width: 7, height: 7)
-                                .offset(x: 15 * CGFloat(level) / CGFloat(efforts.count - 1))
-                        }
-                    }
-            }
+            ModelChipLabel(choice: choice, catalog: catalog, showsName: !isShort || isOpen)
+                .modifier(LeavesWithDrop(animatableData: space.modelRise))
         }
         .buttonStyle(ChipStyle(isOpen: isOpen, onPress: onPress))
-        .accessibilityLabel("Modèle : \([name, effort?.label].compactMap { $0 }.joined(separator: ", "))")
+        .accessibilityLabel("Modèle : \([name, catalog?.effort(of: choice)?.label].compactMap { $0 }.joined(separator: ", "))")
+    }
+}
+
+struct ModelChipLabel: View {
+    let choice: ModelChoice
+    let catalog: ModelCatalog?
+    var showsName = true
+
+    var body: some View {
+        let model = catalog?.model(of: choice), effort = catalog?.effort(of: choice)
+        let efforts = model?.efforts ?? [], level = efforts.count > 1 ? efforts.firstIndex { $0 == effort } : nil
+        HStack(spacing: 8) {
+            if showsName { Text(model?.name ?? choice.model) }
+            // The bead of the effort dial, as small as it gets, or its bare thread.
+            Capsule()
+                .frame(width: 22, height: 2)
+                .opacity(0.4)
+                .overlay(alignment: .leading) {
+                    if let level {
+                        Circle()
+                            .frame(width: 7, height: 7)
+                            .offset(x: 15 * CGFloat(level) / CGFloat(efforts.count - 1))
+                    }
+                }
+        }
+        .modifier(ChipText())
+    }
+}
+
+/// Gone while the drop that grows into the panel carries the same words, and back behind it.
+private struct LeavesWithDrop: ViewModifier, Animatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var animatableData: CGFloat
+
+    func body(content: Content) -> some View {
+        content.opacity(reduceMotion ? 1 : max(1 - animatableData * 12, (animatableData - 0.6) * 2.5))
+    }
+}
+
+private struct ChipText: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.footnote.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .padding(.horizontal, 13)
     }
 }
 
@@ -219,11 +252,7 @@ private struct ChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.footnote.weight(.semibold))
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(isOpen ? Color.yours : Color.inkSoft)
-            .lineLimit(1)
-            .padding(.horizontal, 13)
             .frame(height: 40)
             .background(Color.ink.opacity(0.05), in: .capsule)
             .contentShape(.capsule.inset(by: -4))
