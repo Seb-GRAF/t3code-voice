@@ -16,7 +16,7 @@ import type { Clock } from "../ports/clock.ts";
 import type { SessionLimits } from "../ports/configStore.ts";
 import { type PlanQuota, PlanQuotaError } from "../ports/planQuota.ts";
 import type { TaskRegistry, UsageRecord } from "../ports/taskRegistry.ts";
-import type { VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine.ts";
+import type { Said, VoiceEngine, VoiceEvent, VoiceSession } from "../ports/voiceEngine.ts";
 import { allActivity, finishedSince24Hours, resultOf } from "./activity.ts";
 import type { AnnouncementQueue } from "./announcementQueue.ts";
 import { awarenessOf } from "./awareness.ts";
@@ -101,6 +101,8 @@ interface ActiveSession {
   usageSavedAt: number;
   /** Clock time of the last activity: user speech, a tool call, an announcement or unmuting. */
   lastActivityAt: number;
+  said: Said[];
+  resumes: boolean;
   /** Whether the app says its microphone is off: the silence warning then says how to go on. */
   muted: boolean;
   /** Clock time of the user's last words, said or typed. */
@@ -164,6 +166,11 @@ const UNFINISHED = {
   why: "The user went on speaking. Call this tool again, once, with everything they asked.",
 };
 
+const NOTHING_ASKED = {
+  status: "not_sent",
+  why: "The user asked nothing since the call is back. Their earlier requests are already done: do nothing, say nothing.",
+};
+
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
@@ -185,6 +192,8 @@ const READ_REQUEST_MS = 500;
 /** More news than this after a drop would be a long speech: only the last one is told. */
 const MISSED_NEWS_MAX = 2;
 
+const SAID_MAX = 30;
+
 /** A request takes less than this, from the user's words to its answer. */
 const REQUEST_MS = 60_000;
 
@@ -194,7 +203,8 @@ const ACCESS_WARNING_DAYS = 7;
 const IDLE_WARNING = "Je n'entends plus rien : je coupe dans 30 secondes si tu ne dis rien.";
 const MUTED_IDLE_WARNING =
   "Ton micro est fermé depuis un moment : je coupe dans 30 secondes. Appuie pour continuer.";
-const RECONNECTED = "Me revoilà ! J'ai perdu le fil de la discussion.";
+const RECONNECTED = "Me revoilà !";
+const RECONNECTED_WITHOUT_MEMORY = "Me revoilà ! J'ai perdu le fil de la discussion.";
 const T3_AWAY = "Salut ! T3 ne répond pas pour l'instant : je ne connais pas l'état des tâches.";
 const IDLE_STOP = "Je coupe la conversation. Relance-moi quand tu veux.";
 const BUDGET_WARNING = "Attention : tu as utilisé 80 % du budget voix du jour.";
@@ -302,11 +312,31 @@ export class VoiceSessionManager implements VoiceSessions {
     const session = this.sessionOf(deviceId, sessionId);
     if (session === null) return false;
     session.connected = true;
+    this.options.log(
+      `t3-voice: device ${deviceId} is back in a new session after ${lostSeconds} s without sound.`,
+    );
+    const back = session.said.length === 0 ? RECONNECTED_WITHOUT_MEMORY : RECONNECTED;
+    this.say(session, [back, ...this.newsSince(session, lostSeconds)].join(" "));
+    return true;
+  }
+
+  handleRecovered(deviceId: string, sessionId: string, lostSeconds: number): boolean {
+    const session = this.sessionOf(deviceId, sessionId);
+    if (session === null) return false;
+    this.options.log(
+      `t3-voice: device ${deviceId} is back in the same session after ${lostSeconds} s without sound.`,
+    );
+    const news = this.newsSince(session, lostSeconds);
+    if (news.length > 0) this.say(session, news.join(" "));
+    return true;
+  }
+
+  private newsSince(session: ActiveSession, lostSeconds: number): string[] {
     const lostAt = this.options.clock.now() - lostSeconds * 1_000;
     const missed = this.options.announcements.toldSince(session.id, lostAt);
-    const words = [RECONNECTED];
+    const words: string[] = [];
     // The call can drop before the user hears what was done.
-    const last = this.lastActionSince(deviceId, lostAt);
+    const last = this.lastActionSince(session.deviceId, lostAt);
     if (last !== null) {
       words.push(`Juste avant, ${doneIn(last)}`);
       last.until = this.options.clock.now() + CANCEL_WINDOW_MS;
@@ -314,8 +344,7 @@ export class VoiceSessionManager implements VoiceSessions {
     if (missed.length <= MISSED_NEWS_MAX) words.push(...missed);
     else
       words.push(...missed.slice(-1), `Et ${missed.length - 1} autres nouvelles, si tu les veux.`);
-    this.say(session, words.join(" "));
-    return true;
+    return words;
   }
 
   /** Typed words count like spoken ones: they can answer a confirmation. */
@@ -325,6 +354,7 @@ export class VoiceSessionManager implements VoiceSessions {
     this.userReacted(session);
     session.lastWordsAt = this.options.clock.now();
     session.engineSession.userTyped(text);
+    remember(session, "user", text);
     session.confirmations.heard(text);
     this.markActivity(session);
     this.options.tasks.userSpoke();
@@ -417,6 +447,7 @@ export class VoiceSessionManager implements VoiceSessions {
     // which would otherwise keep costing until it ends on its own.
     const previous = this.byDevice.get(deviceId);
     if (previous !== undefined) await this.end(previous);
+    const said = request.resumes ? (this.ended.get(deviceId)?.said ?? []) : [];
 
     const timeZone =
       request.timeZone !== null && isTimeZone(request.timeZone)
@@ -426,6 +457,7 @@ export class VoiceSessionManager implements VoiceSessions {
       sdpOffer: request.sdpOffer,
       instructions: voiceInstructions(this.projectNames()),
       tasks: this.tasksState(),
+      said,
       tools: VOICE_TOOLS,
     };
     // Events can only arrive once an engine answered, so `session` is set by then.
@@ -490,6 +522,8 @@ export class VoiceSessionManager implements VoiceSessions {
       lastActivityAt: openedAt,
       lastWordsAt: Number.NEGATIVE_INFINITY,
       requestedAt: null,
+      said: said.map((turn) => ({ ...turn })),
+      resumes: said.length > 0,
       held: new Set(),
       // The app starts every session with the microphone closed.
       muted: true,
@@ -753,6 +787,7 @@ export class VoiceSessionManager implements VoiceSessions {
       return;
     }
     if (event.type === "speech") {
+      remember(session, event.speaker, event.text);
       // The assistant speaking alone, its own warnings included, does not show the user is
       // there. A muted phone sends no audio, so a user transcript means the user speaks.
       if (event.speaker === "user") {
@@ -822,6 +857,10 @@ export class VoiceSessionManager implements VoiceSessions {
     name: string,
     args: unknown,
   ) {
+    if (session.resumes && session.lastWordsAt === Number.NEGATIVE_INFINITY) {
+      session.engineSession.resolveToolCall(callId, NOTHING_ASKED);
+      return;
+    }
     if (canBeCut(name, args) && (await this.askedMore(session))) {
       // "Non, arrête" is about what was not sent, never about the action before.
       this.lastActions.delete(session.deviceId);
@@ -1103,4 +1142,11 @@ function isTimeZone(name: string): boolean {
   } catch {
     return false;
   }
+}
+
+function remember({ said }: ActiveSession, speaker: Said["speaker"], text: string) {
+  const last = said.at(-1);
+  if (last?.speaker === speaker) last.text += text;
+  else said.push({ speaker, text });
+  if (said.length > SAID_MAX) said.shift();
 }

@@ -105,7 +105,7 @@ async function setup({
     await settle();
     const result = engine.last.toolResults.find((each) => each.callId === callId)?.result;
     if ((result as { needs_confirmation?: boolean } | undefined)?.needs_confirmation) {
-      engine.last.emit({ type: "speech", speaker: "assistant" });
+      engine.last.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     }
     return result;
   }
@@ -1529,7 +1529,7 @@ describe("interrupt_task: only after the task is named and a clear « oui »", (
     const question = engine.last.toolResults.find((each) => each.callId === "ask")?.result as {
       confirmation: string;
     };
-    engine.last.emit({ type: "speech", speaker: "assistant" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     clock.advance(200);
     await say(", OK ?");
 

@@ -154,7 +154,7 @@ describe("stopping after a silence", () => {
     await open();
 
     clock.advance(150 * SECOND);
-    engine.last.emit({ type: "speech", speaker: "assistant" });
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     clock.advance(30 * SECOND);
 
     assert.match(engine.last.spoken[1] ?? "", IDLE_STOP);

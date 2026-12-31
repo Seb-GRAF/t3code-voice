@@ -52,6 +52,10 @@ const PHRASE_END_MS = 1_000;
 /** Silence after which this end leaves: Codex can answer 1.9 s after the hand-over. */
 const PHRASE_END_SILENCE_MS = 500;
 
+const RESUMED =
+  "Le réseau a coupé l'appel, et il reprend ici. Tout ce que l'utilisateur a demandé avant est déjà " +
+  "traité : n'en refais rien, et attends qu'il parle. Il a pu ne pas entendre ta dernière phrase.";
+
 export class CodexLiveEngine implements VoiceEngine {
   readonly model = "gpt-live-1-codex";
   readonly billing = "plan_quota";
@@ -194,7 +198,11 @@ class CodexLiveSession implements VoiceSession {
       // Replaces Codex's own voice prompt (a coding companion) with ours.
       prompt: request.instructions,
       // Only the voice model gets the state: the Codex thread reads the current one with tools.
-      initialItems: [{ role: "developer", text: request.tasks }],
+      initialItems: [
+        ...request.said.map(({ speaker, text }) => ({ role: speaker, text })),
+        ...(request.said.length > 0 ? [{ role: "developer", text: RESUMED }] : []),
+        { role: "developer", text: request.tasks },
+      ],
     });
     // Waiting on both at once: a failure of either one is always handled.
     const [, answer] = await withTimeout(
@@ -346,11 +354,11 @@ class CodexLiveSession implements VoiceSession {
       case "thread/realtime/transcript/delta":
         if (typeof params.delta !== "string" || params.delta === "") return;
         if (params.role === "user") this.heardUser(params.delta);
-        this.options.onEvent(
-          params.role === "user"
-            ? { type: "speech", speaker: "user", text: params.delta }
-            : { type: "speech", speaker: "assistant" },
-        );
+        this.options.onEvent({
+          type: "speech",
+          speaker: params.role === "user" ? "user" : "assistant",
+          text: params.delta,
+        });
         return;
       case "thread/realtime/itemAdded":
         if (params.item?.type === "handoff_request") {

@@ -169,10 +169,11 @@ struct CompanionClient {
     }
 
     /// Starts a voice conversation: the companion sends the offer to the voice engine and
-    /// gives back its answer. It can take up to about 18 seconds.
-    func openSession(offer: String, timeZone: String) async throws -> OpenedSession {
+    /// gives back its answer. It can take up to about 18 seconds. With `resumes`, the assistant
+    /// goes on with the conversation of the last session, whose connection dropped.
+    func openSession(offer: String, timeZone: String, resumes: Bool = false) async throws -> OpenedSession {
         let connection = try storedConnection()
-        let body = try JSONEncoder().encode(["sdp": offer, "timeZone": timeZone])
+        let body = try JSONEncoder().encode(OfferBody(sdp: offer, timeZone: timeZone, resumes: resumes ? true : nil))
         let response = try await sendWithToken(method: "POST", path: "sessions", body: body, connection: connection)
         switch response.status {
         case 201:
@@ -412,6 +413,12 @@ private struct PairAnswer: Decodable {
     let token: String
 }
 
+private struct OfferBody: Encodable {
+    let sdp: String
+    let timeZone: String
+    let resumes: Bool?
+}
+
 private struct EventBody: Encodable {
     let type: String
     let lostSeconds: Int?
@@ -432,6 +439,7 @@ enum SessionEvent: String {
     case connected
     /// The same, in a session that replaces one whose connection dropped.
     case reconnected
+    case recovered
     case mute
     case unmute
     /// The user cut the assistant.

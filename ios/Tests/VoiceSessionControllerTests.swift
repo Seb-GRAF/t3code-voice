@@ -775,10 +775,53 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(call.acceptedAnswer, "v=0 answer 2")
         XCTAssertEqual(feedback.sounds, [.start, .lost, .start])
         let sent = transport.requests.suffix(2)
-        XCTAssertEqual(transport.jsonBody(of: try XCTUnwrap(sent.first))?["sdp"], "v=0 offer 1")
+        XCTAssertEqual(
+            try body(of: XCTUnwrap(sent.first)),
+            ["sdp": "v=0 offer 1", "timeZone": "Europe/Paris", "resumes": true]
+        )
         let event = try XCTUnwrap(sent.last)
         XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s2/events"))
         XCTAssertEqual(try body(of: event), ["type": "reconnected", "lostSeconds": 16])
+    }
+
+    func testAConnectionThatComesBackKeepsTheSessionAndTheMicrophoneAsItWas() async throws {
+        await startLiveSession()
+        transport.responses = [response(204), response(204), response(204)]
+        await controller.toggleMute()
+
+        await call.emit(.dropped)
+        XCTAssertEqual(controller.state, .reconnecting)
+        XCTAssertTrue(call.muted)
+        now += 9
+        await call.emit(.recovered)
+
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertFalse(call.muted)
+        XCTAssertEqual(call.reconnections, 0)
+        XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .lost, .start])
+        let event = try XCTUnwrap(transport.requests.dropLast().last)
+        XCTAssertEqual(event.url, URL(string: "https://voice.example.com/sessions/s1/events"))
+        XCTAssertEqual(try body(of: event), ["type": "recovered", "lostSeconds": 15])
+    }
+
+    func testAConnectionThatDoesNotComeBackIsMadeAgainWithASingleSound() async throws {
+        await startLiveSession()
+        transport.responses = [openedAgain, response(204)]
+        duringWait[1] = { [unowned self] in
+            // Too late: a new session is on its way.
+            await call.emit(.recovered)
+            XCTAssertEqual(controller.state, .reconnecting)
+            await call.emit(.sessionStarted)
+        }
+
+        await call.emit(.dropped)
+        now += 13
+        await call.emit(.lost)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(call.reconnections, 1)
+        XCTAssertEqual(feedback.sounds, [.start, .lost, .start])
+        XCTAssertEqual(try body(of: XCTUnwrap(transport.requests.last)), ["type": "reconnected", "lostSeconds": 28])
     }
 
     func testAMicrophoneOpenBeforeTheLossIsOpenAgainAfterIt() async {

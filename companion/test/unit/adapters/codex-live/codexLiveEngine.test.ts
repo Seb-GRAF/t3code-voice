@@ -16,6 +16,7 @@ const REQUEST: VoiceSessionRequest = {
   sdpOffer: "v=0 offer",
   instructions: "Tu es l'assistant vocal.",
   tasks: "Aucune tâche.",
+  said: [],
   tools: [
     {
       name: "list_projects",
@@ -275,7 +276,7 @@ describe("during a Codex voice session", () => {
     });
     assert.deepEqual(events, [
       { type: "speech", speaker: "user", text: "oui" },
-      { type: "speech", speaker: "assistant" },
+      { type: "speech", speaker: "assistant", text: "Ok" },
     ]);
   });
 

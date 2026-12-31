@@ -10,7 +10,8 @@ enum SessionState: Equatable {
     case connecting
     /// Muted, the microphone sends nothing, and the assistant still speaks.
     case live(muted: Bool)
-    /// The connection dropped, and the app opens a new one for the same conversation.
+    /// The connection dropped. The app waits for it to come back, then opens a new one for the
+    /// same conversation.
     case reconnecting
     /// A phone call, an alarm or Siri has the sound. At this date the call is over.
     case paused(until: Date)
@@ -122,7 +123,9 @@ enum VoiceCallEvent: Equatable {
     case assistantLearns
     /// The audio route changed: a headset came or went, or the speaker was turned on or off.
     case routeChanged
-    /// The peer connection or the data channel failed.
+    case dropped
+    case recovered
+    /// The peer connection or the data channel failed, or did not come back.
     case lost
     /// A phone call, an alarm or Siri took the sound.
     case interrupted
@@ -244,8 +247,9 @@ final class VoiceSessionController {
     /// When the assistant was last heard, and where its last word ends on the call's clock.
     private var heardAt = Date.distantPast
     private var lastWordEnd = 0
-    /// When the connection dropped, until a new one works.
+    /// When the connection dropped, until it is back or a new one works.
     private var lostAt: Date?
+    private var canRecover = false
     /// When something else took the sound, until the call is live again.
     private var pausedAt: Date?
     /// A call is over after this long without its connection or its sound.
@@ -474,9 +478,26 @@ final class VoiceSessionController {
                 closedByHeadset = false
                 feedback.play(.microphoneClosed)
             }
+        case .dropped:
+            guard state.isLive else { return }
+            canRecover = true
+            feedback.play(.lost)
+            loseSound(of: call)
+        case .recovered:
+            guard canRecover, state == .reconnecting, let lostAt else { return }
+            self.lostAt = nil
+            canRecover = false
+            goLive(call)
+            guard let session else { return }
+            let lostSeconds = Int(now().timeIntervalSince(lostAt)) + 6
+            try? await client.send(.recovered, lostSeconds: lostSeconds, in: session)
+            try? await client.send(microphoneOpen ? .unmute : .mute, in: session)
         case .lost:
             if state.isLive {
                 feedback.play(.lost)
+                loseSound(of: call)
+                await reconnect(call)
+            } else if canRecover, state == .reconnecting {
                 await reconnect(call)
             } else if state == .connecting {
                 await giveUp(call, .lost)
@@ -550,23 +571,27 @@ final class VoiceSessionController {
         return true
     }
 
+    private func loseSound(of call: VoiceCall) {
+        lostAt = now()
+        stopActing()
+        answerDue = false
+        call.setMuted(true)
+        show(.reconnecting)
+    }
+
     /// Tries for 5 minutes, without Face ID: it is the same conversation. The companion closes
     /// the old session when it opens the new one. Only the loss and the end of the tries make a
     /// sound.
     private func reconnect(_ call: VoiceCall) async {
-        let lostAt = now()
-        self.lostAt = lostAt
-        stopActing()
-        answerDue = false
+        guard let lostAt else { return }
+        canRecover = false
         endCut()
-        call.setMuted(true)
-        show(.reconnecting)
         var failure = SessionFailure.lost
         // The call can be back, and even lost again, after each wait.
         while self.lostAt == lostAt, now().timeIntervalSince(pausedAt ?? lostAt) < Self.lossLimit {
             do {
                 let offer = try await call.reconnect()
-                let session = try await client.openSession(offer: offer, timeZone: timeZone)
+                let session = try await client.openSession(offer: offer, timeZone: timeZone, resumes: true)
                 guard self.lostAt == lostAt else {
                     try? await client.closeSession(session)
                     return
@@ -623,6 +648,7 @@ final class VoiceSessionController {
             if let text = waitingText, await deliver(text) { waitingText = nil }
         } else {
             microphoneOpen = settings.microphone == .open
+            loseSound(of: call)
             await reconnect(call)
         }
     }

@@ -10,7 +10,11 @@ import WebRTC
 final class WebRTCCall: VoiceCall {
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
-        return RTCPeerConnectionFactory()
+        let factory = RTCPeerConnectionFactory()
+        let options = RTCPeerConnectionFactoryOptions()
+        options.ignoreVPNNetworkAdapter = true
+        factory.setOptions(options)
+        return factory
     }()
     /// Closing a connection, and turning the audio session on or off, can each hold a thread for a
     /// second. They run here one after the other: a new call waits for the end of the last one.
@@ -327,6 +331,7 @@ final class WebRTCCall: VoiceCall {
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
         config.continualGatheringPolicy = .gatherContinually
+        config.iceInactiveTimeout = 25_000
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: observer) else {
             throw VoiceCallError.failed
@@ -352,6 +357,8 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     private let lock = NSLock()
     private var ended = false
     private var reader = CallMessageReader()
+    private var dropping: Task<Void, Error>?
+    private var dropped = false
 
     init(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) {
         let (stream, events) = AsyncStream.makeStream(of: VoiceCallEvent.self)
@@ -376,14 +383,26 @@ private final class CallObserver: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCPeerConnectionState) {
-        switch newState {
+        Task { @MainActor in follow(newState) }
+    }
+
+    @MainActor
+    private func follow(_ state: RTCPeerConnectionState) {
+        switch state {
+        case .connected:
+            dropping?.cancel()
+            if dropped { report(.recovered) }
+            dropped = false
+        case .disconnected:
+            dropping = Task { @MainActor [weak self] in
+                try await Task.sleep(for: .seconds(3))
+                self?.dropped = true
+                self?.report(.dropped)
+                try await Task.sleep(for: .seconds(13))
+                self?.report(.lost)
+            }
         case .failed:
             report(.lost)
-        case .disconnected:
-            // WebRTC often gets over a short cut by itself.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                if peerConnection.connectionState == .disconnected { self?.report(.lost) }
-            }
         default:
             break
         }

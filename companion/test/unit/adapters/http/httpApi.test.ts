@@ -1089,6 +1089,8 @@ describe("Voice sessions (POST /sessions, POST /sessions/:id/events, DELETE /ses
     assert.equal((await send({ type: "reconnected", lostSeconds: 12 })).status, 204);
     assert.match(engine.last.spoken[0] ?? "", /Me revoilà/);
     assert.equal((await send({ type: "reconnected" })).status, 400);
+    assert.equal((await send({ type: "recovered", lostSeconds: 8 })).status, 204);
+    assert.equal((await send({ type: "recovered" })).status, 400);
     const unknown = await send({ type: "dance" });
     assert.equal(unknown.status, 400);
     assert.deepEqual(await unknown.json(), { error: "invalid_event" });

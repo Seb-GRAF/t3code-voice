@@ -77,6 +77,7 @@ export interface VoiceSessions {
    * `lostSeconds`. False when the device has no session with this id.
    */
   handleReconnected(deviceId: string, sessionId: string, lostSeconds: number): boolean;
+  handleRecovered(deviceId: string, sessionId: string, lostSeconds: number): boolean;
   /** The user types to the assistant. False when the device has no session with this id. */
   handleText(deviceId: string, sessionId: string, text: string): boolean;
   /** What the user chose in the app. False when the device has no session with this id. */
@@ -104,6 +105,7 @@ export interface OpenSessionRequest {
   sdpOffer: string;
   /** The device's IANA time zone ("Europe/Paris"), for "today"; null for the server's own. */
   timeZone: string | null;
+  resumes?: boolean;
 }
 
 /**

@@ -745,7 +745,7 @@ describe("speaking at the next gap", () => {
     const { open, update, wait } = setup();
     const session = await open();
 
-    session.emit({ type: "speech", speaker: "assistant" });
+    session.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     update("t1", { status: "failed" });
     await wait(1_000);
     assert.deepEqual(session.spoken, []);
@@ -800,7 +800,7 @@ describe("speaking at the next gap", () => {
     update("t1", { status: "failed" });
     await wait(10_000);
     assert.deepEqual(session.spoken, []);
-    session.emit({ type: "speech", speaker: "assistant" });
+    session.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     await wait(1_000);
     session.emit({ type: "speech", speaker: "user", text: "oui" });
     session.emit({
@@ -827,7 +827,7 @@ describe("speaking at the next gap", () => {
     });
     await settle();
     update("t1", { status: "failed" });
-    session.emit({ type: "speech", speaker: "assistant" });
+    session.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     await wait(1_000);
 
     session.emit({ type: "speech", speaker: "user", text: "non, laisse" });
@@ -928,7 +928,7 @@ describe("after the user cut the assistant", () => {
 
     cut();
     update("t1", { status: "failed" });
-    session.emit({ type: "speech", speaker: "assistant" });
+    session.emit({ type: "speech", speaker: "assistant", text: "Voilà." });
     session.emit({ type: "speech", speaker: "user", text: " " });
     await wait(10_000);
     assert.deepEqual(session.spoken, []);

@@ -68,7 +68,8 @@ Routes:
   `{"sessionId", "sdp": "<SDP answer>"}` as soon as the engine answers. On GPT-Live, the
   companion's control channel must also be attached. The engine's answer can take up
   to 15 s; the attach after it waits 3 s at most. The app applies the answer and does not
-  wait for full ICE gathering. A device
+  wait for full ICE gathering. With `"resumes": true`, the voice model gets the end of the
+  conversation of the device's last session: the phone lost it, and goes on. A device
   has one session at most: a new `POST /sessions` closes the one it still had. Errors:
   `400` `invalid_offer`, `403` `budget_reached` (today's API sessions cost the daily
   budget, and Codex cannot be used), `502` `voice_engine_failed` (OpenAI refused or cannot
@@ -84,7 +85,9 @@ Routes:
   asks), or `{"type": "reconnected", "lostSeconds": 12}` when this session replaces one whose
   connection dropped, or that a phone call ended (the assistant then
   says that it is back, and tells again the news of these last seconds, the last one only when
-  there are more than two, and names the task it started or wrote to meanwhile). `{"type": "mute"}` or `{"type": "unmute"}` are for
+  there are more than two, and names the task it started or wrote to meanwhile). `{"type":
+  "recovered", "lostSeconds": 8}` is for a connection that dropped and came back by itself: the
+  assistant only tells that news. `{"type": "mute"}` or `{"type": "unmute"}` are for
   the microphone, which is closed when a session starts. `{"type": "cut"}` is for a user who cut
   the assistant: the app plays nothing more of the answer, the voice model drops it, and the
   news wait until the user spoke, 15 s at most. `{"type": "paused"}` is for a phone call, an alarm

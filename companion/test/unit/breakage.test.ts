@@ -237,6 +237,53 @@ describe("the call drops", () => {
     assert.doesNotMatch((await reconnect(run)).join(), /Juste avant/);
   });
 
+  test("the session that replaces it goes on with the same conversation", async () => {
+    const { engine, sessions, open } = setup([RUNNING]);
+    await open();
+    for (const text of ["Où en est", " Checkout ?"]) {
+      engine.last.emit({ type: "speech", speaker: "user", text });
+    }
+    engine.last.emit({ type: "speech", speaker: "assistant", text: "Les tests passent." });
+
+    // The answer to the first try never reaches the phone.
+    for (let tries = 0; tries < 2; tries++) {
+      await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris", resumes: true });
+    }
+    assert.deepEqual(engine.last.request.said, [
+      { speaker: "user", text: "Où en est Checkout ?" },
+      { speaker: "assistant", text: "Les tests passent." },
+    ]);
+
+    await open();
+    assert.deepEqual(engine.last.request.said, []);
+  });
+
+  test("a request made before the drop is not done again until the user speaks", async () => {
+    const { engine, sessions, open, call } = setup();
+    await open();
+    engine.last.emit({ type: "speech", speaker: "user", text: "Lance Claude sur Joombo" });
+    await sessions.open("d1", { sdpOffer: "v=0", timeZone: "Europe/Paris", resumes: true });
+    const start = () => call("start_task", { project: "Joombo", prompt: "Corrige le panier" });
+
+    assert.equal(((await start()) as { status: string }).status, "not_sent");
+    engine.last.emit({ type: "speech", speaker: "user", text: "Relance-le" });
+    assert.equal(((await start()) as { status: string }).status, "started");
+  });
+
+  test("when the same session comes back, the user only hears what they missed", async () => {
+    const { engine, sessions, open, update, wait } = setup([RUNNING]);
+    const { sessionId } = (await open()) as { sessionId: string };
+    sessions.handleRecovered("d1", sessionId, 8);
+    assert.deepEqual(engine.last.spoken, []);
+
+    update("t1", { status: "failed" });
+    await wait(5_000);
+    const [told] = engine.last.spoken;
+    sessions.handleRecovered("d1", sessionId, 8);
+
+    assert.deepEqual(engine.last.spoken, [told, told]);
+  });
+
   test("after 5 minutes the user hears the last news, and how many others there are", async () => {
     const threads = ["t1", "t2", "t3"].map((id) => ({ ...RUNNING, id, title: `Page ${id}` }));
     const { engine, sessions, update, open, wait } = setup(threads);

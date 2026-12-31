@@ -156,7 +156,8 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
       return sendJson(response, 400, { error: "invalid_offer" });
     }
     const timeZone = typeof body?.timeZone === "string" ? body.timeZone : null;
-    const result = await options.voiceSessions.open(deviceId, { sdpOffer, timeZone });
+    const resumes = body?.resumes === true;
+    const result = await options.voiceSessions.open(deviceId, { sdpOffer, timeZone, resumes });
     switch (result.status) {
       case "opened":
         response.writeHead(201, {
@@ -173,7 +174,7 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
     }
   }
 
-  /** Connected, reconnected, mute, unmute, cut, paused and resumed. */
+  /** Connected, reconnected, recovered, mute, unmute, cut, paused and resumed. */
   async function sessionEvent(
     request: IncomingMessage,
     response: ServerResponse,
@@ -196,6 +197,12 @@ export async function startHttpApi(options: HttpApiOptions): Promise<RunningApiS
           return sendJson(response, 400, { error: "invalid_event" });
         }
         handled = options.voiceSessions.handleReconnected(deviceId, sessionId, body.lostSeconds);
+        break;
+      case "recovered":
+        if (typeof body.lostSeconds !== "number") {
+          return sendJson(response, 400, { error: "invalid_event" });
+        }
+        handled = options.voiceSessions.handleRecovered(deviceId, sessionId, body.lostSeconds);
         break;
       default:
         return sendJson(response, 400, { error: "invalid_event" });

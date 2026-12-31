@@ -11,6 +11,11 @@ export interface VoiceTool {
   parameters: Record<string, unknown>;
 }
 
+export interface Said {
+  speaker: "user" | "assistant";
+  text: string;
+}
+
 export interface VoiceSessionRequest {
   /** The iPhone's WebRTC SDP offer. */
   sdpOffer: string;
@@ -18,6 +23,7 @@ export interface VoiceSessionRequest {
   instructions: string;
   /** The state of the tasks when the session opens, in French. */
   tasks: string;
+  said: Said[];
   tools: VoiceTool[];
 }
 
@@ -29,11 +35,11 @@ export type VoiceEvent =
   | { type: "tool_call"; callId: string; name: string; arguments: unknown }
   /**
    * Someone is speaking now. The engine has no "done speaking" event: a silence is the
-   * absence of these events for a while. For the user, `text` is the next piece of the
-   * transcript: the core checks a spoken "oui" with it. It stays in memory, never in a log.
+   * absence of these events for a while. `text` is the next piece of the transcript: the core
+   * checks a spoken "oui" with it, and gives the last ones to the session that replaces one whose
+   * connection dropped. It stays in memory, never in a log.
    */
-  | { type: "speech"; speaker: "user"; text: string }
-  | { type: "speech"; speaker: "assistant" }
+  | { type: "speech"; speaker: "user" | "assistant"; text: string }
   /**
    * What the user asked, or added to it, reached the model that calls the tools. Its calls until
    * now did not know of it. Only Codex says so.
