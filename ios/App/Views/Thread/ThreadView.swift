@@ -172,7 +172,7 @@ private struct ConversationView: View {
             .padding(.horizontal, 22)
             .padding(.bottom, 22)
             // The anchor does not follow a conversation that becomes longer than the screen.
-            .frame(minHeight: layout.barTop(bar) - layout.top - ThreadView.top, alignment: .top)
+            .frame(minHeight: layout.barTop(bar) - layout.top - ThreadView.top, alignment: .bottom)
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)

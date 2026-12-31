@@ -6,16 +6,7 @@ struct NewThreadModelRow: View {
     let catalog: ModelCatalog
 
     var body: some View {
-        NavigationLink { NewThreadModelPage(catalog: catalog) } label: {
-            HStack(spacing: 14) {
-                SettingsLabel(title: "Modèle", detail: name)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.inkSoft)
-            }
-            .scenePadding(.horizontal)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.row)
+        SettingsLink(title: "Modèle des nouveaux threads", detail: name) { NewThreadModelPage(catalog: catalog) }
     }
 
     private var name: String {

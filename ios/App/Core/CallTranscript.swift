@@ -34,8 +34,6 @@ final class Captions {
     private(set) var isEmpty = true
     /// Who says something now.
     private(set) var speaker: Speaker?
-    /// The threads the call named.
-    private(set) var named: [String] = []
     /// What the assistant said that is in no turn yet: a turn can come 2 s after its first words.
     private var untold: [String] = []
     /// The user cut the assistant, and the next answer did not start.
@@ -83,7 +81,6 @@ final class Captions {
     func name(thread id: String) {
         guard !turns.isEmpty, turns.last(where: { !$0.threads.isEmpty })?.threads.last != id else { return }
         turns[turns.count - 1].threads.append(id)
-        named.append(id)
     }
 
     /// The assistant says a word. It is told again with its turn.
@@ -138,7 +135,7 @@ final class Captions {
     }
 
     func clear() {
-        (turns, named, untold, isCut, cutTurn) = ([], [], [], false, nil)
+        (turns, untold, isCut, cutTurn) = ([], [], false, nil)
         summarize()
     }
 

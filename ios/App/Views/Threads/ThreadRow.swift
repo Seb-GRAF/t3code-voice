@@ -5,24 +5,28 @@ struct ThreadRow: View {
     @Environment(ThreadStore.self) private var store
     let thread: ThreadItem
 
+    private var state: ThreadState {
+        thread.state.waitsForUser ? thread.state : thread.agents.first(where: \.state.waitsForUser)?.state ?? thread.state
+    }
+
     var body: some View {
-        KnotRow(id: thread.id, state: thread.state, title: thread.title, place: place) {
+        KnotRow(id: thread.id, state: state, title: thread.title, place: place) {
             detail.lineLimit(2)
             if store.hasWaitingMessage(thread.id) {
                 Label("Ton message n'est pas parti", systemImage: "wifi.slash").foregroundStyle(Color.broken)
             }
         }
-        .accessibilityLabel("\(thread.title). \(thread.state.label). \(place)")
+        .accessibilityLabel("\(thread.title). \(state.label). \(place)")
         .onAppear { store.onScreen.insert(thread.id) }
         .onDisappear { store.onScreen.remove(thread.id) }
     }
 
     @ViewBuilder
     private var detail: some View {
-        switch thread.state {
+        switch state {
         case .waitingForInput: Text(thread.decisions.first ?? thread.asks ?? "A une question pour toi").foregroundStyle(Color.yours)
-        case .waitingForApproval: Text(thread.state.label).foregroundStyle(Color.yours)
-        case .failed: Text(thread.error ?? thread.state.label).foregroundStyle(Color.broken)
+        case .waitingForApproval: Text(state.label).foregroundStyle(Color.yours)
+        case .failed: Text(thread.error ?? state.label).foregroundStyle(Color.broken)
         case .running, .completed, .idle: EmptyView()
         }
     }

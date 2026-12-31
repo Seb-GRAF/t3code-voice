@@ -12,9 +12,8 @@ struct OrbView: UIViewRepresentable {
     var character = CharacterStyle()
     var acting = false
     var cuts = 0
-    /// The threads that turn around it, and how many more have no place there.
+    /// The threads that turn around it.
     var threads: [OrbThread] = []
-    var others = 0
     /// It holds its threads wound, to leave the middle of the screen.
     var holdsThreads = false
     /// Where the user writes, from the centre of the orb in radiuses, or nil.
@@ -57,8 +56,6 @@ struct OrbView: UIViewRepresentable {
         view.onHold = onHold
         view.onOpen = onOpen
         view.vibrates = vibrates
-        view.rest.text = "+\(others)"
-        view.rest.isHidden = others == 0 || holdsThreads
         view.isPaused = scenePhase == .background || isHidden
     }
 
@@ -86,8 +83,6 @@ final class OrbLayerView: UIView {
     var flight: OrbFlight? {
         didSet { if let flight, flight != oldValue { drawing.with { $0.fly(flight) } } }
     }
-    /// The number of the threads that have no place around the ball.
-    let rest = UILabel()
 
     override static var layerClass: AnyClass { CAMetalLayer.self }
     private var listening: Timer?
@@ -110,10 +105,6 @@ final class OrbLayerView: UIView {
         layer.pixelFormat = .bgra8Unorm
         layer.isOpaque = false
         layer.framebufferOnly = true
-        rest.font = .preferredFont(forTextStyle: .headline)
-        rest.textColor = UIColor(Color.inkSoft)
-        rest.textAlignment = .center
-        addSubview(rest)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -125,9 +116,6 @@ final class OrbLayerView: UIView {
         let side = bounds.width * (bounds.width > 200 ? 2 : traitCollection.displayScale)
         let step = [360, 720].first { side <= $0 } ?? side.rounded(), layer = layer as! CAMetalLayer
         if layer.drawableSize.width != step { layer.drawableSize = CGSize(width: step, height: step) }
-        let place = OrbMotion.restPlace
-        rest.sizeToFit()
-        rest.center = CGPoint(x: bounds.midX + CGFloat(place.x) * radius, y: bounds.midY - CGFloat(place.y) * radius)
     }
 
     /// WebRTC knows how loud a voice is every 50 ms at most.

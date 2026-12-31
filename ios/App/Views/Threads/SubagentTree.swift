@@ -33,12 +33,12 @@ struct SubagentTree: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Color.inkSoft)
                         .contentTransition(.opacity)
-                        .padding(.leading, middle(of: next?.lines.count ?? 1) - Self.size / 2)
+                        .padding(.leading, middle(of: next?.lines.count ?? 1) + Self.size / 2 + 10)
                         .padding(.top, 9)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
                         .background {
                             if let next {
-                                strands(lines: next.lines.dropLast() + [false], end: Self.size / 2 + 3)
+                                strands(lines: next.lines.dropLast() + [false], end: -Self.size / 2 - 4)
                                     .mask(LinearGradient(colors: [.black, .clear], startPoint: .center, endPoint: .bottom))
                             }
                         }

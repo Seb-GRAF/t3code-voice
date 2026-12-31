@@ -18,18 +18,7 @@ struct SettingsView: View {
                     AlertSettings()
                     SettingsTitle("Micro")
                     MicrophoneModes()
-                    SettingsTitle("Appel")
-                    call
-                    SettingsTitle("Sans ouvrir l'app")
-                    WithoutTheApp()
-                    SettingsTitle("Orbe")
-                    orb
-                    if let catalog = store.catalog {
-                        SettingsTitle("Nouveaux threads")
-                        NewThreadModelRow(catalog: catalog)
-                    }
-                    SettingsTitle("Ton Mac")
-                    MacSettings()
+                    pages.padding(.top, 18)
                 }
                 .padding(.bottom, 24)
             }
@@ -46,10 +35,28 @@ struct SettingsView: View {
         .onChange(of: settings.callPreferences) { Task { await session.sendPreferences() } }
     }
 
+    private var pages: some View {
+        VStack(spacing: 0) {
+            SettingsLink(title: "Voix", detail: voices.selected?.name ?? "Celle de ton app ChatGPT") { VoicesPage() }
+            SettingsLink(title: "Appel", detail: "Ouverture, Face ID, sons et annonces") {
+                SettingsPage(title: "Appel") { call }
+            }
+            SettingsLink(title: "Orbe", detail: settings.orbMatter.title) {
+                SettingsPage(title: "Orbe") { orb }
+            }
+            if let catalog = store.catalog { NewThreadModelRow(catalog: catalog) }
+            SettingsLink(title: "Sans ouvrir l'app", detail: "Siri, bouton Action, centre de contrôle, partage") {
+                SettingsPage(title: "Sans ouvrir l'app") { WithoutTheApp() }
+            }
+            SettingsLink(title: "Ton Mac", detail: "Connexion et forfait ChatGPT") {
+                SettingsPage(title: "Ton Mac") { MacSettings() }
+            }
+        }
+    }
+
     private var call: some View {
         @Bindable var settings = settings
         return VStack(spacing: 0) {
-            VoiceRow()
             SettingsToggle(
                 title: "Appeler dès l'ouverture",
                 detail: "Sinon, touche l'orbe pour appeler.",
@@ -93,6 +100,7 @@ struct SettingsView: View {
                 .labelsHidden()
                 .tint(.inkSoft)
                 .fixedSize()
+                .padding(.trailing, -12)
             }
             .scenePadding(.horizontal)
             .padding(.vertical, 10)
@@ -181,6 +189,41 @@ private extension OrbMatter {
         case .glass: "Une goutte de lumière, tes threads sont des perles."
         case .character: "Une pelote qui te regarde, tes threads sont ses balles de laine."
         }
+    }
+}
+
+struct SettingsLink<Page: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder let page: Page
+
+    var body: some View {
+        NavigationLink { page } label: {
+            HStack(spacing: 14) {
+                SettingsLabel(title: title, detail: detail)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.inkSoft)
+            }
+            .scenePadding(.horizontal)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.row)
+    }
+}
+
+struct SettingsPage<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 24)
+        }
+        .containerBackground(.clear, for: .navigation)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

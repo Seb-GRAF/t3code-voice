@@ -176,8 +176,6 @@ private struct CallOrb: View {
             acting: session.acting || session.answerDue,
             cuts: session.cuts,
             threads: around.prefix(OrbMotion.places.count).map { OrbThread(id: $0.id, waits: $0.needsUser) },
-            // The end of a pause of the alerts is written at its place.
-            others: settings.alertsPausedUntil == nil ? max(0, around.count - OrbMotion.places.count) : 0,
             holdsThreads: !isHome,
             field: layout.keyboard ? field : nil,
             flight: space.flight,

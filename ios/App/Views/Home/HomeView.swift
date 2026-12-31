@@ -7,8 +7,6 @@ struct HomeView: View {
     let layout: SpaceLayout
     let writing: Bool
     @State private var showsSettings = false
-    /// The words of the call need the place of the threads that wait.
-    @State private var isFull = false
 
     var body: some View {
         let speaks = !session.captions.isEmpty
@@ -21,21 +19,20 @@ struct HomeView: View {
                 .opacity(layout.barTop(space.barHeight) - orb.maxY < orb.height * 0.13 + 30 ? 0 : 1)
             Group {
                 if speaks {
-                    CaptionsView(captions: session.captions, isFull: $isFull).transition(.wound)
+                    CaptionsView(captions: session.captions).transition(.wound)
                 } else {
                     Spacer(minLength: 20)
                 }
-                if !layout.keyboard { Waiting(showsThreads: !isFull) }
+                // The words of the call need the place of the threads that wait.
+                if !layout.keyboard { Waiting(showsThreads: !speaks) }
             }
-            // It would blur behind the glass of the settings.
+            // It would show above the settings.
             .opacity(showsSettings ? 0 : 1)
         }
         .padding(.bottom, layout.barBottom + space.barHeight + 18)
         .frame(width: layout.size.width, height: layout.size.height, alignment: .top)
         .overlay(alignment: .top) { header }
         .animation(Space.spring, value: speaks)
-        .animation(Space.spring, value: isFull)
-        .onChange(of: speaks) { isFull = false }
         .animation(.smooth(duration: 0.3), value: showsSettings)
     }
 
@@ -61,6 +58,7 @@ struct HomeView: View {
         .sheet(isPresented: $showsSettings) {
             SettingsView()
                 .presentationDetents([Self.underOrb, .large])
+                .presentationBackground(Color.surface)
                 // The orb stays in sight while the user looks for its settings.
                 .presentationContentInteraction(.scrolls)
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.underOrb))
@@ -200,6 +198,7 @@ private struct CallStatus: View {
     private var color: Color {
         if session.state.isLive, session.acting || session.answerDue { return .theirs }
         return switch session.state {
+        case .live where session.captions.speaker == .assistant: .inkSoft
         case .live(muted: false), .paused: .yours
         case .idle where problem != nil: .ink
         default: .inkSoft
@@ -219,8 +218,7 @@ private struct Waiting: View {
         let running = store.threads.count { !$0.needsUser && $0.isAtWork }
         let unsent = store.waitingMessages
         VStack(alignment: .leading, spacing: 0) {
-            // The words of the call already lead to the threads they name.
-            let named = session.captions.named, rows = showsThreads ? waiting.filter { !named.contains($0.id) } : []
+            let rows = showsThreads ? waiting : []
             ViewThatFits(in: .vertical) {
                 ForEach([3, 2, 1, 0], id: \.self) { count in
                     VStack(alignment: .leading, spacing: 0) {

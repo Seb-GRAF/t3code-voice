@@ -86,7 +86,6 @@ final class CallTranscriptTests: XCTestCase {
         captions.name(thread: "police")
 
         XCTAssertEqual(captions.turns.map(\.threads), [["menu"], ["police"]])
-        XCTAssertEqual(captions.named, ["menu", "police"])
     }
 
     func testEachLetterDriesByItselfEvenWhenNothingFollows() {

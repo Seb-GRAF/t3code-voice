@@ -6,8 +6,6 @@ struct CaptionsView: View {
     @Environment(Space.self) private var space
     private static let fade: CGFloat = 44
     let captions: Captions
-    /// Stays true for the rest of the call: what leaves the screen does not come back under the words.
-    @Binding var isFull: Bool
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var isAtEnd = true
 
@@ -30,15 +28,12 @@ struct CaptionsView: View {
         .scrollIndicators(.hidden)
         .scrollPosition($position)
         .defaultScrollAnchor(.top, for: .alignment)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height } action: { _, isLonger in
-            if isLonger { isFull = true }
-        }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
             if isAtEnd { withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .bottom) } }
         }
-        .onScrollPhaseChange { _, phase, context in
+        .onScrollPhaseChange { old, phase, context in
             // Only a finger leaves the words being said.
-            guard phase != .animating else { return }
+            guard old != .animating, phase != .animating else { return }
             isAtEnd = context.geometry.visibleRect.maxY > context.geometry.contentSize.height - 30
             space.readsBack = !isAtEnd
         }
@@ -78,7 +73,7 @@ private struct CaptionLine: View, Equatable {
         DryingText(letters: turn.text.count, isWritten: !turn.open) { ink, now in
             Text(turn.text).textRenderer(InkRenderer(ink: ink, now: now))
         }
-        .font(.title2.weight(.semibold))
+        .font(.title.weight(.semibold))
         .foregroundStyle(turn.speaker == .assistant ? Color.ink : Color.yours)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("\(turn.speaker == .assistant ? "T3" : "Toi") : \(turn.text)")

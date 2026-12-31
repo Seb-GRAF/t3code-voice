@@ -16,6 +16,7 @@ extension Color {
     static let theirs = Color(light: 0x0A726D, dark: 0x55DDCC)
     static let theirsFill = Color(light: 0xD5ECE8, dark: 0x0E2B2A)
     static let broken = Color(light: 0xB3123E, dark: 0xFF7088)
+    static let brokenFill = Color(light: 0xC41C40, dark: 0xD42F4E)
 
     private init(light: UInt32, dark: UInt32) {
         self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })

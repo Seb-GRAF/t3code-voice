@@ -296,9 +296,7 @@ struct OrbMotion {
 
     /// The angles of the orbit, without the bottom, where the words are. The threads that wait take
     /// the first free one, near the thumb, and those that run the last one.
-    static let places: [Float] = [-0.66, 3.80, 3.20, -0.02, 2.58, 0.62]
-    /// Where the number of the threads that have no place goes.
-    static let restPlace = SIMD2<Float>(0, 1.42)
+    static let places: [Float] = [-0.66, 3.80, 3.20, -0.02, 2.58, 0.62, 1.80, 1.20]
 
     private mutating func arrange() {
         for index in knots.indices where !threads.contains(where: { $0.id == knots[index].id }) {
@@ -325,7 +323,7 @@ struct OrbMotion {
     }
 
     private static func onOrbit(_ angle: Float) -> SIMD2<Float> {
-        SIMD2(cos(angle) * 1.30, sin(angle) * 1.40)
+        SIMD2(cos(angle) * 1.30, min(sin(angle) * 1.40, 1.16))
     }
 
     /// While the ball is unwound, there is nothing to tie them to.

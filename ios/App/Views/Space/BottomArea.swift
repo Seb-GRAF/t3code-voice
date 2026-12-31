@@ -79,7 +79,7 @@ struct BottomArea: View {
     @ViewBuilder
     private var trailing: some View {
         if inCall {
-            BarButton(title: "Terminer l'appel", symbol: "phone.down.fill", color: .broken) {
+            BarButton(title: "Terminer l'appel", symbol: "phone.down.fill", color: .brokenFill, strong: atOrb) {
                 Task { await session.end() }
             }
             .opacity(1 - space.dock * 2.5)
@@ -164,6 +164,7 @@ struct BarButton: View {
     let title: String
     let symbol: String
     var color = Color.ink
+    var strong = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
@@ -172,11 +173,11 @@ struct BarButton: View {
             .labelStyle(.iconOnly)
             .font(.title3.weight(.medium))
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .foregroundStyle(color.opacity(isEnabled ? 1 : 0.35))
+            .foregroundStyle((strong ? .white : color).opacity(isEnabled ? 1 : 0.35))
             .contentTransition(.symbolEffect(.replace))
             .frame(width: SpaceLayout.bar, height: SpaceLayout.bar)
             .contentShape(.circle)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(.regular.tint(strong ? color : nil).interactive(), in: .circle)
     }
 }
 
@@ -244,7 +245,10 @@ private struct CallStrip: View {
     }
 
     private var text: String {
-        (session.state.isLive ? session.captions.last?.text : nil) ?? session.state.label ?? ""
+        guard session.state.isLive, let said = session.captions.last?.text else { return session.state.label ?? "" }
+        var sentence = said
+        said.enumerateSubstrings(in: said.startIndex..., options: .bySentences) { part, _, _, _ in sentence = part ?? said }
+        return sentence
     }
 
     private var color: Color {

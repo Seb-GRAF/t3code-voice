@@ -70,7 +70,7 @@ fragment float4 orbLight(Corner in [[stage_in]], constant OrbUniforms& u [[buffe
     halo += (hash(dot(in.position.xy, float2(.129, .782))) - .5) / 255 * step(.002, halo);
     // By day the ball rests on a shadow, with the colour that shines through it in the middle.
     float away = max(u.unwind, u.acting * .5);
-    float2 below = (in.point - float2(u.pull.x * .7, -1.04)) * float2(1 - .25 * away, 3.4);
+    float2 below = (in.point - float2(u.pull.x * .7, -1.04)) * float2(1.35 - .25 * away, 4.8);
     float ground = stands(u) * .19 * exp(-dot(below, below) * 1.5) * (1 - .20 * away);
     float pool = .75 * max(u.user, u.assistant);
     float3 shadow = mix(float3(0), light * .72, pool);
@@ -531,7 +531,7 @@ vertex KnotPoint orbKnot(uint index [[vertex_id]], uint number [[instance_id]], 
     float runs = pow(part, isTie ? 5.0 : 3.5) * smoothstep(1.0, .94, part);
     KnotPoint out;
     out.width = isTie ? mix(.0082, .0060, s) : .0078 * saturate(knot.grown * 2);
-    out.dyed = isTie ? smoothstep(.10, .85, s) : 1;
+    out.dyed = isTie ? smoothstep(.10 * u.dark, mix(.35, .85, u.dark), s) : 1;
     out.over = isTie ? 1 : .5 + .5 * sin(knot.fast * 6.2832 * s - knot.lean + 1.2);
     out.heat = mix(runs * 1.25, .16 + .20 * (.5 + .5 * sin(u.time * 2.6)), knot.waits);
     out.reach = out.width + pixel * 1.5 + (isTie ? .018 : .026) * (.4 + out.heat);
