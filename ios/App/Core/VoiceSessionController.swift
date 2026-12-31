@@ -137,6 +137,10 @@ enum VoiceCallEvent: Equatable {
     case headsetMuteChanged(muted: Bool)
     /// The music of another app started or stopped, over a call that leaves it on.
     case musicToggled
+    /// The user said the word that opens the microphone.
+    case called
+    /// The iPhone hears the user say something else, over a call that waits for that word.
+    case talks
     /// What one side says, for the captions.
     case transcript(Transcript)
     /// A word, and when it is said on the call's clock, in milliseconds. It comes just before its
@@ -242,6 +246,8 @@ final class VoiceSessionController {
     /// The headset went away with the microphone open: nobody heard the sound that says it closed.
     private var closedByHeadset = false
     private var musicToggledAt: Date?
+    /// When the user last spoke, while the microphone that their word opened waits for a silence.
+    private var talkedAt: Date?
     /// What the user typed before the call could take it.
     private var waitingText: String?
     private var resultArrived = false
@@ -528,6 +534,12 @@ final class VoiceSessionController {
             } else {
                 musicToggledAt = now()
             }
+        case .called:
+            guard state == .live(muted: true) else { return }
+            Task { await setMuted(false) }
+            await closeAfterSilence(of: 5)
+        case .talks:
+            if talkedAt != nil { await closeAfterSilence(of: 1.5) }
         case let .transcript(transcript):
             captions.read(transcript)
         case let .word(.assistant, text, _, end):
@@ -691,6 +703,7 @@ final class VoiceSessionController {
     private func setMuted(_ muted: Bool, byHeadset: Bool = false) async {
         guard case let .live(current) = state, current != muted, let call else { return }
         microphoneOpen = !muted
+        if muted { talkedAt = nil }
         let cuts = !muted && cutAssistant()
         if !muted {
             closedByHeadset = false
@@ -703,6 +716,18 @@ final class VoiceSessionController {
         if cuts { await tellCut() }
         guard let session else { return }
         try? await client.send(muted ? .mute : .unmute, in: session)
+    }
+
+    /// Everything the user says starts a new wait.
+    private func closeAfterSilence(of seconds: TimeInterval) async {
+        let time = now()
+        talkedAt = time
+        await sleep(seconds)
+        guard talkedAt == time else { return }
+        talkedAt = nil
+        // A call that comes back finds it closed.
+        microphoneOpen = false
+        await setMuted(true)
     }
 
     /// Silences the assistant at once when it speaks. What is left of its answer is never heard.
@@ -743,6 +768,7 @@ final class VoiceSessionController {
         lostAt = nil
         pausedAt = nil
         closedByHeadset = false
+        talkedAt = nil
         cut = nil
         stopActing()
         showSpeaker(false)

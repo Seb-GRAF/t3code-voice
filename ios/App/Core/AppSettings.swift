@@ -78,6 +78,10 @@ final class AppSettings {
     var keepsMusic: Bool {
         didSet { defaults.set(keepsMusic, forKey: "keepsMusic") }
     }
+    /// Opens the microphone during a call that keeps the music. Empty, nothing listens for it.
+    var callWord: String {
+        didSet { defaults.set(callWord, forKey: "callWord") }
+    }
     /// The quiet sound while the assistant looks for its answer.
     var playsWaitingSound: Bool {
         didSet { defaults.set(playsWaitingSound, forKey: "playsWaitingSound") }
@@ -130,13 +134,14 @@ final class AppSettings {
         self.defaults = defaults
         defaults.register(defaults: [
             "callsOnOpening": true, "asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true,
-            "keepsMusic": true, "showsThreadsAround": true, "vibrates": true,
+            "keepsMusic": true, "callWord": "Majordome", "showsThreadsAround": true, "vibrates": true,
         ])
         microphone = defaults.string(forKey: "microphone").flatMap(MicrophoneMode.init) ?? .tap
         callsOnOpening = defaults.bool(forKey: "callsOnOpening")
         asksFaceID = defaults.bool(forKey: "asksFaceID")
         startsOnSpeaker = defaults.bool(forKey: "startsOnSpeaker")
         keepsMusic = defaults.bool(forKey: "keepsMusic")
+        callWord = defaults.string(forKey: "callWord")!
         playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")

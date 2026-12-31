@@ -26,6 +26,7 @@ struct MicrophoneModes: View {
                 .buttonStyle(.row)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
+            if settings.keepsMusic { CallWordField() }
             Button { AVCaptureDevice.showSystemUserInterface(.microphoneModes) } label: {
                 HStack(spacing: 16) {
                     Image(systemName: "waveform.and.person.filled")
@@ -58,6 +59,34 @@ struct MicrophoneModes: View {
         }
         .animation(.smooth(duration: 0.3), value: settings.microphone)
         .sensoryFeedback(.selection, trigger: settings.microphone)
+    }
+}
+
+private struct CallWordField: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: "ear")
+                .font(.title3)
+                .foregroundStyle(Color.inkSoft)
+                .frame(width: 52)
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsLabel(
+                    title: "Mot d'appel",
+                    detail: "Dis-le pendant l'appel : le micro s'ouvre, puis se ferme quand tu te tais. Un mot français assez long marche mieux qu'un nom."
+                )
+                TextField("Mot d'appel", text: $settings.callWord, prompt: Text("Aucun").foregroundStyle(Color.inkSoft))
+                    .foregroundStyle(Color.ink)
+                    .submitLabel(.done)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: SpaceLayout.bar)
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+        .scenePadding(.horizontal)
+        .padding(.vertical, 10)
     }
 }
 

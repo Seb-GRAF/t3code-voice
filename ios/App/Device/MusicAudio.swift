@@ -6,10 +6,16 @@ import WebRTC
 final class MusicAudio: NSObject, RTCAudioDevice, @unchecked Sendable {
     static let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP]
     var onVoice: (@Sendable (Bool) -> Void)?
+    /// Takes what the microphone hears, also while it is closed for the call.
+    var microphone: AsyncStream<AVAudioPCMBuffer>.Continuation?
+    /// How late the call gets the microphone, in frames.
+    var delay = 0
 
     private var engine: AVAudioEngine?
     private var delegate: RTCAudioDeviceDelegate?
     private var recorded = [Int16](repeating: 0, count: 8_192)
+    private var lastSecond = [Int16](repeating: 0, count: 48_000)
+    private var position = 0
     private var isSpeaking = false
     private var silentFrames = 0
 
@@ -60,6 +66,9 @@ final class MusicAudio: NSObject, RTCAudioDevice, @unchecked Sendable {
         engine.connect(louder, to: engine.mainMixerNode, format: format)
         engine.attach(microphone)
         engine.connect(engine.inputNode, to: microphone, format: input)
+        if let listener = self.microphone {
+            engine.inputNode.installTap(onBus: 0, bufferSize: 4_800, format: nil) { buffer, _ in listener.yield(buffer) }
+        }
         deviceInputSampleRate = input.sampleRate
         if let delegate {
             delegate.dispatchSync {
@@ -102,7 +111,11 @@ final class MusicAudio: NSObject, RTCAudioDevice, @unchecked Sendable {
     private func record(_ list: UnsafePointer<AudioBufferList>, _ count: AVAudioFrameCount, at time: UnsafePointer<AudioTimeStamp>) -> OSStatus {
         guard isRecording, let delegate else { return noErr }
         let samples = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))[0].mData!.assumingMemoryBound(to: Float.self)
-        for index in 0..<Int(count) { recorded[index] = Int16(max(-1, min(1, samples[index])) * 32_767) }
+        for index in 0..<Int(count) {
+            lastSecond[position] = Int16(max(-1, min(1, samples[index])) * 32_767)
+            recorded[index] = lastSecond[(position + lastSecond.count - delay) % lastSecond.count]
+            position = (position + 1) % lastSecond.count
+        }
         return recorded.withUnsafeMutableBytes { bytes in
             var flags = AudioUnitRenderActionFlags()
             var recording = AudioBufferList(

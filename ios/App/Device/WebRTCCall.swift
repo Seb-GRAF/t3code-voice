@@ -16,6 +16,7 @@ final class WebRTCCall: VoiceCall {
     private nonisolated static let slowWork = DispatchQueue(label: "t3voice.call", qos: .userInitiated)
 
     private let keepsMusic: Bool
+    private let callWord: CallWord?
     private var peer: RTCPeerConnection?
     /// The connection that dropped, until a new one works: it keeps the microphone running,
     /// which iOS does not let an app start again from the background.
@@ -34,12 +35,14 @@ final class WebRTCCall: VoiceCall {
     private var interruptionObserver: NSObjectProtocol?
     private var openingObserver: NSObjectProtocol?
     private var musicWatch: Task<Void, Error>?
+    private var listening: Task<Void, Error>?
     private var heard = VoiceMeter()
     private var spoken = VoiceMeter()
     private var levelsReadAt = Date.distantPast
 
-    init(keepsMusic: Bool) {
+    init(keepsMusic: Bool, callWord: CallWord?) {
         self.keepsMusic = keepsMusic
+        self.callWord = callWord
     }
 
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
@@ -152,8 +155,13 @@ final class WebRTCCall: VoiceCall {
 
     func setMuted(_ muted: Bool) {
         microphone?.isEnabled = !muted
-        // Keeps the AirPods' own mute state, and the system's mute sound, in step.
-        try? AVAudioApplication.shared.setInputMuted(muted)
+        if keepsMusic {
+            if muted { Self.musicAudio.delay = 0 }
+        } else {
+            // Keeps the AirPods' own mute state, and the system's mute sound, in step. The whole app
+            // then hears nothing, also the listener of the call word.
+            try? AVAudioApplication.shared.setInputMuted(muted)
+        }
     }
 
     func setSilenced(_ silenced: Bool) {
@@ -221,6 +229,20 @@ final class WebRTCCall: VoiceCall {
                 observer?.report(.musicToggled)
             }
         }
+    }
+
+    /// The dictation writes the word up to 0.6 s after it. The call then gets the microphone 0.7 s
+    /// late, with what the user said right after the word.
+    private func listen(for word: CallWord) -> AsyncStream<AVAudioPCMBuffer>.Continuation {
+        let (sound, microphone) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self, bufferingPolicy: .bufferingNewest(10))
+        listening = Task { [weak self] in
+            try await CallWordListener(word: word).listen(to: sound) { event in
+                guard let self else { return }
+                if event == .called, self.microphone?.isEnabled == false { Self.musicAudio.delay = 33_600 }
+                observer?.report(event)
+            }
+        }
+        return microphone
     }
 
     /// After a phone call that the user answered, iOS often says nothing: the app then comes back
@@ -291,6 +313,7 @@ final class WebRTCCall: VoiceCall {
         for token in [interruptionObserver, openingObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(token)
         }
+        listening?.cancel()
         guard audioActive else { return }
         audioActive = false
         Self.slowWork.async { [keepsMusic] in
@@ -308,6 +331,7 @@ final class WebRTCCall: VoiceCall {
     /// `.default` and `MusicAudio.options`: iOS mixes in no other mode, and refuses to lower the
     /// music from the background with `.defaultToSpeaker` or `.allowBluetoothHFP`.
     private func activateAudioSession() async throws {
+        let microphone = keepsMusic ? callWord.map(listen) : nil
         try await withCheckedThrowingContinuation { [keepsMusic] (continuation: CheckedContinuation<Void, Error>) in
             Self.slowWork.async {
                 let audio = RTCAudioSession.sharedInstance()
@@ -326,6 +350,7 @@ final class WebRTCCall: VoiceCall {
                     if keepsMusic {
                         try? audio.session.setPrefersEchoCancelledInput(true)
                         Self.musicAudio.onVoice = Self.lowerMusic
+                        Self.musicAudio.microphone = microphone
                         try Self.musicAudio.start()
                     }
                 } catch {

@@ -316,6 +316,49 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .live(muted: false))
     }
 
+    func testTheMicrophoneOpenedByTheCallWordClosesOnceTheUserIsSilent() async {
+        await startLiveSession()
+        duringWait[1] = { [unowned self] in
+            while controller.state == .live(muted: true) { await Task.yield() }
+            now += 2
+            await call.emit(.talks)
+        }
+        duringWait[2] = { [unowned self] in
+            now += 1
+            await call.emit(.talks)
+        }
+        duringWait[3] = { [unowned self] in XCTAssertEqual(controller.state, .live(muted: false)) }
+
+        await call.emit(.called)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+        XCTAssertEqual(feedback.sounds, [.start, .microphoneOpen, .microphoneClosed])
+    }
+
+    func testTheMicrophoneOpenedByAPressStaysOpenWhenTheUserIsSilent() async {
+        await startLiveSession()
+        await controller.toggleMute()
+
+        await call.emit(.called)
+        await call.emit(.talks)
+
+        XCTAssertEqual(controller.state, .live(muted: false))
+        XCTAssertEqual(waits, 0)
+    }
+
+    func testAMicrophoneOpenedByTheCallWordIsClosedWhenTheConnectionComesBack() async {
+        await startLiveSession()
+        duringWait[1] = { [unowned self] in
+            while controller.state == .live(muted: true) { await Task.yield() }
+            await call.emit(.dropped)
+        }
+
+        await call.emit(.called)
+        await call.emit(.recovered)
+
+        XCTAssertEqual(controller.state, .live(muted: true))
+    }
+
     func testAPressBeforeTheSessionIsLiveDoesNothing() async {
         transport.responses = [opened, response(204)]
         await controller.start()

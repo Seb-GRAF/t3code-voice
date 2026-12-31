@@ -43,7 +43,10 @@ The microphone is closed when a conversation starts, unless you chose another mo
 - the microphone button of the Live Activity, on the Lock Screen;
 - the "Parler" button in the app.
 
-It stays open until you close it: anything said near you can then reach the
+Or say your [call word](#settings), "Majordome": the microphone then closes by itself 1.5 seconds
+after your last word, or after 5 seconds when you say nothing.
+
+Opened by a press, it stays open until you close it: anything said near you can then reach the
 assistant. Only taking out the AirPods closes it for you, so that the iPhone's own microphone
 does not take over. When you put them back, the low beep says that it is still closed. A short
 high beep says that it is open, a short low one that it is closed. For a press on the AirPods,
@@ -81,6 +84,10 @@ at once. They stay on this iPhone.
   open while your finger holds the orb. The AirPods and the Live Activity cannot hold: there, a
   press still opens it and another one closes it. With "Toujours activé", it opens when the
   conversation starts, until you close it. In each mode, taking out the AirPods closes it.
+- **Mot d'appel** ("Majordome"): opens the microphone during a conversation. The dictation of iOS
+  waits for it on the iPhone, in French, and nothing leaves before you say it. A long French word is
+  heard better than a name. Leave it empty to turn it off. It needs "Laisser la musique", and
+  applies from the next conversation.
 - **Isolement de la voix** opens the microphone modes of iOS, which has them only during a call or a
   recording. It keeps your choice for this app.
 - **Appeler dès l'ouverture** (on): when off, open the app and tap the orb to start.
