@@ -73,6 +73,11 @@ final class AppSettings {
     var startsOnSpeaker: Bool {
         didSet { defaults.set(startsOnSpeaker, forKey: "startsOnSpeaker") }
     }
+    /// The music of the other apps goes on during a call, lower while the assistant speaks. The
+    /// microphone is then the iPhone's: the one of the AirPods stops the music.
+    var keepsMusic: Bool {
+        didSet { defaults.set(keepsMusic, forKey: "keepsMusic") }
+    }
     /// The quiet sound while the assistant looks for its answer.
     var playsWaitingSound: Bool {
         didSet { defaults.set(playsWaitingSound, forKey: "playsWaitingSound") }
@@ -125,12 +130,13 @@ final class AppSettings {
         self.defaults = defaults
         defaults.register(defaults: [
             "callsOnOpening": true, "asksFaceID": true, "playsWaitingSound": true, "announcesFinished": true,
-            "showsThreadsAround": true, "vibrates": true,
+            "keepsMusic": true, "showsThreadsAround": true, "vibrates": true,
         ])
         microphone = defaults.string(forKey: "microphone").flatMap(MicrophoneMode.init) ?? .tap
         callsOnOpening = defaults.bool(forKey: "callsOnOpening")
         asksFaceID = defaults.bool(forKey: "asksFaceID")
         startsOnSpeaker = defaults.bool(forKey: "startsOnSpeaker")
+        keepsMusic = defaults.bool(forKey: "keepsMusic")
         playsWaitingSound = defaults.bool(forKey: "playsWaitingSound")
         announcesFinished = defaults.bool(forKey: "announcesFinished")
         keepsScreenOn = defaults.bool(forKey: "keepsScreenOn")

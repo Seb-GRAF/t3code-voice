@@ -43,11 +43,12 @@ The microphone is closed when a conversation starts, unless you chose another mo
 - the microphone button of the Live Activity, on the Lock Screen;
 - the "Parler" button in the app.
 
-It stays open until you close it: anything said near you can then reach the assistant. Only
-taking out the AirPods closes it for you, so that the iPhone's own microphone does not take
-over. When you put them back, the low beep says that it is still closed. A short high beep says that it is open, a short low one that it is closed. For a press on
-the AirPods, you hear the sound of iOS instead. The assistant and its news play while the
-microphone is closed.
+It stays open until you close it: anything said near you can then reach the
+assistant. Only taking out the AirPods closes it for you, so that the iPhone's own microphone
+does not take over. When you put them back, the low beep says that it is still closed. A short
+high beep says that it is open, a short low one that it is closed. For a press on the AirPods,
+you hear the sound of iOS instead. The assistant and its news play while the microphone is
+closed.
 
 While you wait for the result of what you asked, two soft low beeps repeat every 2 seconds,
 for 10 seconds at most. They stop when the assistant tells it. A task that runs in T3 makes no
@@ -86,6 +87,11 @@ at once. They stay on this iPhone.
 - **Face ID avant chaque appel** (on): turning it off asks for Face ID once. Allowing what an
   agent asks always needs Face ID.
 - **Démarrer sur le haut-parleur** (off): only when no headset is there.
+- **Laisser la musique** (on): the music or the video of another app goes on during a
+  conversation, and gets lower while the assistant speaks. The iPhone's microphone listens. When
+  off, the music stops and the microphone of the AirPods listens. It applies from the next
+  conversation. iOS gives the stem of the AirPods to the music: press it, wait a second and press
+  it again to open or close the microphone.
 - **Annoncer les tâches terminées** (on): when off, a task that completes during a conversation
   is only seen in the app. Questions, permissions and failures are always told.
 - **Bips d'attente** (on): the two low beeps while you wait for a result.

@@ -3,6 +3,8 @@ import SwiftUI
 /// The ways to reach T3 that iOS gives outside the app. The names of its own buttons are the ones
 /// it shows in French.
 struct WithoutTheApp: View {
+    @Environment(AppSettings.self) private var settings
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             way("siri", "Siri", "« Dis Siri, T3 Voix » lance l'appel. « Dis Siri, qu'est-ce qui m'attend dans T3 Voix ? » te répond sans appel.")
@@ -21,7 +23,13 @@ struct WithoutTheApp: View {
                 "Partager",
                 "Dans Photos, Safari ou après une capture, touche Partager, puis T3 Voice. Choisis le thread : ça part sans ouvrir l'app."
             )
-            way("airpods.pro", "AirPods", "Pendant l'appel, un appui sur la tige ouvre le micro, un autre le ferme.")
+            way(
+                "airpods.pro",
+                "AirPods",
+                settings.keepsMusic
+                    ? "Pendant l'appel, appuie sur la tige, attends une seconde, appuie encore : le micro s'ouvre, ou se ferme."
+                    : "Pendant l'appel, un appui sur la tige ouvre le micro, un autre le ferme."
+            )
             Text("Un iPhone verrouillé demande d'abord à être déverrouillé pour lancer l'appel.")
                 .font(.footnote)
                 .foregroundStyle(Color.inkSoft)

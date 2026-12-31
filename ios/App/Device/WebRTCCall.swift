@@ -8,18 +8,14 @@ import WebRTC
 /// silence, as it does from the start, and the audio session stays as it is.
 @MainActor
 final class WebRTCCall: VoiceCall {
-    private static let factory: RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
-        let factory = RTCPeerConnectionFactory()
-        let options = RTCPeerConnectionFactoryOptions()
-        options.ignoreVPNNetworkAdapter = true
-        factory.setOptions(options)
-        return factory
-    }()
+    private static let factory = makeFactory(audioDevice: nil)
+    private nonisolated static let musicAudio = MusicAudio(queue: slowWork)
+    private static let musicFactory = makeFactory(audioDevice: musicAudio)
     /// Closing a connection, and turning the audio session on or off, can each hold a thread for a
     /// second. They run here one after the other: a new call waits for the end of the last one.
-    private static let slowWork = DispatchQueue(label: "t3voice.call", qos: .userInitiated)
+    private nonisolated static let slowWork = DispatchQueue(label: "t3voice.call", qos: .userInitiated)
 
+    private let keepsMusic: Bool
     private var peer: RTCPeerConnection?
     /// The connection that dropped, until a new one works: it keeps the microphone running,
     /// which iOS does not let an app start again from the background.
@@ -37,9 +33,14 @@ final class WebRTCCall: VoiceCall {
     private var routeChangeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var openingObserver: NSObjectProtocol?
+    private var musicWatch: Task<Void, Error>?
     private var heard = VoiceMeter()
     private var spoken = VoiceMeter()
     private var levelsReadAt = Date.distantPast
+
+    init(keepsMusic: Bool) {
+        self.keepsMusic = keepsMusic
+    }
 
     func start(onEvent: @escaping @MainActor (VoiceCallEvent) async -> Void) async throws -> String {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceCallError.microphoneDenied }
@@ -66,6 +67,7 @@ final class WebRTCCall: VoiceCall {
             self.observer = observer
             stopWatching()
             watchHeadset(observer: observer)
+            if keepsMusic { watchMusic(observer: observer) }
             let peer = try makePeer(observer: observer)
             watchRouteChanges(observer: observer)
             let offer = try await peer.makeOffer()
@@ -102,7 +104,7 @@ final class WebRTCCall: VoiceCall {
     /// iOS does not always say that an interruption ended, and WebRTC waits for that before it
     /// activates the audio session again: this says it.
     func takeAudioBack() async -> Bool {
-        await withCheckedContinuation { continuation in
+        await withCheckedContinuation { [keepsMusic] continuation in
             Self.slowWork.async {
                 let audio = RTCAudioSession.sharedInstance()
                 if !audio.isActive {
@@ -112,6 +114,7 @@ final class WebRTCCall: VoiceCall {
                         userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue]
                     )
                 }
+                if keepsMusic, audio.isActive { try? Self.musicAudio.start() }
                 continuation.resume(returning: audio.isActive)
             }
         }
@@ -206,6 +209,20 @@ final class WebRTCCall: VoiceCall {
         }
     }
 
+    /// Over music, iOS gives the stem of the AirPods to the app that plays it.
+    private func watchMusic(observer: CallObserver) {
+        musicWatch = Task.detached { [weak observer] in
+            let audio = AVAudioSession.sharedInstance()
+            var isOn = audio.isOtherAudioPlaying
+            while true {
+                try await Task.sleep(for: .milliseconds(200))
+                guard audio.isOtherAudioPlaying != isOn else { continue }
+                isOn.toggle()
+                observer?.report(.musicToggled)
+            }
+        }
+    }
+
     /// After a phone call that the user answered, iOS often says nothing: the app then comes back
     /// when it opens.
     private func watchInterruptions() {
@@ -265,6 +282,7 @@ final class WebRTCCall: VoiceCall {
         routeObserver = nil
         muteObserver = nil
         routeChangeObserver = nil
+        musicWatch?.cancel()
     }
 
     /// Closes the microphone at once, then the connection, and deactivates the audio session.
@@ -275,7 +293,8 @@ final class WebRTCCall: VoiceCall {
         }
         guard audioActive else { return }
         audioActive = false
-        Self.slowWork.async {
+        Self.slowWork.async { [keepsMusic] in
+            if keepsMusic { Self.musicAudio.stop() }
             let audio = RTCAudioSession.sharedInstance()
             audio.isAudioEnabled = false
             audio.lockForConfiguration()
@@ -285,34 +304,63 @@ final class WebRTCCall: VoiceCall {
     }
 
     /// `.playAndRecord` / `.voiceChat` / `.allowBluetoothHFP`, with WebRTC in manual audio:
-    /// the app, not WebRTC, decides when the audio session is active.
+    /// the app, not WebRTC, decides when the audio session is active. With the user's music,
+    /// `.default` and `MusicAudio.options`: iOS mixes in no other mode, and refuses to lower the
+    /// music from the background with `.defaultToSpeaker` or `.allowBluetoothHFP`.
     private func activateAudioSession() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        try await withCheckedThrowingContinuation { [keepsMusic] (continuation: CheckedContinuation<Void, Error>) in
             Self.slowWork.async {
                 let audio = RTCAudioSession.sharedInstance()
                 audio.useManualAudio = true
                 audio.isAudioEnabled = false
                 let config = RTCAudioSessionConfiguration.webRTC()
                 config.category = AVAudioSession.Category.playAndRecord.rawValue
-                config.mode = AVAudioSession.Mode.voiceChat.rawValue
-                config.categoryOptions = [.allowBluetoothHFP]
+                config.mode = (keepsMusic ? AVAudioSession.Mode.default : .voiceChat).rawValue
+                config.categoryOptions = keepsMusic ? MusicAudio.options : [.allowBluetoothHFP]
                 RTCAudioSessionConfiguration.setWebRTC(config)
                 audio.lockForConfiguration()
                 defer { audio.unlockForConfiguration() }
+                let isMusicOn = audio.session.isOtherAudioPlaying
                 do {
                     try audio.setConfiguration(config, active: true)
+                    if keepsMusic {
+                        try? audio.session.setPrefersEchoCancelledInput(true)
+                        Self.musicAudio.onVoice = Self.lowerMusic
+                        try Self.musicAudio.start()
+                    }
                 } catch {
                     return continuation.resume(throwing: error)
                 }
                 // Otherwise iOS mutes the vibrations while the call records.
                 try? audio.session.setAllowHapticsAndSystemSoundsDuringRecording(true)
                 // Each session starts on the earpiece or the headset, even if the last one used the speaker.
-                try? audio.overrideOutputAudioPort(.none)
+                // Over music without a headset, it starts on the speaker: the music follows the voice.
+                let isOnEarpiece = audio.currentRoute.outputs.first?.portType == .builtInReceiver
+                try? audio.overrideOutputAudioPort(keepsMusic && isMusicOn && isOnEarpiece ? .speaker : .none)
                 audio.isAudioEnabled = true
                 continuation.resume()
             }
         }
         audioActive = true
+    }
+
+    private nonisolated static func lowerMusic(_ isLow: Bool) {
+        slowWork.async {
+            let audio = RTCAudioSession.sharedInstance()
+            audio.lockForConfiguration()
+            defer { audio.unlockForConfiguration() }
+            let options = isLow ? MusicAudio.options.union(.duckOthers) : MusicAudio.options
+            try? audio.setCategory(.playAndRecord, mode: .default, options: options)
+        }
+    }
+
+    private static func makeFactory(audioDevice: RTCAudioDevice?) -> RTCPeerConnectionFactory {
+        RTCInitializeSSL()
+        let factory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: nil, audioDevice: audioDevice)
+        let options = RTCPeerConnectionFactoryOptions()
+        options.ignoreVPNNetworkAdapter = true
+        factory.setOptions(options)
+        return factory
     }
 
     /// iOS drops the speaker when a headset comes or goes. It never turns the speaker on by
@@ -333,10 +381,11 @@ final class WebRTCCall: VoiceCall {
         config.continualGatheringPolicy = .gatherContinually
         config.iceInactiveTimeout = 25_000
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
-        guard let peer = Self.factory.peerConnection(with: config, constraints: constraints, delegate: observer) else {
+        let factory = keepsMusic ? Self.musicFactory : Self.factory
+        guard let peer = factory.peerConnection(with: config, constraints: constraints, delegate: observer) else {
             throw VoiceCallError.failed
         }
-        let microphone = Self.factory.audioTrack(with: Self.factory.audioSource(with: constraints), trackId: "mic")
+        let microphone = factory.audioTrack(with: factory.audioSource(with: constraints), trackId: "mic")
         microphone.isEnabled = false
         peer.add(microphone, streamIds: ["t3voice"])
         self.microphone = microphone

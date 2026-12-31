@@ -17,7 +17,7 @@ enum Services {
         client: client,
         authenticator: authenticator,
         settings: settings,
-        makeCall: { WebRTCCall() },
+        makeCall: { WebRTCCall(keepsMusic: settings.keepsMusic) },
         feedback: feedback,
         timeZone: TimeZone.current.identifier
     )

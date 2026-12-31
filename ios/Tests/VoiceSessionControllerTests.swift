@@ -300,6 +300,22 @@ final class VoiceSessionControllerTests: XCTestCase {
         XCTAssertEqual(feedback.sounds, [.start])
     }
 
+    func testOverMusicTwoPressesInARowOnTheStemOpenTheMicrophoneAndAPauseDoesNot() async {
+        transport.responses = [opened, response(204), response(204)]
+        await controller.start()
+        call.hasHeadset = true
+        await call.emit(.sessionStarted)
+
+        await call.emit(.musicToggled)
+        now += 60
+        await call.emit(.musicToggled)
+        XCTAssertEqual(controller.state, .live(muted: true))
+
+        now += 1
+        await call.emit(.musicToggled)
+        XCTAssertEqual(controller.state, .live(muted: false))
+    }
+
     func testAPressBeforeTheSessionIsLiveDoesNothing() async {
         transport.responses = [opened, response(204)]
         await controller.start()

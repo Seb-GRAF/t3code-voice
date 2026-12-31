@@ -73,6 +73,11 @@ struct SettingsView: View {
                 isOn: $settings.startsOnSpeaker
             )
             SettingsToggle(
+                title: "Laisser la musique",
+                detail: "Elle baisse quand T3 parle, et le micro de l'iPhone t'écoute. Sinon elle s'arrête, et tes AirPods t'écoutent.",
+                isOn: $settings.keepsMusic
+            )
+            SettingsToggle(
                 title: "Annoncer les tâches terminées",
                 detail: "Sinon, tu les vois dans l'app. T3 te dit toujours les questions et les échecs.",
                 isOn: $settings.announcesFinished

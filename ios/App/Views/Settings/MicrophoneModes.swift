@@ -47,7 +47,7 @@ struct MicrophoneModes: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Quand T3 parle, touche l'orbe pour lui couper la parole.")
                 if settings.microphone == .hold {
-                    Text("Sur les AirPods et l'écran verrouillé, un appui ouvre le micro, un autre le ferme.")
+                    Text("Sur les AirPods et l'écran verrouillé, tu ouvres et fermes le micro sans garder le doigt.")
                         .transition(.opacity)
                 }
             }

@@ -135,6 +135,8 @@ enum VoiceCallEvent: Equatable {
     case headsetLost
     /// The user pressed the AirPods stem: iOS asks to mute or unmute.
     case headsetMuteChanged(muted: Bool)
+    /// The music of another app started or stopped, over a call that leaves it on.
+    case musicToggled
     /// What one side says, for the captions.
     case transcript(Transcript)
     /// A word, and when it is said on the call's clock, in milliseconds. It comes just before its
@@ -239,6 +241,7 @@ final class VoiceSessionController {
     private var microphoneOpen = false
     /// The headset went away with the microphone open: nobody heard the sound that says it closed.
     private var closedByHeadset = false
+    private var musicToggledAt: Date?
     /// What the user typed before the call could take it.
     private var waitingText: String?
     private var resultArrived = false
@@ -517,6 +520,14 @@ final class VoiceSessionController {
             await setMuted(true)
         case let .headsetMuteChanged(muted):
             await setMuted(muted, byHeadset: true)
+        case .musicToggled:
+            guard output == .airPods || output == .headset else { return }
+            if let last = musicToggledAt, now().timeIntervalSince(last) < 2.5 {
+                musicToggledAt = nil
+                await toggleMute()
+            } else {
+                musicToggledAt = now()
+            }
         case let .transcript(transcript):
             captions.read(transcript)
         case let .word(.assistant, text, _, end):
@@ -532,8 +543,8 @@ final class VoiceSessionController {
     /// The user can press and talk, for the first time or again.
     private func goLive(_ call: VoiceCall) {
         output = call.output
-        // A phone call takes the voice off the speaker.
-        if output != .speaker { showSpeaker(false) }
+        // A phone call takes the voice off the speaker, and a call over music starts on it.
+        showSpeaker(output == .speaker)
         // Again, so that the next press on the AirPods does the opposite, also after a press
         // while connecting.
         call.setMuted(!microphoneOpen)
